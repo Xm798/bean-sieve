@@ -507,3 +507,497 @@ def test_fee_account_prefers_provider_config_over_defaults():
     )
     assert "    Expenses:Fee:ProvA  0.10 CNY" in _fee_output(config, "prov-a")
     assert "    Expenses:Fee  0.10 CNY" in _fee_output(config, "prov-b")
+
+
+def test_filter_provider_cards_honors_include_and_exclude():
+    from datetime import date
+    from decimal import Decimal
+
+    from bean_sieve.api import _filter_provider_cards
+    from bean_sieve.config.schema import CardFilter, Config, ProviderConfig
+    from bean_sieve.core.types import Transaction
+
+    def txn(card):
+        return Transaction(
+            date=date(2030, 1, 1),
+            amount=Decimal("1.00"),
+            currency="CNY",
+            description="x",
+            provider="fake_card",
+            card_last4=card,
+        )
+
+    txns = [txn("1111"), txn("2222"), txn(None)]
+
+    assert _filter_provider_cards(txns, Config()) == txns
+
+    include = Config(
+        providers={
+            "fake_card": ProviderConfig(card_filter=CardFilter(include=["1111"]))
+        }
+    )
+    assert [t.card_last4 for t in _filter_provider_cards(txns, include)] == ["1111"]
+
+    exclude = Config(
+        providers={
+            "fake_card": ProviderConfig(card_filter=CardFilter(exclude=["2222"]))
+        }
+    )
+    assert [t.card_last4 for t in _filter_provider_cards(txns, exclude)] == [
+        "1111",
+        None,
+    ]
+
+    both = Config(
+        providers={
+            "fake_card": ProviderConfig(
+                card_filter=CardFilter(include=["1111", "2222"], exclude=["2222"])
+            )
+        }
+    )
+    assert [t.card_last4 for t in _filter_provider_cards(txns, both)] == ["1111"]
+
+
+def test_full_reconcile_card_filter_drops_other_cards(tmp_path, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+    from pathlib import Path
+
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.core.types import Transaction
+    from bean_sieve.providers import PROVIDERS
+    from bean_sieve.providers.base import BaseProvider
+
+    class CardProvider(BaseProvider):
+        provider_id = "fake_card"
+        provider_name = "Fake Card"
+        supported_formats = [".csv"]
+
+        def parse(self, _file_path: Path) -> list[Transaction]:
+            return [
+                Transaction(
+                    date=date(2030, 1, 2),
+                    amount=Decimal("10.00"),
+                    currency="CNY",
+                    description="keep",
+                    provider="fake_card",
+                    card_last4="1111",
+                ),
+                Transaction(
+                    date=date(2030, 1, 3),
+                    amount=Decimal("20.00"),
+                    currency="CNY",
+                    description="drop",
+                    provider="fake_card",
+                    card_last4="2222",
+                ),
+            ]
+
+    monkeypatch.setitem(PROVIDERS, "fake_card", CardProvider)
+
+    statement = tmp_path / "statement.csv"
+    statement.write_text("", encoding="utf-8")
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text("1900-01-01 open Liabilities:Credit:FAKE CNY\n", encoding="utf-8")
+    config_file = tmp_path / "bean-sieve.yaml"
+    config_file.write_text(
+        'providers:\n  fake_card:\n    card_filter:\n      include: ["1111"]\n',
+        encoding="utf-8",
+    )
+
+    result = full_reconcile(
+        [statement], ledger, config_path=config_file, provider_id="fake_card"
+    )
+
+    assert [t.description for t in result.processed] == ["keep"]
+    assert [t.description for t in result.match_result.missing] == ["keep"]
+
+
+def test_full_reconcile_card_filter_excludes_filtered_card_from_extra_statement_wide(
+    tmp_path, monkeypatch
+):
+    from datetime import date
+    from decimal import Decimal
+    from pathlib import Path
+
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.core.coverage import Coverage
+    from bean_sieve.core.types import Transaction
+    from bean_sieve.providers import PROVIDERS
+    from bean_sieve.providers.base import BaseProvider
+
+    class HouseholdProvider(BaseProvider):
+        provider_id = "fake_household"
+        provider_name = "Fake Household"
+        supported_formats = [".csv"]
+        per_card_statement = False
+
+        def parse(self, _file_path: Path) -> list[Transaction]:
+            txns = [
+                Transaction(
+                    date=date(2030, 1, 2),
+                    amount=Decimal("10.00"),
+                    currency="CNY",
+                    description="keep",
+                    provider="fake_household",
+                    card_last4="1111",
+                ),
+                Transaction(
+                    date=date(2030, 1, 3),
+                    amount=Decimal("20.00"),
+                    currency="CNY",
+                    description="drop",
+                    provider="fake_household",
+                    card_last4="2222",
+                ),
+            ]
+            self.stamp_cycle(txns, (date(2030, 1, 1), date(2030, 1, 31)))
+            return txns
+
+        def coverage(
+            self, _file_path: Path, transactions: list[Transaction]
+        ) -> list[Coverage]:
+            # Mirrors currency-keyed statement-wide providers such as cmb_credit.
+            return [
+                Coverage(
+                    "CNY",
+                    date(2030, 1, 1),
+                    date(2030, 1, 31),
+                    rows=transactions,
+                )
+            ]
+
+    monkeypatch.setitem(PROVIDERS, "fake_household", HouseholdProvider)
+
+    statement = tmp_path / "statement.csv"
+    statement.write_text("", encoding="utf-8")
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text(
+        "\n".join(
+            [
+                "1900-01-01 open Liabilities:Credit:FAKE:1111 CNY",
+                "1900-01-01 open Liabilities:Credit:FAKE:2222 CNY",
+                "1900-01-01 open Expenses:Test CNY",
+                '2030-01-02 * "matched-keep"',
+                "  Liabilities:Credit:FAKE:1111  -10.00 CNY",
+                "  Expenses:Test  10.00 CNY",
+                '2030-01-05 * "extra-keep"',
+                "  Liabilities:Credit:FAKE:1111  -30.00 CNY",
+                "  Expenses:Test  30.00 CNY",
+                '2030-01-03 * "ledger-on-filtered-card"',
+                "  Liabilities:Credit:FAKE:2222  -20.00 CNY",
+                "  Expenses:Test  20.00 CNY",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config_file = tmp_path / "bean-sieve.yaml"
+    config_file.write_text(
+        "\n".join(
+            [
+                "providers:",
+                "  fake_household:",
+                "    accounts:",
+                '      "1111": Liabilities:Credit:FAKE:1111',
+                '      "2222": Liabilities:Credit:FAKE:2222',
+                "    card_filter:",
+                '      include: ["1111"]',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = full_reconcile(
+        [statement], ledger, config_path=config_file, provider_id="fake_household"
+    )
+
+    assert len(result.match_result.matched) == 1
+    assert result.match_result.missing == []
+    assert [e.posting.account for e in result.match_result.extra] == [
+        "Liabilities:Credit:FAKE:1111"
+    ]
+
+
+def test_full_reconcile_card_filter_excludes_filtered_card_without_periods(
+    tmp_path, monkeypatch
+):
+    from datetime import date
+    from decimal import Decimal
+    from pathlib import Path
+
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.core.types import Transaction
+    from bean_sieve.providers import PROVIDERS
+    from bean_sieve.providers.base import BaseProvider
+
+    class UncycledHouseholdProvider(BaseProvider):
+        provider_id = "fake_uncycled"
+        provider_name = "Fake Uncycled"
+        supported_formats = [".csv"]
+        per_card_statement = False
+
+        def parse(self, _file_path: Path) -> list[Transaction]:
+            return [
+                Transaction(
+                    date=date(2030, 1, 2),
+                    amount=Decimal("10.00"),
+                    currency="CNY",
+                    description="keep",
+                    provider="fake_uncycled",
+                    card_last4="1111",
+                ),
+                Transaction(
+                    date=date(2030, 1, 3),
+                    amount=Decimal("20.00"),
+                    currency="CNY",
+                    description="drop",
+                    provider="fake_uncycled",
+                    card_last4="2222",
+                ),
+            ]
+
+    monkeypatch.setitem(PROVIDERS, "fake_uncycled", UncycledHouseholdProvider)
+
+    statement = tmp_path / "statement.csv"
+    statement.write_text("", encoding="utf-8")
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text(
+        "\n".join(
+            [
+                "1900-01-01 open Liabilities:Credit:FAKE:1111 CNY",
+                "1900-01-01 open Liabilities:Credit:FAKE:2222 CNY",
+                "1900-01-01 open Expenses:Test CNY",
+                '2030-01-02 * "matched-keep"',
+                "  Liabilities:Credit:FAKE:1111  -10.00 CNY",
+                "  Expenses:Test  10.00 CNY",
+                '2030-01-03 * "ledger-on-filtered-card"',
+                "  Liabilities:Credit:FAKE:2222  -20.00 CNY",
+                "  Expenses:Test  20.00 CNY",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config_file = tmp_path / "bean-sieve.yaml"
+    config_file.write_text(
+        "\n".join(
+            [
+                "providers:",
+                "  fake_uncycled:",
+                "    accounts:",
+                '      "1111": Liabilities:Credit:FAKE:1111',
+                '      "2222": Liabilities:Credit:FAKE:2222',
+                "    card_filter:",
+                '      exclude: ["2222"]',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = full_reconcile(
+        [statement], ledger, config_path=config_file, provider_id="fake_uncycled"
+    )
+
+    assert len(result.match_result.matched) == 1
+    assert result.match_result.missing == []
+    assert result.match_result.extra == []
+
+
+def test_full_reconcile_card_filter_excludes_filtered_card_coverages_per_card(
+    tmp_path, monkeypatch
+):
+    from datetime import date
+    from decimal import Decimal
+    from pathlib import Path
+
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.core.coverage import Coverage
+    from bean_sieve.core.types import Transaction
+    from bean_sieve.providers import PROVIDERS
+    from bean_sieve.providers.base import BaseProvider
+
+    class MultiCardPerCardProvider(BaseProvider):
+        provider_id = "fake_per_card"
+        provider_name = "Fake Per Card"
+        supported_formats = [".csv"]
+        per_card_statement = True
+
+        def parse(self, _file_path: Path) -> list[Transaction]:
+            txns = [
+                Transaction(
+                    date=date(2030, 1, 2),
+                    amount=Decimal("10.00"),
+                    currency="CNY",
+                    description="keep",
+                    provider="fake_per_card",
+                    card_last4="1111",
+                ),
+                Transaction(
+                    date=date(2030, 1, 20),
+                    amount=Decimal("20.00"),
+                    currency="CNY",
+                    description="drop",
+                    provider="fake_per_card",
+                    card_last4="2222",
+                ),
+            ]
+            self.stamp_cycle(txns, (date(2030, 1, 1), date(2030, 1, 31)))
+            return txns
+
+        def coverage(
+            self, _file_path: Path, transactions: list[Transaction]
+        ) -> list[Coverage]:
+            # Includes both active cards and a quiet summary card ("3333").
+            period = (date(2030, 1, 1), date(2030, 1, 31))
+            return [
+                Coverage(
+                    card,
+                    *period,
+                    rows=[t for t in transactions if t.card_last4 == card],
+                )
+                for card in ("1111", "2222", "3333")
+            ]
+
+    monkeypatch.setitem(PROVIDERS, "fake_per_card", MultiCardPerCardProvider)
+
+    statement = tmp_path / "statement.csv"
+    statement.write_text("", encoding="utf-8")
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text(
+        "\n".join(
+            [
+                "1900-01-01 open Liabilities:Credit:FAKE:1111 CNY",
+                "1900-01-01 open Liabilities:Credit:FAKE:2222 CNY",
+                "1900-01-01 open Liabilities:Credit:FAKE:3333 CNY",
+                "1900-01-01 open Expenses:Test CNY",
+                '2030-01-02 * "matched-keep"',
+                "  Liabilities:Credit:FAKE:1111  -10.00 CNY",
+                "  Expenses:Test  10.00 CNY",
+                '2030-01-20 * "ledger-on-filtered-card"',
+                "  Liabilities:Credit:FAKE:2222  -20.00 CNY",
+                "  Expenses:Test  20.00 CNY",
+                '2030-01-15 * "ledger-on-filtered-quiet-card"',
+                "  Liabilities:Credit:FAKE:3333  -30.00 CNY",
+                "  Expenses:Test  30.00 CNY",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config_file = tmp_path / "bean-sieve.yaml"
+    config_file.write_text(
+        "\n".join(
+            [
+                "providers:",
+                "  fake_per_card:",
+                "    accounts:",
+                '      "1111": Liabilities:Credit:FAKE:1111',
+                '      "2222": Liabilities:Credit:FAKE:2222',
+                '      "3333": Liabilities:Credit:FAKE:3333',
+                "    card_filter:",
+                '      include: ["1111"]',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = full_reconcile(
+        [statement], ledger, config_path=config_file, provider_id="fake_per_card"
+    )
+
+    assert len(result.match_result.matched) == 1
+    assert result.match_result.missing == []
+    assert result.match_result.extra == []
+    assert result.coverage is not None
+    assert [e.coverage.account for e in result.coverage.adopted] == ["1111"]
+
+
+def test_full_reconcile_card_filter_keeps_shared_account_covered(tmp_path, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+    from pathlib import Path
+
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.core.types import Transaction
+    from bean_sieve.providers import PROVIDERS
+    from bean_sieve.providers.base import BaseProvider
+
+    class SharedAccountProvider(BaseProvider):
+        provider_id = "fake_shared"
+        provider_name = "Fake Shared"
+        supported_formats = [".csv"]
+        per_card_statement = False
+
+        def parse(self, _file_path: Path) -> list[Transaction]:
+            txns = [
+                Transaction(
+                    date=date(2030, 1, 2),
+                    amount=Decimal("10.00"),
+                    currency="CNY",
+                    description="keep",
+                    provider="fake_shared",
+                    card_last4="1111",
+                ),
+                Transaction(
+                    date=date(2030, 1, 3),
+                    amount=Decimal("20.00"),
+                    currency="CNY",
+                    description="drop",
+                    provider="fake_shared",
+                    card_last4="2222",
+                ),
+            ]
+            self.stamp_cycle(txns, (date(2030, 1, 1), date(2030, 1, 31)))
+            return txns
+
+    monkeypatch.setitem(PROVIDERS, "fake_shared", SharedAccountProvider)
+
+    statement = tmp_path / "statement.csv"
+    statement.write_text("", encoding="utf-8")
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text(
+        "\n".join(
+            [
+                "1900-01-01 open Liabilities:Credit:FAKE CNY",
+                "1900-01-01 open Expenses:Test CNY",
+                '2030-01-02 * "matched-keep"',
+                "  Liabilities:Credit:FAKE  -10.00 CNY",
+                "  Expenses:Test  10.00 CNY",
+                '2030-01-05 * "extra-on-shared-account"',
+                "  Liabilities:Credit:FAKE  -30.00 CNY",
+                "  Expenses:Test  30.00 CNY",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config_file = tmp_path / "bean-sieve.yaml"
+    config_file.write_text(
+        "\n".join(
+            [
+                "providers:",
+                "  fake_shared:",
+                "    accounts:",
+                '      "1111": Liabilities:Credit:FAKE',
+                '      "2222": Liabilities:Credit:FAKE',
+                "    card_filter:",
+                '      include: ["1111"]',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = full_reconcile(
+        [statement], ledger, config_path=config_file, provider_id="fake_shared"
+    )
+
+    assert len(result.match_result.matched) == 1
+    assert result.match_result.missing == []
+    assert [e.posting.account for e in result.match_result.extra] == [
+        "Liabilities:Credit:FAKE"
+    ]

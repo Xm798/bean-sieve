@@ -118,12 +118,33 @@ class FormatConfig(BaseModel):
         return kwargs
 
 
+def is_card_key(key: str) -> bool:
+    """Return whether an account/coverage key is a 4-digit card suffix."""
+    return len(key) == 4 and key.isdigit()
+
+
+class CardFilter(BaseModel):
+    """Whitelist/blacklist of card_last4 values taking part in reconciliation."""
+
+    include: list[str] | None = None
+    exclude: list[str] | None = None
+
+    def allows(self, card_last4: str | None) -> bool:
+        """Return whether a row or card key passes the filter."""
+        if self.include is not None and card_last4 not in self.include:
+            return False
+        return not (self.exclude and card_last4 in self.exclude)
+
+
 class ProviderConfig(BaseModel):
     # Key -> account. A payment platform keys on metadata['method']
     # ("余额" -> Assets:Wallet:Alipay:Balance), a bank on card_last4
     # ("1234" -> Assets:Bank:PAB:1234). These accounts also bound the
     # accounts Extra is reported for.
     accounts: dict[str, str] = Field(default_factory=dict)
+    # Drop statement rows outside this card_last4 whitelist/blacklist before
+    # matching, so they produce no Missing/Extra and never constrain matching.
+    card_filter: CardFilter | None = None
     # Transaction-level metadata fields, appended to the global output_metadata.
     output_metadata: list[str] = Field(default_factory=list)
     # Posting-level metadata fields; there is no global counterpart.
@@ -134,6 +155,20 @@ class ProviderConfig(BaseModel):
     fee_account: str | None = None
     # Append a balance directive from the last row's metadata["balance"].
     balance: bool = False
+
+    def filtered_accounts(self) -> dict[str, str]:
+        """Return ``accounts`` with card keys rejected by ``card_filter`` dropped.
+
+        Non-card keys (wallet names, currency codes, labels) are kept so a
+        filter on card suffixes never strips an account-level mapping.
+        """
+        if self.card_filter is None:
+            return self.accounts
+        return {
+            key: account
+            for key, account in self.accounts.items()
+            if not is_card_key(key) or self.card_filter.allows(key)
+        }
 
 
 class DiagnosticsConfig(BaseModel):
