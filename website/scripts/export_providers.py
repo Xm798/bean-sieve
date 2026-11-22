@@ -96,19 +96,20 @@ def _overrides(cls: type[BaseProvider], name: str) -> bool:
     return getattr(cls, name).__func__ is not getattr(BaseProvider, name).__func__
 
 
-def content_scope(cls: type[BaseProvider]) -> str:
+def content_scopes(cls: type[BaseProvider]) -> list[str]:
     """Where ``content_keywords`` are searched, per ``BaseProvider._match_content``.
 
-    ``custom`` marks a provider that overrides ``_match_content`` or
-    ``can_handle`` with its own reader (PDF, XLS, parsed HTML). Its content check
-    may use no keywords at all, and its scope is left to the provider's page.
+    One reader per format: ``eml`` decodes the mail, ``pdf`` reads the first
+    page, ``header`` the leading characters of any other file. ``custom``
+    marks a provider that overrides ``_match_content`` or ``can_handle`` with
+    its own reader (PDF, XLS, parsed HTML). Its content check may use no
+    keywords at all, and its scope is left to the provider's page.
     """
     if _overrides(cls, "_match_content") or _overrides(cls, "can_handle"):
-        return "custom"
-    formats = cls.supported_formats
-    if ".eml" in formats:
-        return "eml-pdf" if ".pdf" in formats else "eml"
-    return "pdf" if ".pdf" in formats else "header"
+        return ["custom"]
+    readers = {".eml": "eml", ".pdf": "pdf"}
+    used = {readers.get(f, "header") for f in cls.supported_formats}
+    return [scope for scope in ("eml", "pdf", "header") if scope in used]
 
 
 def filename_keywords_ignore_case() -> bool:
@@ -127,7 +128,7 @@ def provider_facts(cls: type[BaseProvider]) -> dict[str, object]:
         "filenameKeywords": list(cls.filename_keywords),
         "filenamePattern": pattern.pattern if pattern else None,
         "contentKeywords": list(cls.content_keywords),
-        "contentScope": content_scope(cls),
+        "contentScopes": content_scopes(cls),
         "perCardStatement": cls.per_card_statement,
         "presetRules": [rule.name for rule in cls.get_preset_rules()],
         "example": {"statements": statements} if statements else None,

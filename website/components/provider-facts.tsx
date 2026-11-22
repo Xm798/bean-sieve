@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import siteData from '@/generated/providers.json';
 import { basePath, repoPathUrl } from '@/lib/shared';
 
+type ContentScope = 'header' | 'eml' | 'pdf' | 'custom';
+
 interface Provider {
   id: string;
   name: string;
@@ -12,11 +14,11 @@ interface Provider {
   filenameKeywords: string[];
   filenamePattern: string | null;
   contentKeywords: string[];
-  // header: the first `contentHeaderChars` characters; eml: decoded subject and
-  // body; pdf: the first page's text; eml-pdf: either, by the file's extension;
-  // custom: a provider-specific reader (PDF, XLS, parsed HTML), which may check
-  // the content without any `contentKeywords`.
-  contentScope: 'header' | 'eml' | 'pdf' | 'eml-pdf' | 'custom';
+  // One reader per format, picked by the file's extension. header: the first
+  // `contentHeaderChars` characters; eml: decoded subject and body; pdf: the
+  // first page's text; custom (alone): a provider-specific reader (PDF, XLS,
+  // parsed HTML), which may check the content without any `contentKeywords`.
+  contentScopes: ContentScope[];
   perCardStatement: boolean;
   presetRules: string[];
   example: { statements: string[] } | null;
@@ -36,11 +38,10 @@ function categoryTitle(key: string): string {
   return category.title;
 }
 
-const contentScopeLabel: Record<Provider['contentScope'], string> = {
+const contentScopeLabel: Record<ContentScope, string> = {
   header: `文件前 ${matching.contentHeaderChars} 个字符`,
   eml: '邮件主题或正文',
   pdf: 'PDF 第一页的文字',
-  'eml-pdf': '邮件主题或正文、PDF 第一页的文字',
   custom: '文件内容',
 };
 
@@ -90,10 +91,10 @@ function detection(p: Provider): ReactNode {
   const byContent =
     p.contentKeywords.length > 0 ? (
       <>
-        {contentScopeLabel[p.contentScope]}含{' '}
-        {anyOf(p.contentKeywords)}
+        {p.contentScopes.map((scope) => contentScopeLabel[scope]).join('、')}
+        含 {anyOf(p.contentKeywords)}
       </>
-    ) : p.contentScope === 'custom' ? (
+    ) : p.contentScopes.includes('custom') ? (
       '按文件内容识别（规则见下文）'
     ) : null;
 

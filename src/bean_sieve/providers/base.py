@@ -368,6 +368,8 @@ class BaseProvider(ABC):
         cls,
         transactions: list[Transaction],
         cycle: tuple[date, date] | None = None,
+        *,
+        by_booking: bool | None = None,
     ) -> None:
         """
         Stamp each card's rows with the period its statement speaks for.
@@ -379,14 +381,18 @@ class BaseProvider(ABC):
         cycle a provider approximates, such as a calendar month.
 
         Without a cycle the period is the card's span of booked dates when
-        ``uncycled_export_is_statement`` holds, else of trade dates. Each card
-        gets its own, since a file-wide span would cover another card's tail.
+        ``by_booking`` holds (default: ``uncycled_export_is_statement``), else
+        of trade dates; a provider with several sources passes it for the one
+        that lists booked rows only. Each card gets its own, since a file-wide
+        span would cover another card's tail.
         """
         by_card: dict[str | None, list[Transaction]] = defaultdict(list)
         for txn in transactions:
             by_card[txn.card_last4].append(txn)
 
-        by_booking = cycle is not None or cls.uncycled_export_is_statement
+        if by_booking is None:
+            by_booking = cls.uncycled_export_is_statement
+        by_booking = by_booking or cycle is not None
         for card_txns in by_card.values():
             days = [txn.booked_date if by_booking else txn.date for txn in card_txns]
             if cycle:

@@ -1,4 +1,5 @@
 import base64
+import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -6,7 +7,7 @@ from pathlib import Path
 import fitz
 import pytest
 
-from bean_sieve.api import _provider_account
+from bean_sieve.api import _provider_account, full_reconcile
 from bean_sieve.config.schema import Config
 from bean_sieve.core.metadata_keys import (
     ORIGINAL_AMOUNT,
@@ -348,6 +349,7 @@ _PDF_XS = [30, 85, 153, 192, 400, 430, 495, 525]
 # (trans date, post date, card, description, currency, amount, currency, amount)
 PdfRow = tuple[str, str, str, str, str, str, str, str]
 
+
 ROWS: list[PdfRow] = [
     (
         "2030-03-02",
@@ -628,3 +630,274 @@ class TestCCBCardCell:
             {"providers": {"ccb_credit": {"accounts": {"1234": "Liabilities:CCB"}}}}
         )
         assert {_provider_account(t, config, {}) for t in txns} == {"Liabilities:CCB"}
+
+
+CSV_HEADER = (
+    "  交易日,  入账日,  信用卡卡号,      类型,    入账币种,  入账金额,交易描述"
+)
+CARD_A = "6200000000001111"
+CARD_B = "6200000000002222"
+
+
+def csv_row(
+    trade: str,
+    booked: str,
+    card: str,
+    kind: str,
+    amount: str,
+    description: str,
+    currency: str = "人民币",
+) -> str:
+    return (
+        f"  {trade},  {booked},  '{card},  {kind:<6},    {currency},"
+        f"  {amount:>10},{description}"
+    )
+
+
+def write_ccb_csv(path: Path, rows: list[str]) -> Path:
+    """Write an online-banking export: GB18030, CRLF, a blank line after each row."""
+    preamble = [
+        *[""] * 5,
+        " ",
+        "",
+        " " * 13 + "中国建设银行",
+        "",
+        "   中国建设银行信用卡交易明细",
+        "",
+        "  客户姓名 :测试用户",
+        "",
+    ]
+    lines = [*preamble, CSV_HEADER, ""]
+    for row in rows:
+        lines += [row, ""]
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("gb18030"))
+    return path
+
+
+# Newest first, as the bank lists them; two rows share a trade date but were
+# booked in the opposite order, and one was booked well after it was traded.
+EXPORT_ROWS = [
+    csv_row("20300320", "20300322", CARD_A, "消费", "30.00", "payee-c"),
+    csv_row("20300320", "20300321", CARD_B, "消费", "40.00", "payee-d"),
+    csv_row("20300320", "20300320", CARD_A, "存入", "-50.00", "还款"),
+    csv_row("20300310", "20300311", CARD_A, "消费", "10.00", "payee-a"),
+    csv_row("20290610", "20300312", CARD_A, "费用", "-20.00", "费用返还"),
+]
+
+
+class TestCCBExport:
+    def test_detected_under_a_generic_name(self, tmp_path):
+        path = write_ccb_csv(tmp_path / "downfile.csv", EXPORT_ROWS)
+        assert [p for p, c in PROVIDERS.items() if c.can_handle(path)] == ["ccb_credit"]
+
+    def test_rows_in_booking_order(self, tmp_path):
+        txns = CCBCreditProvider().parse(
+            write_ccb_csv(tmp_path / "downfile.csv", EXPORT_ROWS)
+        )
+
+        assert [
+            (t.date, t.post_date, t.card_last4, t.amount, t.description) for t in txns
+        ] == [
+            (date(2030, 3, 10), date(2030, 3, 11), "1111", Decimal("10.00"), "payee-a"),
+            (
+                date(2029, 6, 10),
+                date(2030, 3, 12),
+                "1111",
+                Decimal("-20.00"),
+                "费用返还",
+            ),
+            (date(2030, 3, 20), date(2030, 3, 20), "1111", Decimal("-50.00"), "还款"),
+            (date(2030, 3, 20), date(2030, 3, 21), "2222", Decimal("40.00"), "payee-d"),
+            (date(2030, 3, 20), date(2030, 3, 22), "1111", Decimal("30.00"), "payee-c"),
+        ]
+        assert all(t.currency == "CNY" for t in txns)
+
+    def test_rows_booked_on_one_day_reverse_the_file_order(self, tmp_path):
+        rows = [
+            csv_row("20300305", "20300305", CARD_A, "消费", "20.00", "later"),
+            csv_row("20300305", "20300305", CARD_A, "消费", "10.00", "earlier"),
+        ]
+        txns = CCBCreditProvider().parse(write_ccb_csv(tmp_path / "a.csv", rows))
+        assert [t.description for t in txns] == ["earlier", "later"]
+
+    def test_type_is_metadata_and_only_the_card_suffix_is_kept(self, tmp_path):
+        txns = CCBCreditProvider().parse(
+            write_ccb_csv(tmp_path / "downfile.csv", EXPORT_ROWS)
+        )
+
+        assert [t.metadata for t in txns] == [
+            {"transaction_type": kind}
+            for kind in ("消费", "费用", "存入", "消费", "消费")
+        ]
+        for txn in txns:
+            assert CARD_A not in repr(txn) and CARD_B not in repr(txn)
+
+    def test_installment_total_is_skipped(self, tmp_path, caplog):
+        rows = [
+            csv_row(
+                "20300316", "20300316", CARD_A, "分期", "10.00", "商户分期1/3:payee-e"
+            ),
+            " "
+            + csv_row(
+                "*20300316",
+                "20300316",
+                CARD_A,
+                "分期",
+                "30.00",
+                "分期总额(不计入账单)payee-e",
+            )[2:],
+        ]
+        with caplog.at_level(logging.DEBUG):
+            txns = CCBCreditProvider().parse(write_ccb_csv(tmp_path / "a.csv", rows))
+        assert [t.amount for t in txns] == [Decimal("10.00")]
+        assert "installment total" in caplog.text
+
+    def test_description_keeps_its_commas(self, tmp_path):
+        rows = [
+            csv_row("20300305", "20300305", CARD_A, "消费", "10.00", "payee-a, loc-b")
+        ]
+        [txn] = CCBCreditProvider().parse(write_ccb_csv(tmp_path / "a.csv", rows))
+        assert txn.description == "payee-a, loc-b"
+
+    def test_unknown_currency_is_skipped(self, tmp_path, caplog):
+        rows = [
+            csv_row("20300305", "20300305", CARD_A, "消费", "10.00", "payee-a"),
+            csv_row("20300306", "20300306", CARD_A, "消费", "20.00", "payee-b", "金币"),
+        ]
+        txns = CCBCreditProvider().parse(write_ccb_csv(tmp_path / "a.csv", rows))
+        assert [t.description for t in txns] == ["payee-a"]
+        assert "unknown currency" in caplog.text
+
+    def test_period_is_each_cards_booked_span(self, tmp_path):
+        txns = CCBCreditProvider().parse(
+            write_ccb_csv(tmp_path / "downfile.csv", EXPORT_ROWS)
+        )
+
+        periods = {t.card_last4: t.statement_period for t in txns}
+        # The fee reversal traded in 2029 leaves card 1111's period in March.
+        assert periods == {
+            "1111": (date(2030, 3, 11), date(2030, 3, 22)),
+            "2222": (date(2030, 3, 21), date(2030, 3, 21)),
+        }
+        assert all(STATEMENT_CYCLE not in t.metadata for t in txns)
+
+    def test_one_clipping_export_coverage_per_card(self, tmp_path):
+        provider = CCBCreditProvider()
+        path = write_ccb_csv(tmp_path / "downfile.csv", EXPORT_ROWS)
+
+        covs = provider.coverage(path, provider.parse(path))
+
+        assert [
+            (c.account, c.start, c.end, len(c.rows), c.source, c.clip) for c in covs
+        ] == [
+            ("1111", date(2030, 3, 11), date(2030, 3, 22), 4, "export", True),
+            ("2222", date(2030, 3, 21), date(2030, 3, 21), 1, "export", True),
+        ]
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_earlier_export_wins_the_overlap(self, tmp_path, reverse):
+        provider = CCBCreditProvider()
+        first = write_ccb_csv(
+            tmp_path / "first.csv",
+            [
+                csv_row("20300315", "20300315", CARD_A, "消费", "20.00", "payee-b"),
+                csv_row("20300301", "20300301", CARD_A, "消费", "10.00", "payee-a"),
+            ],
+        )
+        second = write_ccb_csv(
+            tmp_path / "second.csv",
+            [
+                csv_row("20300325", "20300325", CARD_A, "消费", "30.00", "payee-c"),
+                csv_row("20300315", "20300315", CARD_A, "消费", "20.00", "payee-b"),
+            ],
+        )
+        paths = [second, first] if reverse else [first, second]
+        _, kept = select_coverage(provider, paths)
+
+        assert sorted(t.description for t in kept) == ["payee-a", "payee-b", "payee-c"]
+        payee_b = next(t for t in kept if t.description == "payee-b")
+        assert payee_b.source_file == paths[0]
+
+    def test_mail_without_a_cycle_keeps_its_trade_date_span(self, tmp_path):
+        rows: list[PdfRow] = [
+            (
+                "2030-03-02",
+                "2030-03-04",
+                "1111",
+                "payee-a",
+                "CNY",
+                "10.00",
+                "CNY",
+                "10.00",
+            ),
+            (
+                "2030-03-08",
+                "2030-03-09",
+                "1111",
+                "payee-b",
+                "CNY",
+                "20.00",
+                "CNY",
+                "20.00",
+            ),
+        ]
+        provider = CCBCreditProvider()
+        path = write_ccb_eml(tmp_path / "s.eml", rows, "no cycle printed")
+
+        txns = provider.parse(path)
+
+        assert [t.statement_period for t in txns] == [
+            (date(2030, 3, 2), date(2030, 3, 8))
+        ] * 2
+        assert provider.coverage(path, txns) == []
+
+
+RECONCILE_CONFIG = """
+providers:
+  ccb_credit:
+    accounts:
+      "1111": Liabilities:CCB:1111
+"""
+
+RECONCILE_LEDGER = """
+2030-01-01 open Liabilities:CCB:1111 CNY
+2030-01-01 open Expenses:Misc CNY
+"""
+
+
+def test_mail_wins_its_cycle_and_the_export_fills_the_rest(tmp_path):
+    mail_rows: list[PdfRow] = [
+        ("2030-03-05", "2030-03-05", "1111", "payee-a", "CNY", "10.00", "CNY", "10.00"),
+        ("2030-03-20", "2030-03-21", "1111", "payee-b", "CNY", "20.00", "CNY", "20.00"),
+    ]
+    mail = write_ccb_eml(tmp_path / "s.eml", mail_rows, "2030/03/01-2030/03/31")
+    # The export prints the mail's rows with its own description spelling, so
+    # an adopted copy would show up twice; its April rows lie past the cycle.
+    export = write_ccb_csv(
+        tmp_path / "downfile.csv",
+        [
+            csv_row("20300405", "20300406", CARD_A, "消费", "40.00", "payee-d"),
+            csv_row("20300331", "20300401", CARD_A, "消费", "30.00", "payee-c"),
+            csv_row("20300320", "20300321", CARD_A, "消费", "20.00", "payee-b-export"),
+            csv_row("20300305", "20300305", CARD_A, "消费", "10.00", "payee-a-export"),
+        ],
+    )
+    (tmp_path / "bean-sieve.yaml").write_text(RECONCILE_CONFIG, encoding="utf-8")
+    (tmp_path / "main.bean").write_text(RECONCILE_LEDGER, encoding="utf-8")
+
+    for paths in ([mail, export], [export, mail]):
+        result = full_reconcile(
+            paths,
+            tmp_path / "main.bean",
+            config_path=tmp_path / "bean-sieve.yaml",
+        )
+        assert sorted(
+            (t.booked_date, t.description) for t in result.match_result.missing
+        ) == [
+            (date(2030, 3, 5), "payee-a"),
+            (date(2030, 3, 21), "payee-b"),
+            (date(2030, 4, 1), "payee-c"),
+            (date(2030, 4, 6), "payee-d"),
+        ]
+        assert result.coverage is not None
+        assert [d.entry.path for d in result.coverage.drops] == [export]

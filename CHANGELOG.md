@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 汇立银行：`balance: true` 时按各币种的帐户结余生成余额断言，交易带 `balance` 元数据
 - 配置项 `fee_account`（`defaults` 和 `providers.<id>` 下均可设置）：账单里单列的手续费另记一条 posting，默认记到 `Expenses:FIXME`
 - 规则条件 `metadata`：按交易的 metadata 字段做正则匹配，例如按 `counterparty_account` 区分借记卡转账的去向
+- 建设银行信用卡：解析网银导出的交易明细 CSV
 
 ### 修复
 

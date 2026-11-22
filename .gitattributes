@@ -1,0 +1,3 @@
+# Example statements are compared byte for byte with what scripts/examples
+# writes, and some banks export CRLF text: store them unconverted.
+examples/**/*.csv -text

@@ -74,14 +74,15 @@ def test_site_data_carries_category_titles_and_detection_facts(exporter) -> None
         "contentHeaderChars": 500,
         "filenameKeywordsIgnoreCase": True,
     }
-    scopes = {p["id"]: p["contentScope"] for p in data["providers"]}
-    assert scopes["alipay"] == "header"
+    scopes = {p["id"]: p["contentScopes"] for p in data["providers"]}
+    assert scopes["alipay"] == ["header"]
     for pid in ("spdb_debit", "boc_credit"):
-        assert scopes[pid] == "pdf"
-    for pid in ("icbc_credit", "ccb_credit", "cgb_credit", "abc_credit"):
-        assert scopes[pid] == "eml-pdf"
+        assert scopes[pid] == ["pdf"]
+    for pid in ("icbc_credit", "cgb_credit", "abc_credit"):
+        assert scopes[pid] == ["eml", "pdf"]
+    assert scopes["ccb_credit"] == ["eml", "pdf", "header"]
     for pid in ("welab_debit", "zabank_debit"):
-        assert scopes[pid] == "custom"
+        assert scopes[pid] == ["custom"]
 
 
 def test_content_scope_is_custom_for_any_provider_specific_content_check(
@@ -95,4 +96,4 @@ def test_content_scope_is_custom_for_any_provider_specific_content_check(
     assert by_id["abc_debit"]["contentKeywords"] == []
     assert by_id["spdb_credit"]["contentKeywords"] == ["浦发个人信用卡对账单"]
     for pid in ("abc_debit", "spdb_credit"):
-        assert by_id[pid]["contentScope"] == "custom"
+        assert by_id[pid]["contentScopes"] == ["custom"]

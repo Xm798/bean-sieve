@@ -3,7 +3,7 @@
 from decimal import Decimal
 from pathlib import Path
 
-from _common import generator, write_eml
+from _common import generator, write_eml, write_text
 from gen_pdf import (
     abc_credit_reissue,
     ccb_credit_reissue,
@@ -460,6 +460,45 @@ def ccb_credit(out_dir: Path) -> None:
         "中国建设银行信用卡电子账单",
         encoding="base64",
     )
+    _ccb_credit_export(out_dir / "downfile.csv")
+
+
+def _ccb_credit_export(out: Path) -> None:
+    """The online-banking export, newest first: two rows the mail already lists,
+    and rows booked after its cycle, one of them traded inside it."""
+    card = "'6200000000004321"
+    rows = [
+        (" ", "20300410", "20300410", "存入", "-500.00", "银联入账 还款"),
+        (" ", "20300406", "20300406", "分期", "100.00", "商户分期1/3:shop-i"),
+        ("*", "20300406", "20300406", "分期", "300.00", "分期总额(不计入账单)shop-i"),
+        (" ", "20300403", "20300404", "消费", "45.00", "支付宝-store-h"),
+        (" ", "20300330", "20300401", "消费", "62.00", "财付通-restaurant-j晚餐"),
+        (" ", "20300318", "20300319", "存入", "-1500.00", "银联入账 还款"),
+        (" ", "20300303", "20300303", "消费", "38.00", "支付宝-store-a"),
+    ]
+    header = (
+        "  交易日,  入账日,  信用卡卡号,      类型,    入账币种,  入账金额,交易描述"
+    )
+    lines = [
+        *[""] * 5,
+        " ",
+        "",
+        " " * 13 + "中国建设银行",
+        "",
+        "   中国建设银行信用卡交易明细",
+        "",
+        "  客户姓名 :测试用户",
+        "",
+        header,
+        "",
+    ]
+    for mark, trade, booked, kind, amount, desc in rows:
+        lines += [
+            f" {mark}{trade},  {booked},  {card},  {kind:<6},    人民币,"
+            f"  {amount:>10},{desc}",
+            "",
+        ]
+    write_text(out, "\r\n".join(lines) + "\r\n", encoding="gb18030")
 
 
 def _cgb_table(card: str, rows: list[str]) -> str:
