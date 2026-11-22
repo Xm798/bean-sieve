@@ -1,292 +1,175 @@
 from decimal import Decimal
 from pathlib import Path
 
+from bean_sieve.api import full_reconcile
 from bean_sieve.providers.banks.debit.boc import BOCDebitProvider
 
+HEADER = [
+    "交易日期",
+    "业务摘要",
+    "对方账户名称",
+    "对方账户账号",
+    "币种",
+    "钞/汇",
+    "收入金额",
+    "支出金额",
+    "余额",
+    "交易渠道",
+    "网点名称",
+    "附言",
+]
 
-def _make_csv(rows: list[str]) -> str:
-    header = "交易时间,业务摘要,对方账户名称,对方账户账号,币种,钞/汇,收入金额,支出金额,余额,交易渠道/场所,附言"
-    return "\n".join([header, *rows])
+
+def _row(
+    date: str = "2030/01/02",
+    summary: str = "summary-a",
+    counterparty: str = "payee-a",
+    account: str = "X100******999N",
+    currency: str = "人民币元",
+    cash_remit: str = "-",
+    income: str = "",
+    expense: str = "",
+    balance: str = "1,000.00",
+    channel: str = "channel-a",
+    branch: str = "-",
+    remarks: str = "-",
+) -> list[str]:
+    def quoted(value: str) -> str:
+        return f'"{value}"' if value else ""
+
+    return [
+        quoted(date),
+        summary,
+        counterparty,
+        account,
+        currency,
+        cash_remit,
+        quoted(income),
+        quoted(expense),
+        quoted(balance),
+        channel,
+        branch,
+        remarks,
+    ]
+
+
+def _write(
+    tmp_path: Path, rows: list[list[str]], preamble: list[str] | None = None
+) -> Path:
+    lines = [*(preamble or []), "\t".join(HEADER), *("\t".join(r) for r in rows)]
+    path = tmp_path / "中国银行.csv"
+    path.write_bytes(("\ufeff" + "\r\n".join(lines) + "\r\n").encode("utf-16-le"))
+    return path
+
+
+def _parse(tmp_path: Path, rows: list[list[str]]):
+    return BOCDebitProvider().parse(_write(tmp_path, rows))
 
 
 class TestBOCDebitProvider:
     def test_parse_expense(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/15 10:30:00,网上快捷支付,支付宝-测试商户,X100******999N,人民币元,-,,"2,500.00","50,000.00",在线交易网关,支付宝-测试商户',
-                ]
-            ),
-            encoding="utf-8",
+        txns = _parse(
+            tmp_path,
+            [
+                _row(
+                    summary="网上快捷支付",
+                    expense="2,500.00",
+                    balance="50,000.00",
+                    remarks="remark-a",
+                )
+            ],
         )
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
         assert len(txns) == 1
-        assert txns[0].date.isoformat() == "2026-06-15"
-        assert txns[0].time is not None
-        assert txns[0].time.hour == 10
-        assert txns[0].time.minute == 30
+        assert txns[0].date.isoformat() == "2030-01-02"
+        assert txns[0].time is None
         assert txns[0].amount == Decimal("2500.00")
         assert txns[0].currency == "CNY"
-        assert txns[0].payee == "支付宝-测试商户"
-        assert txns[0].description == "网上快捷支付 | 支付宝-测试商户"
+        assert txns[0].payee == "payee-a"
+        assert txns[0].description == "网上快捷支付 | remark-a"
         assert txns[0].provider == "boc_debit"
+        assert txns[0].source_line == 2
+        assert txns[0].metadata["channel"] == "channel-a"
+        assert txns[0].metadata["balance"] == "50,000.00"
 
     def test_parse_income(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/16 14:00:00,网上快捷提现,测试用户A,X888******000A,人民币元,-,"3,000.00",,"80,000.00",在线交易网关,--测试用户A支付宝余额提现-0001',
-                ]
-            ),
-            encoding="utf-8",
-        )
+        txns = _parse(tmp_path, [_row(income="3,000.00")])
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
         assert txns[0].amount == Decimal("-3000.00")
-        assert txns[0].payee == "测试用户A"
 
     def test_parse_interest(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/20 23:59:59,结息,,,人民币元,-,1.23,,"10,000.00",,',
-                ]
-            ),
-            encoding="utf-8",
-        )
+        txns = _parse(
+            tmp_path,
+            [_row(summary="结息", counterparty="", account="", income="1.23",
+                  channel="", remarks="")],
+        )  # fmt: skip
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
         assert txns[0].amount == Decimal("-1.23")
         assert txns[0].payee is None
         assert txns[0].description == "结息"
 
     def test_parse_foreign_currency(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    "2026/06/20 23:30:00,结息,,,港币,现汇,0.88,,5.00,,",
-                ]
-            ),
-            encoding="utf-8",
+        txns = _parse(
+            tmp_path, [_row(currency="港币", cash_remit="现汇", income="0.88")]
         )
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
         assert txns[0].currency == "HKD"
         assert txns[0].amount == Decimal("-0.88")
-
-    def test_parse_multiple_rows(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/15 10:30:00,网上快捷支付,支付宝-测试商户A,X100******999N,人民币元,-,,"1,000.00","50,000.00",在线交易网关,支付宝-测试商户A',
-                    '2026/06/14 09:00:00,互联互通,TEST USER,X200******888N,人民币元,-,,"5,000.00","60,000.00",手机银行,',
-                    '2026/06/13 18:00:00,转入,测试用户B,X300******777N,人民币元,-,"8,000.00",,"70,000.00",手机银行,',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 3
-        assert txns[0].amount == Decimal("1000.00")
-        assert txns[1].amount == Decimal("5000.00")
-        assert txns[2].amount == Decimal("-8000.00")
-
-    def test_empty_file(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(_make_csv([]), encoding="utf-8")
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert txns == []
-
-    def test_skip_invalid_rows(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    "not-a-date,something,,,,,,,,,,",
-                    '2026/06/15 10:30:00,网上快捷支付,测试商户,X100******999N,人民币元,-,,100.00,"50,000.00",在线交易网关,测试商户',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
-
-    def test_remarks_dash_excluded(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/15 15:00:00,网上快捷支付,支付宝-测试电力公司,X100******999N,人民币元,-,,88.88,"50,000.00",在线交易网关,--',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
-        assert txns[0].description == "网上快捷支付"
-
-    def test_remarks_dash_prefix_stripped(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/16 14:00:00,网上快捷提现,测试用户A,X888******000A,人民币元,-,"3,000.00",,"80,000.00",在线交易网关,--测试用户A余额提现-0001',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
-        assert txns[0].description == "网上快捷提现 | 测试用户A余额提现-0001"
-
-    def test_parse_datetime_nbsp(self, tmp_path: Path) -> None:
-        """The real export separates date and time with a non-breaking space."""
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/15\xa010:30:00,网上快捷支付,测试商户,X100******999N,人民币元,-,,100.00,"50,000.00",在线交易网关,测试',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
-        assert txns[0].time is not None
-        assert txns[0].time.hour == 10
+        assert txns[0].metadata["cash_remit"] == "现汇"
 
     def test_unknown_currency_passthrough(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    "2026/06/20 23:30:00,结息,,,澳元,现汇,0.50,,10.00,,",
-                ]
-            ),
-            encoding="utf-8",
-        )
+        txns = _parse(tmp_path, [_row(currency="澳元", income="0.50")])
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
         assert txns[0].currency == "AUD"
 
-    def test_both_income_and_expense(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/15 10:30:00,测试摘要,测试商户,X100******999N,人民币元,-,200.00,300.00,"50,000.00",在线交易网关,测试',
-                ]
-            ),
-            encoding="utf-8",
-        )
+    def test_empty_file(self, tmp_path: Path) -> None:
+        assert _parse(tmp_path, []) == []
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
+    def test_skip_invalid_rows(self, tmp_path: Path) -> None:
+        txns = _parse(
+            tmp_path,
+            [_row(date="not-a-date", expense="10.00"), _row(expense="100.00")],
+        )
 
         assert len(txns) == 1
+        assert txns[0].amount == Decimal("100.00")
+
+    def test_remarks_dash_prefix_stripped(self, tmp_path: Path) -> None:
+        txns = _parse(
+            tmp_path, [_row(expense="10.00", summary="summary-a", remarks="--remark-a")]
+        )
+
+        assert txns[0].description == "summary-a | remark-a"
+
+    def test_remarks_double_dash_excluded(self, tmp_path: Path) -> None:
+        txns = _parse(
+            tmp_path, [_row(expense="10.00", summary="summary-a", remarks="--")]
+        )
+
+        assert txns[0].description == "summary-a"
+
+    def test_both_income_and_expense(self, tmp_path: Path) -> None:
+        txns = _parse(tmp_path, [_row(income="200.00", expense="300.00")])
+
         assert txns[0].amount == Decimal("300.00")
 
-    def test_header_not_at_row_zero(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        content = "\n".join(
-            [
-                "中国银行个人网上银行",
-                "查询日期: 2026-06-15",
-                "交易时间,业务摘要,对方账户名称,对方账户账号,币种,钞/汇,收入金额,支出金额,余额,交易渠道/场所,附言",
-                '2026/06/15 10:30:00,网上快捷支付,测试商户,X100******999N,人民币元,-,,100.00,"50,000.00",在线交易网关,测试',
-            ]
-        )
-        csv_file.write_text(content, encoding="utf-8")
+    def test_header_after_preamble(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, [_row(expense="100.00")], preamble=["title", "note"])
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
+        txns = BOCDebitProvider().parse(path)
 
         assert len(txns) == 1
         assert txns[0].source_line == 4
 
-    def test_gbk_encoding(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_bytes(
-            _make_csv(
-                [
-                    '2026/06/15 10:30:00,网上快捷支付,测试商户,X100******999N,人民币元,-,,500.00,"50,000.00",在线交易网关,测试商户',
-                ]
-            ).encode("gbk"),
-        )
+    def test_missing_column_skips_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "中国银行.csv"
+        header = "\t".join(c for c in HEADER if c != "余额")
+        path.write_bytes(("\ufeff" + header + "\r\n").encode("utf-16-le"))
 
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert len(txns) == 1
-        assert txns[0].amount == Decimal("500.00")
-
-    def test_metadata_channel(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/14 09:00:00,互联互通,TEST USER,X200******888N,人民币元,-,,"5,000.00","60,000.00",手机银行,',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        provider = BOCDebitProvider()
-        txns = provider.parse(csv_file)
-
-        assert txns[0].metadata["channel"] == "手机银行"
-        assert txns[0].metadata["summary"] == "互联互通"
+        assert BOCDebitProvider().parse(path) == []
 
     def test_can_handle_csv(self, tmp_path: Path) -> None:
-        csv_file = tmp_path / "中国银行.csv"
-        csv_file.write_text(
-            _make_csv(
-                [
-                    '2026/06/15 10:30:00,网上快捷支付,测试商户,X100******999N,人民币元,-,,100.00,"50,000.00",在线交易网关,测试',
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        assert BOCDebitProvider.can_handle(csv_file)
+        assert BOCDebitProvider.can_handle(_write(tmp_path, [_row(expense="10.00")]))
 
     def test_no_handle_pdf(self, tmp_path: Path) -> None:
         """BOC credit statements are the PDFs."""
@@ -295,45 +178,70 @@ class TestBOCDebitProvider:
 
         assert not BOCDebitProvider.can_handle(pdf_file)
 
-    def test_parse_utf16_tab_export(self, tmp_path: Path) -> None:
-        """The downloaded UTF-16 LE export: tab-separated, date-only, 12 columns."""
-        header = "\t".join(
+    def test_rows_come_out_oldest_first(self, tmp_path: Path) -> None:
+        """The download lists the newest row first."""
+        txns = _parse(
+            tmp_path,
             [
-                "交易日期",
-                "业务摘要",
-                "对方账户名称",
-                "对方账户账号",
-                "币种",
-                "钞/汇",
-                "收入金额",
-                "支出金额",
-                "余额",
-                "交易渠道",
-                "网点名称",
-                "附言",
-            ]
+                _row(date="2030/01/09", expense="30.00"),
+                _row(date="2030/01/05", expense="20.00"),
+                _row(date="2030/01/02", expense="10.00"),
+            ],
         )
-        rows = [
-            '2030/01/02\t网上快捷支付\tpayee-a\tX100******999N\t人民币元\t-\t\t"1,020.00"\t"4,360.00"\t在线交易网关\tbranch-a\tremark-a',
-            '2030/01/03\t结息\t\t\t港币\t现汇\t"0.70"\t\t"40.00"\t\t\t',
+
+        assert [t.date.isoformat() for t in txns] == [
+            "2030-01-02",
+            "2030-01-05",
+            "2030-01-09",
         ]
-        csv_file = tmp_path / "BOC_debit.csv"
-        content = "\r\n".join([header, *rows]) + "\r\n"
-        csv_file.write_bytes(("\ufeff" + content).encode("utf-16-le"))
+        assert [t.amount for t in txns] == [
+            Decimal("10.00"),
+            Decimal("20.00"),
+            Decimal("30.00"),
+        ]
 
-        provider = BOCDebitProvider()
-        assert provider.can_handle(csv_file)
-        txns = provider.parse(csv_file)
+    def test_same_day_rows_come_out_in_booking_order(self, tmp_path: Path) -> None:
+        txns = _parse(
+            tmp_path,
+            [
+                _row(date="2030/01/09", expense="30.00", balance="940.00"),
+                _row(date="2030/01/09", expense="20.00", balance="970.00"),
+                _row(date="2030/01/09", expense="10.00", balance="990.00"),
+            ],
+        )
 
-        assert len(txns) == 2
-        assert txns[0].date.isoformat() == "2030-01-02"
-        assert txns[0].time is None
-        assert txns[0].amount == Decimal("1020.00")
-        assert txns[0].payee == "payee-a"
-        assert txns[0].description == "网上快捷支付 | remark-a"
-        assert txns[0].metadata["channel"] == "在线交易网关"
-        assert txns[0].metadata["balance"] == "4,360.00"
-        assert txns[0].source_line == 2
-        assert txns[1].amount == Decimal("-0.70")
-        assert txns[1].currency == "HKD"
-        assert txns[1].metadata["cash_remit"] == "现汇"
+        assert [t.metadata["balance"] for t in txns] == ["990.00", "970.00", "940.00"]
+
+
+def test_balance_takes_the_last_booked_row_of_the_last_day(tmp_path: Path) -> None:
+    statement = _write(
+        tmp_path,
+        [
+            _row(date="2030/01/09", expense="30.00", balance="940.00"),
+            _row(date="2030/01/09", expense="20.00", balance="970.00"),
+            _row(date="2030/01/09", expense="10.00", balance="990.00"),
+            _row(date="2030/01/05", expense="10.00", balance="1,000.00"),
+        ],
+    )
+    (tmp_path / "bean-sieve.yaml").write_text(
+        "providers:\n"
+        "  boc_debit:\n"
+        "    balance: true\n"
+        "    accounts:\n"
+        '      "1234": Assets:Bank:BOC\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "main.bean").write_text(
+        "2029-01-01 open Assets:Bank:BOC\n", encoding="utf-8"
+    )
+    out = tmp_path / "pending.bean"
+    full_reconcile(
+        statement_paths=[statement],
+        ledger_path=tmp_path / "main.bean",
+        config_path=tmp_path / "bean-sieve.yaml",
+        output_path=out,
+    )
+
+    assert "2030-01-10 balance Assets:Bank:BOC  940.00 CNY" in out.read_text(
+        encoding="utf-8"
+    )

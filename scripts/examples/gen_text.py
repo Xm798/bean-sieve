@@ -83,6 +83,35 @@ def cmb_debit(out_dir: Path) -> None:
     write_text(out_dir / "CMB_20300801-20300831.csv", "\n".join(lines) + "\n")
 
 
+@generator("boc_debit")
+def boc_debit(out_dir: Path) -> None:
+    header = "\t".join(
+        ["交易日期", "业务摘要", "对方账户名称", "对方账户账号", "币种", "钞/汇",
+         "收入金额", "支出金额", "余额", "交易渠道", "网点名称", "附言"]
+    )  # fmt: skip
+    # BOC downloads latest first.
+    # date, summary, counterparty, counter_account, income, expense, balance, channel, remark
+    rows = [
+        ("2030/04/25", "网上快捷支付", "支付宝-shop-d", "X200******002B", "", "28.00", "5,239.10", "在线交易网关", "支付宝-晚餐"),
+        ("2030/04/25", "结息", "", "", "2.10", "", "5,267.10", "", ""),
+        ("2030/04/12", "转账支出", "测试用户", "6222****5678", "", "2,000.00", "5,265.00", "手机银行", "--跨行转出"),
+        ("2030/04/08", "网上快捷提现", "测试用户", "X400******004D", "500.00", "", "7,265.00", "在线交易网关", "--测试用户支付宝余额提现"),
+        ("2030/04/06", "网上快捷支付", "财付通-store-c", "X300******003C", "", "1,200.00", "6,765.00", "在线交易网关", "财付通-store-c"),
+        ("2030/04/03", "网上快捷支付", "支付宝-restaurant-b", "X200******002B", "", "35.00", "7,965.00", "在线交易网关", "支付宝-午餐"),
+        ("2030/04/01", "代发工资", "employer-a", "X100******001A", "8,000.00", "", "8,000.00", "批量代发", "--工资"),
+    ]  # fmt: skip
+    lines = [header]
+    for d, summary, cp, ca, inc, exp, bal, channel, remark in rows:
+        cells = [
+            f'"{d}"', summary, cp, ca, "人民币元", "-",
+            f'"{inc}"' if inc else "", f'"{exp}"' if exp else "",
+            f'"{bal}"', channel, "-", remark,
+        ]  # fmt: skip
+        lines.append("\t".join(cells))
+    content = "\ufeff" + "\r\n".join(lines) + "\r\n"
+    write_text(out_dir / "中国银行借记卡.csv", content, encoding="utf-16-le")
+
+
 @generator("icbc_debit")
 def icbc_debit(out_dir: Path) -> None:
     header = (

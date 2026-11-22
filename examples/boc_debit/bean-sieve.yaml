@@ -5,15 +5,14 @@ defaults:
   date_tolerance: 1
   flag: "!"
   output_metadata:
-    - time
     - source
-  sort_by_time: asc
 
 providers:
   boc_debit:
     # The CSV carries no card number; a single entry applies to every row.
     accounts:
       "1234": Assets:Bank:BOC
+    balance: true
 
 rules:
   - description: "代发工资"

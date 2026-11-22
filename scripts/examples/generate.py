@@ -9,9 +9,9 @@ statement file is written; ``bean-sieve.yaml``, ``ledger.bean`` and
 content changed.
 
 The output is deterministic: rerunning on an unchanged generator reproduces
-the committed bytes. Examples whose statement was written by hand (boc_debit,
-cncbi_debit, hsbchk_credit, hsbchk_debit, wechat) have no generator; their
-committed file is the source of truth.
+the committed bytes. Examples whose statement was written by hand (cncbi_debit,
+hsbchk_credit, hsbchk_debit, wechat) have no generator; their committed file is
+the source of truth.
 """
 
 import argparse

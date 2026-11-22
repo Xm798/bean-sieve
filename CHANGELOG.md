@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 微信支付：零钱提现的服务费单独记账，零钱按提现总额扣减；账本里按扣费后金额记的提现仍能匹配
 - `bean-sieve.example.yaml`：App Store 改用资产账户，众安银行各币种共用一个账户，汇立银行去掉不起作用的 `balance: true`
 - 余额为 0.00 时也生成 `balance` 断言
+- 中国银行借记卡：同一天有多笔交易时余额断言不再取错行；移除复制表格保存的 CSV 格式，只支持网银下载的文件
 
 ## [0.8.0] - 2026-10-29
 

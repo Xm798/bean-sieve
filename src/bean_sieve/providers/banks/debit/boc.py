@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import logging
-from datetime import date, time
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,13 +29,9 @@ class BOCDebitProvider(BaseProvider):
 
     Downloaded from: https://ebsnew.boc.cn/boc15/login.html?locale=zh
 
-    Two layouts share the same fields, so columns are located by header name:
-    - Copied table (查询 → 复制表格 → 保存为 CSV): UTF-8, comma-separated,
-      columns 交易时间 (date and time), 业务摘要, 对方账户名称, 对方账户账号,
-      币种, 钞/汇, 收入金额, 支出金额, 余额, 交易渠道/场所, 附言
-    - Downloaded export: UTF-16 LE with a BOM, tab-separated, 交易日期 (date
-      only) in place of 交易时间, 交易渠道 in place of 交易渠道/场所, and an
-      extra 网点名称 column
+    The download is UTF-16 LE with a BOM, tab-separated, newest row first:
+    - Columns 交易日期 (date only), 业务摘要, 对方账户名称, 对方账户账号, 币种,
+      钞/汇, 收入金额, 支出金额, 余额, 交易渠道, 网点名称, 附言
     - Amounts use thousand separators (commas)
     - Multi-currency support (人民币元, 港币, etc.)
     """
@@ -48,18 +44,18 @@ class BOCDebitProvider(BaseProvider):
     per_card_statement = True  # BOC exports one statement per card
     unkeyed_rows_share_account = True
 
-    COLUMN_NAMES: dict[str, tuple[str, ...]] = {
-        "tx_time": ("交易时间", "交易日期"),
-        "summary": ("业务摘要",),
-        "counterparty": ("对方账户名称",),
-        "counterparty_account": ("对方账户账号",),
-        "currency": ("币种",),
-        "cash_remit": ("钞/汇",),
-        "income": ("收入金额",),
-        "expense": ("支出金额",),
-        "balance": ("余额",),
-        "channel": ("交易渠道/场所", "交易渠道"),
-        "remarks": ("附言",),
+    COLUMN_NAMES: dict[str, str] = {
+        "tx_date": "交易日期",
+        "summary": "业务摘要",
+        "counterparty": "对方账户名称",
+        "counterparty_account": "对方账户账号",
+        "currency": "币种",
+        "cash_remit": "钞/汇",
+        "income": "收入金额",
+        "expense": "支出金额",
+        "balance": "余额",
+        "channel": "交易渠道",
+        "remarks": "附言",
     }
     HEADER_KEYWORDS = ("业务摘要", "收入金额", "支出金额")
 
@@ -73,8 +69,7 @@ class BOCDebitProvider(BaseProvider):
             logger.warning("Cannot find header row in %s", file_path)
             return []
 
-        delimiter = "\t" if "\t" in lines[header_idx] else ","
-        reader = csv.reader(lines[header_idx:], delimiter=delimiter)
+        reader = csv.reader(lines[header_idx:], delimiter="\t")
         header = [c.strip() for c in next(reader)]
         columns = self._locate_columns(header)
         if columns is None:
@@ -91,18 +86,18 @@ class BOCDebitProvider(BaseProvider):
             if txn:
                 transactions.append(txn)
 
+        # The download lists rows newest first and has no time column, so the
+        # reversal is what keeps same-date rows in booking order for the
+        # balance directive.
+        transactions.reverse()
         self.assign_statement_periods(transactions)
         return transactions
 
     def _locate_columns(self, header: list[str]) -> dict[str, int] | None:
         """Map each field to its column index; None when a column is missing."""
-        columns: dict[str, int] = {}
-        for key, names in self.COLUMN_NAMES.items():
-            index = next((header.index(n) for n in names if n in header), None)
-            if index is None:
-                return None
-            columns[key] = index
-        return columns
+        if not all(name in header for name in self.COLUMN_NAMES.values()):
+            return None
+        return {key: header.index(name) for key, name in self.COLUMN_NAMES.items()}
 
     def _parse_row(
         self,
@@ -110,7 +105,7 @@ class BOCDebitProvider(BaseProvider):
         row_num: int,
         file_path: Path,
     ) -> Transaction | None:
-        tx_date, tx_time = self._parse_datetime(row["tx_time"])
+        tx_date = self._parse_date(row["tx_date"])
         if tx_date is None:
             return None
 
@@ -132,7 +127,6 @@ class BOCDebitProvider(BaseProvider):
 
         return Transaction(
             date=tx_date,
-            time=tx_time,
             amount=amount,
             currency=currency,
             description=description,
@@ -144,26 +138,13 @@ class BOCDebitProvider(BaseProvider):
         )
 
     @staticmethod
-    def _parse_datetime(value: str) -> tuple[date | None, time | None]:
-        """Parse 'YYYY/MM/DD' with an optional 'HH:MM:SS' time."""
-        if not value or not value[0].isdigit():
-            return None, None
+    def _parse_date(value: str) -> date | None:
+        """Parse 'YYYY/MM/DD'."""
         try:
-            normalized = value.replace("\xa0", " ").replace("/", "-")
-            parts = normalized.split(" ")
-            date_parts = parts[0].split("-")
-            tx_date = date(int(date_parts[0]), int(date_parts[1]), int(date_parts[2]))
-            tx_time = None
-            if len(parts) > 1:
-                time_parts = parts[1].split(":")
-                tx_time = time(
-                    int(time_parts[0]),
-                    int(time_parts[1]),
-                    int(time_parts[2]) if len(time_parts) > 2 else 0,
-                )
-            return tx_date, tx_time
-        except (ValueError, IndexError):
-            return None, None
+            year, month, day = value.split("/")
+            return date(int(year), int(month), int(day))
+        except ValueError:
+            return None
 
     def _parse_amount(self, row: dict[str, str]) -> Decimal | None:
         expense = to_decimal(row["expense"])
