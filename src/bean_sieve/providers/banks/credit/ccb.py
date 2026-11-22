@@ -20,6 +20,9 @@ from ...base import BaseProvider
 logger = logging.getLogger(__name__)
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# The bank leaves an installment-plan refund out of the card balance: the
+# refund reaches the card later as smaller monthly instalment rows.
+_UNBILLED_REFUND_PREFIX = "分期退货"
 # A card cell can add a second suffix or a channel to the card's own, as
 # "1234/5678" or "1234/扫码"; the leading four digits name the card.
 _CARD_RE = re.compile(r"^(\d{4})(?:/\S+)?$")
@@ -65,6 +68,7 @@ class CCBCreditProvider(BaseProvider):
     and 交易描述. It prints no range, so each card's period is the span of
     its booked dates. A row whose 交易日 starts with "*" is the total of an
     installment plan, which the bank does not bill; its monthly rows are.
+    A 分期退货 row in any source is likewise outside the balance and skipped.
     """
 
     provider_id = "ccb_credit"
@@ -173,6 +177,11 @@ class CCBCreditProvider(BaseProvider):
             return None
         # The description is never quoted, so a comma inside it splits the row.
         description = ",".join(row[columns["交易描述"] :]).strip()
+        if _is_unbilled_refund(description):
+            logger.debug(
+                "Skipping unbilled installment refund, row %d of %s", row_idx, file_path
+            )
+            return None
         metadata: dict[str, Any] = {}
         if txn_type := cell("类型"):
             metadata["transaction_type"] = txn_type
@@ -200,6 +209,8 @@ class CCBCreditProvider(BaseProvider):
                 continue
             for row in table.find_all("tr"):
                 cells = [c.get_text(strip=True) for c in row.find_all("td")]
+                # A "*"-dated memo row fails the date match: the bank keeps it
+                # out of the balance, so the drop is intended.
                 if len(cells) >= 6 and _DATE_RE.match(cells[0]):
                     rows.append(cells)
         return _cycle(_MAIL_CYCLE_RE.search(soup.get_text())), rows
@@ -232,6 +243,13 @@ class CCBCreditProvider(BaseProvider):
             card_match = _CARD_RE.match(card_cell)
             card_last4 = card_match[1] if card_match else card_cell
             description = cells[3]
+            if _is_unbilled_refund(description):
+                logger.debug(
+                    "Skipping unbilled installment refund, row %d of %s",
+                    row_idx,
+                    file_path,
+                )
+                return None
 
             trans_date = self._parse_date(trans_date_str)
             post_date = self._parse_date(post_date_str)
@@ -291,6 +309,10 @@ class CCBCreditProvider(BaseProvider):
             return Decimal(cleaned)
         except Exception:
             return None
+
+
+def _is_unbilled_refund(description: str) -> bool:
+    return description.startswith(_UNBILLED_REFUND_PREFIX)
 
 
 def _cycle(match: re.Match[str] | None) -> tuple[date, date] | None:

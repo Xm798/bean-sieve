@@ -350,17 +350,12 @@ _PDF_XS = [30, 85, 153, 192, 400, 430, 495, 525]
 PdfRow = tuple[str, str, str, str, str, str, str, str]
 
 
+def _row(trade: str, desc: str, amount: str) -> PdfRow:
+    return (trade, trade, "4680", desc, "CNY", amount, "CNY", amount)
+
+
 ROWS: list[PdfRow] = [
-    (
-        "2030-03-02",
-        "2030-03-02",
-        "4680",
-        "支付宝-payee-a",
-        "CNY",
-        "51.00",
-        "CNY",
-        "51.00",
-    ),
+    _row("2030-03-02", "支付宝-payee-a", "51.00"),
     ("2030-03-05", "2030-03-06", "4680", "shop-b", "HKD", "62.00", "CNY", "57.00"),
     (
         "2030-03-08",
@@ -372,16 +367,7 @@ ROWS: list[PdfRow] = [
         "CNY",
         "64.00",
     ),
-    (
-        "2030-03-12",
-        "2030-03-12",
-        "4680",
-        "退货-shop-b",
-        "CNY",
-        "-57.00",
-        "CNY",
-        "-57.00",
-    ),
+    _row("2030-03-12", "退货-shop-b", "-57.00"),
     (
         "2030-03-20",
         "2030-03-21",
@@ -901,3 +887,81 @@ def test_mail_wins_its_cycle_and_the_export_fills_the_rest(tmp_path):
         ]
         assert result.coverage is not None
         assert [d.entry.path for d in result.coverage.drops] == [export]
+
+
+# 分期退货 and the memo row stay outside the balance; every other row counts.
+UNBILLED_REFUND_ROWS: list[PdfRow] = [
+    _row("2030-03-02", "分期退货银联-payee-x", "-30.00"),
+    _row("*2030-03-02", "分期总额(不计入账单)payee-x", "90.00"),
+    _row("2030-03-03", "跨行退货银联-payee-y", "-10.00"),
+    _row("2030-03-04", "转分期付款", "-20.00"),
+    _row("2030-03-05", "冲减年费", "-40.00"),
+    _row("2030-03-06", "商户分期1/3:payee-x", "30.00"),
+    _row("2030-03-07", "分期利息（payee-x）", "5.00"),
+]
+BILLED_DESCRIPTIONS = [
+    "跨行退货银联-payee-y",
+    "转分期付款",
+    "冲减年费",
+    "商户分期1/3:payee-x",
+    "分期利息（payee-x）",
+]
+
+
+class TestCCBUnbilledInstallmentRefund:
+    cycle = "2030/03/01-2030/03/31"
+
+    def test_mail_skips_the_refund_and_the_memo_row(self, tmp_path, caplog):
+        eml = write_ccb_eml(tmp_path / "s.eml", UNBILLED_REFUND_ROWS, self.cycle)
+
+        with caplog.at_level(logging.DEBUG):
+            txns = CCBCreditProvider().parse(eml)
+
+        descriptions = [t.description for t in txns]
+        assert not any(d.startswith(("分期退货", "分期总额")) for d in descriptions)
+        assert "installment refund" in caplog.text
+
+    def test_mail_keeps_the_look_alikes(self, tmp_path):
+        eml = write_ccb_eml(tmp_path / "s.eml", UNBILLED_REFUND_ROWS, self.cycle)
+
+        txns = CCBCreditProvider().parse(eml)
+
+        assert [t.description for t in txns] == BILLED_DESCRIPTIONS
+        assert txns[1].amount == Decimal("-20.00")
+
+    def test_reissue_matches_the_mail(self, tmp_path):
+        pdf = write_ccb_pdf(tmp_path / "r.pdf", UNBILLED_REFUND_ROWS, self.cycle)
+        eml = write_ccb_eml(tmp_path / "s.eml", UNBILLED_REFUND_ROWS, self.cycle)
+
+        provider = CCBCreditProvider()
+        assert [t.description for t in provider.parse(pdf)] == BILLED_DESCRIPTIONS
+        assert shape(provider.parse(pdf)) == shape(provider.parse(eml))
+
+    def test_export_skips_the_refund_and_the_memo_row(self, tmp_path, caplog):
+        rows = [
+            csv_row("20300307", "20300307", CARD_A, "分期", "5.00", "分期利息（p-x）"),
+            csv_row("20300305", "20300305", CARD_A, "退货退税", "-15.00", "退税-p-y"),
+            csv_row("20300304", "20300304", CARD_A, "分期", "-20.00", "转分期付款"),
+            csv_row(
+                "20300302", "20300302", CARD_A, "分期", "-30.00", "分期退货银联-p-x"
+            ),
+            " "
+            + csv_row(
+                "*20300302",
+                "20300302",
+                CARD_A,
+                "分期",
+                "90.00",
+                "分期总额(不计入账单)p-x",
+            )[2:],
+        ]
+
+        with caplog.at_level(logging.DEBUG):
+            txns = CCBCreditProvider().parse(write_ccb_csv(tmp_path / "a.csv", rows))
+
+        assert [t.description for t in txns] == [
+            "转分期付款",
+            "退税-p-y",
+            "分期利息（p-x）",
+        ]
+        assert "installment refund" in caplog.text
