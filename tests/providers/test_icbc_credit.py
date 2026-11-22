@@ -6,7 +6,6 @@ from pathlib import Path
 import fitz
 import pytest
 
-from bean_sieve.core.coverage import CoverageEntry, select
 from bean_sieve.core.metadata_keys import (
     ORIGINAL_AMOUNT,
     ORIGINAL_CURRENCY,
@@ -14,6 +13,7 @@ from bean_sieve.core.metadata_keys import (
 )
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.credit.icbc import ICBCCreditProvider
+from tests.helpers import select_coverage
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
@@ -307,18 +307,6 @@ EXPORT_PAGE_2: list[ExportRow] = [
         ["shop-c"],
     ),
 ]
-
-
-def _select(paths: list[Path], provider: ICBCCreditProvider) -> list:
-    """Rows of the files that statement selection keeps, in file order."""
-    ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
-    parsed = {path: provider.parse(path) for path in paths}
-    entries = [
-        CoverageEntry("icbc_credit", path, cov, ranks[cov.source])
-        for path in paths
-        for cov in provider.coverage(path, parsed[path])
-    ]
-    return select(entries).keep([t for rows in parsed.values() for t in rows])
 
 
 @pytest.fixture
@@ -626,13 +614,13 @@ class TestCoverage:
             "70.00/RMB(支出)",
         )
         real = write_reissue(tmp_path / "b.pdf", [other])
-        kept = _select([quiet, real], provider)
+        _, kept = select_coverage(provider, [quiet, real])
         assert [t.card_last4 for t in kept if t.source_file == real] == ["5678"]
 
     def test_quiet_statement_clips_the_export_in_its_cycle(self, provider, tmp_path):
         quiet = write_reissue(tmp_path / "q.pdf", [], summary_cards=("1111",))
         export = write_export(tmp_path / "e.pdf", [EXPORT_PAGE_1, EXPORT_PAGE_2])
-        kept = _select([quiet, export], provider)
+        _, kept = select_coverage(provider, [quiet, export])
         # Every export row in the May cycle is dropped; the June rows stay.
         assert [t.date for t in kept] == [
             date(2030, 6, 2),
@@ -663,7 +651,7 @@ class TestCoverage:
         ]
         if reverse:
             paths.reverse()
-        kept = _select(paths, provider)
+        _, kept = select_coverage(provider, paths)
         by_file = {
             path.name: sum(t.source_file == path for t in kept) for path in paths
         }

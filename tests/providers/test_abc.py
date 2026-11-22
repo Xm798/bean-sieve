@@ -11,7 +11,6 @@ from beancount.parser import parser
 
 from bean_sieve.api import full_reconcile
 from bean_sieve.config.schema import Config, ProviderConfig
-from bean_sieve.core.coverage import CoverageEntry, select
 from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
 from bean_sieve.core.types import (
     MatchResult,
@@ -20,6 +19,7 @@ from bean_sieve.core.types import (
 )
 from bean_sieve.providers import PROVIDERS, get_provider
 from bean_sieve.providers.banks.credit.abc import ABCCreditProvider
+from tests.helpers import select_coverage
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
@@ -1286,14 +1286,9 @@ class TestABCReissue:
         provider = ABCCreditProvider()
         eml = write_abc_eml(tmp_path / "s.eml", ROWS)
         pdf = write_abc_pdf(tmp_path / "r.pdf", ROWS)
-        ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
-        entries = [
-            CoverageEntry("abc_credit", path, cov, ranks[cov.source])
-            for path in (eml, pdf)
-            for cov in provider.coverage(path, provider.parse(path))
-        ]
+        selection, _ = select_coverage(provider, [eml, pdf])
         result = empty_result()
-        result.coverage = select(entries)
+        result.coverage = selection
 
         output = provider.post_output(
             "",
@@ -1333,14 +1328,7 @@ class TestABCCoverage:
         ]
         if reverse:
             paths.reverse()
-        ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
-        parsed = {path: provider.parse(path) for path in paths}
-        entries = [
-            CoverageEntry("abc_credit", path, cov, ranks[cov.source])
-            for path in paths
-            for cov in provider.coverage(path, parsed[path])
-        ]
-        kept = select(entries).keep([t for rows in parsed.values() for t in rows])
+        _, kept = select_coverage(provider, paths)
         by_file = {
             path.name: sum(t.source_file == path for t in kept) for path in paths
         }

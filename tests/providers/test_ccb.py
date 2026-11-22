@@ -8,7 +8,6 @@ import pytest
 
 from bean_sieve.api import _provider_account
 from bean_sieve.config.schema import Config
-from bean_sieve.core.coverage import CoverageEntry, select
 from bean_sieve.core.metadata_keys import (
     ORIGINAL_AMOUNT,
     ORIGINAL_CURRENCY,
@@ -16,6 +15,7 @@ from bean_sieve.core.metadata_keys import (
 )
 from bean_sieve.providers import PROVIDERS, get_provider
 from bean_sieve.providers.banks.credit.ccb import CCBCreditProvider
+from tests.helpers import select_coverage
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
@@ -574,14 +574,7 @@ class TestCCBCoverage:
         ]
         if reverse:
             paths.reverse()
-        ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
-        parsed = {path: provider.parse(path) for path in paths}
-        entries = [
-            CoverageEntry("ccb_credit", path, cov, ranks[cov.source])
-            for path in paths
-            for cov in provider.coverage(path, parsed[path])
-        ]
-        kept = select(entries).keep([t for rows in parsed.values() for t in rows])
+        _, kept = select_coverage(provider, paths)
         by_file = {
             path.name: sum(t.source_file == path for t in kept) for path in paths
         }

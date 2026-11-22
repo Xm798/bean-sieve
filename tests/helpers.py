@@ -3,13 +3,39 @@ from datetime import date
 from pathlib import Path
 
 from bean_sieve.api import full_reconcile
+from bean_sieve.core.coverage import CoverageEntry, CoverageSelection, select
 from bean_sieve.core.sieve import Sieve, SieveConfig
-from bean_sieve.core.types import MatchResult
+from bean_sieve.core.types import MatchResult, Transaction
+from bean_sieve.providers.base import BaseProvider
 
 ALIPAY_DATA_HEADER = (
     "交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,"
     "交易状态,交易订单号,商家订单号,备注,"
 )
+
+
+def select_coverage(
+    provider: BaseProvider, paths: list[Path]
+) -> tuple[CoverageSelection, list[Transaction]]:
+    """Run statement selection over `paths` the way `api._select_coverage` does.
+
+    Returns the selection and the parsed rows it keeps, in file order.
+    """
+    ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
+    parsed = {path: provider.parse(path) for path in paths}
+    entries = [
+        CoverageEntry(
+            provider.provider_id,
+            path,
+            cov,
+            ranks.get(cov.source, len(ranks)),
+        )
+        for path in paths
+        for cov in provider.coverage(path, parsed[path])
+    ]
+    selection = select(entries)
+    kept = selection.keep([t for rows in parsed.values() for t in rows])
+    return selection, kept
 
 
 def write_alipay_csv(

@@ -9,6 +9,7 @@ import pytest
 from bean_sieve.api import full_reconcile
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.banks.credit.cmb import CMBCreditProvider
+from tests.helpers import select_coverage
 
 
 def create_cmb_eml(html_content: str, subject: str = "招商银行信用卡电子账单") -> str:
@@ -1055,21 +1056,6 @@ class TestCMBCoverage:
         assert cov.source == "reissue"
         assert cov.rows == txns
 
-    def _select(self, paths: list[Path]):
-        from bean_sieve.core.coverage import CoverageEntry, select
-
-        provider = CMBCreditProvider()
-        ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
-        parsed = {path: provider.parse(path) for path in paths}
-        entries = [
-            CoverageEntry("cmb_credit", path, cov, ranks[cov.source])
-            for path in paths
-            for cov in provider.coverage(path, parsed[path])
-        ]
-        selection = select(entries)
-        kept = selection.keep([txn for path in paths for txn in parsed[path]])
-        return selection, kept
-
     @pytest.mark.parametrize("eml_first", [True, False])
     def test_eml_wins_over_the_pdf_of_its_month(self, tmp_path, eml_first):
         eml = self._eml(tmp_path, self._itemized_html())
@@ -1078,7 +1064,7 @@ class TestCMBCoverage:
             [eml, reissue, other_month] if eml_first else [reissue, other_month, eml]
         )
 
-        selection, _ = self._select(paths)
+        selection, _ = select_coverage(CMBCreditProvider(), paths)
 
         assert {e.path for e in selection.adopted} == {eml, other_month}
         assert [d.entry.path for d in selection.drops] == [reissue]
@@ -1096,7 +1082,7 @@ class TestCMBCoverage:
             ],
         )
 
-        selection, kept = self._select([eml, reissue])
+        selection, kept = select_coverage(CMBCreditProvider(), [eml, reissue])
 
         assert sorted((t.currency, t.source_file) for t in kept) == [
             ("CNY", eml),
@@ -1145,7 +1131,7 @@ class TestCMBCoverage:
         reissue = self._usd_reissue(tmp_path)
 
         covs, _ = self._coverage(eml)
-        _, kept = self._select([eml, reissue])
+        _, kept = select_coverage(CMBCreditProvider(), [eml, reissue])
 
         assert [(c.account, c.itemized) for c in covs] == [
             ("CNY", True),
@@ -1182,7 +1168,7 @@ class TestCMBCoverage:
         reissue = self._usd_reissue(tmp_path)
 
         covs, _ = self._coverage(eml)
-        selection, kept = self._select([eml, reissue])
+        selection, kept = select_coverage(CMBCreditProvider(), [eml, reissue])
 
         assert [(c.account, c.itemized, len(c.rows)) for c in covs] == [
             ("CNY", True, 1),
@@ -1232,7 +1218,7 @@ class TestCMBCoverage:
             ],
         )
 
-        selection, kept = self._select([reissue, eml])
+        selection, kept = select_coverage(CMBCreditProvider(), [reissue, eml])
 
         assert sorted((t.currency, t.source_file) for t in kept) == [
             ("CNY", eml),
