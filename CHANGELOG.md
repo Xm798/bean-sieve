@@ -85,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 农业、建设、兴业、平安银行借记卡：按文件内容识别账单，不再依赖银行默认文件名
 - 微信支付：零钱提现的服务费单独记账，零钱按提现总额扣减；账本里按扣费后金额记的提现仍能匹配
 - `bean-sieve.example.yaml`：App Store 改用资产账户，众安银行各币种共用一个账户，汇立银行去掉不起作用的 `balance: true`
+- 余额为 0.00 时也生成 `balance` 断言
 
 ## [0.8.0] - 2026-10-29
 

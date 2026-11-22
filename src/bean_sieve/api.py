@@ -804,16 +804,14 @@ def _generate_balance_directives(
         )
         last_txn = txns[-1]
 
-        balance_str = last_txn.metadata.get("balance")
-        if not balance_str:
+        balance = last_txn.metadata.get("balance")
+        if balance is None or balance == "":
             continue
 
         try:
-            balance_amount = Decimal(str(balance_str).replace(",", "").strip())
+            balance_amount = Decimal(str(balance).replace(",", "").strip())
         except (ValueError, InvalidOperation):
-            logger.warning(
-                "Cannot parse balance '%s' for account %s", balance_str, account
-            )
+            logger.warning("Cannot parse balance '%s' for account %s", balance, account)
             continue
 
         # Without a statement period, the day after the last booking: no row is

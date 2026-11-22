@@ -252,6 +252,22 @@ def _balance_row(
     )
 
 
+def test_zero_decimal_balance_is_asserted():
+    """A paid-off card reports a balance of Decimal 0, which is still a balance."""
+    from decimal import Decimal
+
+    from bean_sieve.api import _generate_balance_directives
+    from bean_sieve.config.schema import Config, ProviderConfig
+
+    cfg = Config(providers={"fake_debit": ProviderConfig(balance=True)})
+    row = _balance_row(trade_day=4, balance="unused")
+    row.metadata["balance"] = Decimal("0.00")
+
+    assert _generate_balance_directives([row], cfg) == (
+        "\n2030-09-05 balance Assets:Bank:A  0.00 HKD\n"
+    )
+
+
 def test_balance_follows_the_last_posted_row():
     """The balance column runs in posting order, so a late-posted row is last."""
     from bean_sieve.api import _generate_balance_directives
