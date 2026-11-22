@@ -78,10 +78,11 @@ def test_site_data_carries_category_titles_and_detection_facts(exporter) -> None
     assert scopes["alipay"] == ["header"]
     for pid in ("spdb_debit", "boc_credit"):
         assert scopes[pid] == ["pdf"]
-    for pid in ("icbc_credit", "cgb_credit", "abc_credit"):
+    for pid in ("cgb_credit", "abc_credit"):
         assert scopes[pid] == ["eml", "pdf"]
     assert scopes["ccb_credit"] == ["eml", "pdf", "header"]
-    for pid in ("welab_debit", "zabank_debit"):
+    # icbc_credit and icbc_debit tell a CSV download apart by its header.
+    for pid in ("welab_debit", "zabank_debit", "icbc_credit", "icbc_debit"):
         assert scopes[pid] == ["custom"]
 
 

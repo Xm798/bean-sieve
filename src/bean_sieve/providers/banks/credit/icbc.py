@@ -18,12 +18,31 @@ from ....core.metadata_keys import (
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import pdf_layouts, span_runs
-from ..._tabular import currency_code
+from ..._tabular import currency_code, first_masked_card_last4
 from ...base import BaseProvider
+from .._icbc import icbc_detail_layout, read_icbc_detail
 
 logger = logging.getLogger(__name__)
 
 _EXPORT_TITLE = "信用卡历史明细"
+
+# Online banking's 明细查询文件下载, offered as CSV or as ^-separated text.
+_DETAIL_FORMATS = (".csv", ".txt")
+_DETAIL_COLUMNS = {
+    "date": "交易日期",
+    "post_date": "记账日期",
+    "summary": "摘要",
+    "place": "交易场所",
+    "income": "交易金额(收入)",
+    "expense": "交易金额(支出)",
+    "currency": "交易币种",
+    "booked_income": "记账金额(收入)",
+    "booked_expense": "记账金额(支出)",
+    "booked_currency": "记账币种",
+    "balance": "余额",
+    "counterparty_name": "对方户名",
+    "counterparty_account": "对方账户",
+}
 
 _CARD_RE = re.compile(r"^\d{4}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -71,7 +90,7 @@ _WATERMARK_SIZE = 10
 @register_provider
 class ICBCCreditProvider(BaseProvider):
     """
-    Three sources carry the same rows:
+    Four sources carry the same rows:
     - The mailed statement (.eml, "ICBC Peony Card Bank Statement") and the
       reissued statement PDF (信用卡对账单（补）) print the same detail table:
       卡号后四位, 交易日, 记账日, 交易类型, 商户名称/城市, 交易金额/币种,
@@ -80,11 +99,17 @@ class ICBCCreditProvider(BaseProvider):
     - The online-banking history export PDF (信用卡历史明细) lists booked rows of
       an arbitrary range: 入账日期 with time, the full card number, 借/贷,
       currencies and amounts, balance, counterparty, 摘要 and 交易场所.
+    - The online-banking 明细查询文件下载 (.csv, or .txt with ^-separated
+      cells) lists one card's booked rows newest first: 交易日期, 记账日期,
+      摘要, 交易场所, then income and expense columns for the transaction and
+      the booked amount, 余额 and the counterparty. It prints no range, so
+      its period is the span of its 记账日期. The debit card download of the
+      same name has a 钞/汇 column instead of 记账日期 and is icbc_debit's.
     """
 
     provider_id = "icbc_credit"
     provider_name = "工商银行信用卡"
-    supported_formats = [".pdf", ".eml"]
+    supported_formats = [".pdf", ".eml", *_DETAIL_FORMATS]
     content_keywords = [
         "信用卡对账单（补）",
         "ICBC Peony Card Bank Statement",
@@ -99,13 +124,24 @@ class ICBCCreditProvider(BaseProvider):
         # it for cards whose rows are all 0.00 or that list no rows at all.
         self._reports: dict[Path, _Report] = {}
 
+    @classmethod
+    def _match_content(cls, file_path: Path) -> bool:
+        if file_path.suffix.lower() not in _DETAIL_FORMATS:
+            return super()._match_content(file_path)
+        head = cls._read_file_header(file_path, cls.CONTENT_HEADER_CHARS)
+        return icbc_detail_layout(head) == "credit"
+
     def parse(self, file_path: Path) -> list[Transaction]:
         transactions, report = self._read(file_path)
         if report.period is None:
-            label = "起止日期" if report.source == "export" else "账单周期"
+            if file_path.suffix.lower() in _DETAIL_FORMATS:
+                label = "记账日期"
+            else:
+                label = "起止日期" if report.source == "export" else "账单周期"
             logger.warning("No %s in %s; it covers no period", label, file_path)
         self._reports[file_path] = report
-        # A waived annual fee is listed at 0.00 and moves no money.
+        # The period comes from every row's 记账日期 before zero-amount rows (such
+        # as a waived annual fee) are dropped, so a dropped row's date stays inside it.
         transactions = [txn for txn in transactions if txn.amount]
         self.stamp_cycle(transactions, report.period)
         return transactions
@@ -138,7 +174,10 @@ class ICBCCreditProvider(BaseProvider):
 
     def _read(self, file_path: Path) -> tuple[list[Transaction], _Report]:
         source = self._source(file_path)
-        if source == "export":
+        if file_path.suffix.lower() in _DETAIL_FORMATS:
+            transactions, period = self._detail_transactions(file_path)
+            summary_cards = []
+        elif source == "export":
             pages = list(pdf_layouts(file_path))
             transactions, period = self._export_transactions(pages, file_path)
             summary_cards = []
@@ -170,7 +209,10 @@ class ICBCCreditProvider(BaseProvider):
 
     @classmethod
     def _source(cls, file_path: Path) -> str:
-        if file_path.suffix.lower() == ".eml":
+        suffix = file_path.suffix.lower()
+        if suffix in _DETAIL_FORMATS:
+            return "export"
+        if suffix == ".eml":
             return "statement"
         if _EXPORT_TITLE in cls._read_pdf_first_page(file_path):
             return "export"
@@ -304,6 +346,82 @@ class ICBCCreditProvider(BaseProvider):
             metadata=metadata,
         )
 
+    def _detail_transactions(
+        self, file_path: Path
+    ) -> tuple[list[Transaction], tuple[date, date] | None]:
+        """Read the download's rows in booking order, with the span of their 记账日期.
+
+        The span covers every row with a booked date, 0.00 rows included.
+        """
+        detail = read_icbc_detail(file_path, "credit", _DETAIL_COLUMNS)
+        cols = detail.columns
+        card = first_masked_card_last4(detail.preamble)
+
+        transactions: list[Transaction] = []
+        for row_num, row in detail.rows:
+            # The blank line and the totals trailer carry no date.
+            if not row or not _DATE_RE.match(row[0]):
+                continue
+            cells = {
+                key: row[col] if col < len(row) else "" for key, col in cols.items()
+            }
+            txn = self._detail_transaction(cells, card, file_path, row_num)
+            if txn is not None:
+                transactions.append(txn)
+        # The download lists the newest row first.
+        transactions.reverse()
+        booked = [txn.booked_date for txn in transactions]
+        period = (min(booked), max(booked)) if booked else None
+        return transactions, period
+
+    def _detail_transaction(
+        self,
+        cells: dict[str, str],
+        card: str | None,
+        file_path: Path,
+        row_num: int,
+    ) -> Transaction | None:
+        currency = currency_code(cells["booked_currency"])
+        amount = _net(cells["booked_expense"], cells["booked_income"])
+        if (
+            not _DATE_RE.match(cells["date"])
+            or not _DATE_RE.match(cells["post_date"])
+            or currency is None
+            or amount is None
+        ):
+            logger.warning("Skipping unreadable ICBC download row: %s", cells)
+            return None
+        metadata: dict[str, Any] = {
+            key: value
+            for key in ("summary", "counterparty_name", "counterparty_account")
+            if (value := cells[key])
+        }
+        if (balance := _decimal(cells["balance"])) is not None:
+            metadata["balance"] = balance
+        original_currency = currency_code(cells["currency"])
+        original_amount = _net(cells["expense"], cells["income"])
+        if (
+            original_currency
+            and original_currency != currency
+            and original_amount is not None
+        ):
+            metadata[ORIGINAL_AMOUNT] = abs(original_amount)
+            metadata[ORIGINAL_CURRENCY] = original_currency
+        return Transaction(
+            date=date.fromisoformat(cells["date"]),
+            post_date=date.fromisoformat(cells["post_date"]),
+            # A reversal of an earlier charge prints a negative booked expense,
+            # which the difference turns into an inflow like any refund.
+            amount=amount,
+            currency=currency,
+            description=f"{cells['summary']} {cells['place']}".strip(),
+            card_last4=card,
+            provider=self.provider_id,
+            source_file=file_path,
+            source_line=row_num,
+            metadata=metadata,
+        )
+
 
 @dataclass(frozen=True)
 class _Report:
@@ -328,6 +446,14 @@ def _decimal(text: str) -> Decimal | None:
         return Decimal(text.replace(",", ""))
     except InvalidOperation:
         return None
+
+
+def _net(expense: str, income: str) -> Decimal | None:
+    """Expense minus income of a split amount pair, an empty cell counting as 0."""
+    spent, received = _decimal(expense or "0"), _decimal(income or "0")
+    if spent is None or received is None:
+        return None
+    return spent - received
 
 
 def _iso_currency(code: str) -> str:

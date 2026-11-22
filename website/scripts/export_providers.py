@@ -51,7 +51,7 @@ CONFIG_NAME = "bean-sieve.yaml"
 LEDGER_NAME = "ledger.bean"
 EXPECTED_NAME = "expected.bean"
 RESERVED_NAMES = {CONFIG_NAME, LEDGER_NAME, EXPECTED_NAME}
-TEXT_STATEMENT_SUFFIXES = {".csv", ".har"}
+TEXT_STATEMENT_SUFFIXES = {".csv", ".har", ".txt"}
 NON_PROVIDER_PAGES = {"index"}
 
 

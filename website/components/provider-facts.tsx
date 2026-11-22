@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import siteData from '@/generated/providers.json';
 import { basePath, repoPathUrl } from '@/lib/shared';
 
-type ContentScope = 'header' | 'eml' | 'pdf' | 'custom';
+type ReaderScope = 'header' | 'eml' | 'pdf';
 
 interface Provider {
   id: string;
@@ -16,9 +16,9 @@ interface Provider {
   contentKeywords: string[];
   // One reader per format, picked by the file's extension. header: the first
   // `contentHeaderChars` characters; eml: decoded subject and body; pdf: the
-  // first page's text; custom (alone): a provider-specific reader (PDF, XLS,
-  // parsed HTML), which may check the content without any `contentKeywords`.
-  contentScopes: ContentScope[];
+  // first page's text; custom (alone): a provider-specific check, which may
+  // use `contentKeywords` for some formats only or not at all.
+  contentScopes: (ReaderScope | 'custom')[];
   perCardStatement: boolean;
   presetRules: string[];
   example: { statements: string[] } | null;
@@ -38,12 +38,15 @@ function categoryTitle(key: string): string {
   return category.title;
 }
 
-const contentScopeLabel: Record<ContentScope, string> = {
+const contentScopeLabel: Record<ReaderScope, string> = {
   header: `文件前 ${matching.contentHeaderChars} 个字符`,
   eml: '邮件主题或正文',
   pdf: 'PDF 第一页的文字',
-  custom: '文件内容',
 };
+
+function isReader(scope: ReaderScope | 'custom'): scope is ReaderScope {
+  return scope !== 'custom';
+}
 
 // A missing id must fail the static build rather than render an empty table.
 function getProvider(id: string): Provider {
@@ -88,15 +91,19 @@ function detection(p: Provider): ReactNode {
       {matching.filenameKeywordsIgnoreCase && '（不区分大小写）'}
     </>
   ) : null;
-  const byContent =
-    p.contentKeywords.length > 0 ? (
-      <>
-        {p.contentScopes.map((scope) => contentScopeLabel[scope]).join('、')}
-        含 {anyOf(p.contentKeywords)}
-      </>
-    ) : p.contentScopes.includes('custom') ? (
-      '按文件内容识别（规则见下文）'
-    ) : null;
+  // A custom check's keywords may apply to some formats only, so its rule is
+  // left to the page.
+  const byContent = p.contentScopes.includes('custom') ? (
+    '按文件内容识别（规则见下文）'
+  ) : p.contentKeywords.length > 0 ? (
+    <>
+      {p.contentScopes
+        .filter(isReader)
+        .map((scope) => contentScopeLabel[scope])
+        .join('、')}
+      含 {anyOf(p.contentKeywords)}
+    </>
+  ) : null;
 
   if (!byName && !byContent) return <>扩展名为 {ext} 即可</>;
   return (

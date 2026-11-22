@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from bean_sieve.providers import get_provider
+from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.icbc import ICBCDebitProvider
+from tests.helpers import write_detail_csv
 
 # BOM prefix for UTF-8 with BOM files
 BOM = "\ufeff"
@@ -115,14 +116,35 @@ class TestICBCDebitProvider:
         assert provider.provider_name == "工商银行借记卡"
         assert ".csv" in provider.supported_formats
 
-    def test_can_handle(self, tmp_path: Path) -> None:
-        # The file carries the content keyword for content detection
-        csv_file = tmp_path / "hisdetail12345.csv"
-        csv_file.write_text("明细查询文件下载\n", encoding="utf-8")
+    @pytest.mark.parametrize("filename", ["hisdetail12345.csv", "export-a.csv"])
+    def test_detected_by_header_under_any_name(
+        self, tmp_path: Path, filename: str
+    ) -> None:
+        path = create_icbc_csv(tmp_path, [], filename=filename)
+        assert ICBCDebitProvider.can_handle(path)
+        detected = auto_detect_provider(path)
+        assert detected is not None
+        assert detected.provider_id == "icbc_debit"
 
-        assert ICBCDebitProvider.can_handle(csv_file)
-        assert not ICBCDebitProvider.can_handle(Path("random_file.csv"))
+    def test_file_name_alone_is_not_enough(self, tmp_path: Path) -> None:
+        title_only = tmp_path / "hisdetail12345.csv"
+        title_only.write_text("明细查询文件下载\n", encoding="utf-8")
+        assert not ICBCDebitProvider.can_handle(title_only)
         assert not ICBCDebitProvider.can_handle(Path("hisdetail.xlsx"))
+
+    def test_credit_card_download_is_not_claimed(self, tmp_path: Path) -> None:
+        path = write_detail_csv(tmp_path / "hisdetail12345.csv")
+        assert not ICBCDebitProvider.can_handle(path)
+        detected = auto_detect_provider(path)
+        assert detected is not None
+        assert detected.provider_id == "icbc_credit"
+
+    def test_explicit_parse_of_credit_layout_names_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        path = write_detail_csv(tmp_path / "hisdetail12345.csv")
+        with pytest.raises(ValueError, match="hisdetail12345.csv"):
+            ICBCDebitProvider().parse(path)
 
     def test_parse_transactions(self, icbc_csv_file: Path) -> None:
         provider = ICBCDebitProvider()

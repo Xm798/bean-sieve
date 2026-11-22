@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 配置项 `fee_account`（`defaults` 和 `providers.<id>` 下均可设置）：账单里单列的手续费另记一条 posting，默认记到 `Expenses:FIXME`
 - 规则条件 `metadata`：按交易的 metadata 字段做正则匹配，例如按 `counterparty_account` 区分借记卡转账的去向
 - 建设银行信用卡：解析网银导出的交易明细 CSV
+- 工商银行信用卡：解析网银下载的明细文件（`.csv`、`.txt`）
 
 ### 修复
 
@@ -89,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 余额为 0.00 时也生成 `balance` 断言
 - 中国银行借记卡：同一天有多笔交易时余额断言不再取错行；移除复制表格保存的 CSV 格式，只支持网银下载的文件
 - 建设银行信用卡：分期退货行不再入账
+- 工商银行借记卡：不再把信用卡的明细下载识别为借记卡账单
 
 ## [0.8.0] - 2026-10-29
 

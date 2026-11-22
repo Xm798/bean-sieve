@@ -2,27 +2,21 @@
 
 from __future__ import annotations
 
-import csv
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 from ....core.types import Transaction
 from ... import register_provider
-from ..._tabular import (
-    find_header_line,
-    first_masked_card_last4,
-    join_description,
-    read_text_lines,
-    to_decimal,
-)
+from ..._tabular import first_masked_card_last4, join_description, to_decimal
 from ...base import BaseProvider
+from .._icbc import icbc_detail_layout, read_icbc_detail
 
 
 @register_provider
 class ICBCDebitProvider(BaseProvider):
     """
-    Provider for ICBC (工商银行) debit card CSV statements.
+    Provider for ICBC (工商银行) debit card CSV statements (明细查询文件下载).
 
     File format:
     - Encoding: UTF-8 with BOM
@@ -32,40 +26,43 @@ class ICBCDebitProvider(BaseProvider):
       记账金额(收入), 记账金额(支出), 记账币种, 余额, 对方户名, 对方账户
     - Footer: summary row starting with "人民币合计"
     - Amounts use thousand separators (commas)
+
+    Online banking names the credit card download ``hisdetail<digits>`` too,
+    so the file is recognised by its header (钞/汇, no 记账日期); the credit
+    layout belongs to icbc_credit.
     """
 
     provider_id = "icbc_debit"
     provider_name = "工商银行借记卡"
     supported_formats = [".csv"]
-    filename_keywords = ["hisdetail"]
     content_keywords: list[str] = []
     per_card_statement = True  # ICBC exports one statement per card
 
-    COL_DATE = 0  # 交易日期
-    COL_SUMMARY = 1  # 摘要
-    COL_DETAIL = 2  # 交易详情
-    COL_LOCATION = 3  # 交易场所
-    COL_INCOME = 9  # 记账金额(收入)
-    COL_EXPENSE = 10  # 记账金额(支出)
-    COL_BALANCE = 12  # 余额
-    COL_COUNTERPARTY = 13  # 对方户名
-    COL_COUNTER_ACCOUNT = 14  # 对方账户
+    COLUMNS = {
+        "date": "交易日期",
+        "summary": "摘要",
+        "detail": "交易详情",
+        "location": "交易场所",
+        "income": "记账金额(收入)",
+        "expense": "记账金额(支出)",
+        "balance": "余额",
+        "counterparty": "对方户名",
+        "counter_account": "对方账户",
+    }
+
+    @classmethod
+    def _match_content(cls, file_path: Path) -> bool:
+        head = cls._read_file_header(file_path, cls.CONTENT_HEADER_CHARS)
+        return icbc_detail_layout(head) == "debit"
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        lines = read_text_lines(file_path)
-        card_last4 = first_masked_card_last4(lines[:6])
-        header_idx = find_header_line(lines, ("交易日期", "摘要"))
-        if header_idx is None:
-            raise ValueError(f"Cannot find header row in {file_path}")
+        detail = read_icbc_detail(file_path, "debit", self.COLUMNS)
+        cols = detail.columns
+        card_last4 = first_masked_card_last4(detail.preamble)
 
         transactions = []
-        data_lines = lines[header_idx:]
-        reader = csv.reader(data_lines)
-        next(reader)
-
-        for row_num, row in enumerate(reader, header_idx + 2):
-            stripped = [c.strip() for c in row]
-            txn = self._parse_row(stripped, row_num, card_last4, file_path)
+        for row_num, row in detail.rows:
+            txn = self._parse_row(row, cols, row_num, card_last4, file_path)
             if txn:
                 transactions.append(txn)
 
@@ -79,43 +76,33 @@ class ICBCDebitProvider(BaseProvider):
     def _parse_row(
         self,
         row: list[str],
+        cols: dict[str, int],
         row_num: int,
         card_last4: str | None,
         file_path: Path,
     ) -> Transaction | None:
-        if len(row) < 11:
+        if len(row) <= max(cols["income"], cols["expense"]):
             return None
 
-        date_str = row[self.COL_DATE]
-        if not date_str or "合计" in date_str:
-            return None
+        def cell(field: str) -> str:
+            col = cols[field]
+            return row[col] if col < len(row) else ""
 
         try:
-            tx_date = date.fromisoformat(date_str)
+            tx_date = date.fromisoformat(cell("date"))
         except ValueError:
             return None
 
-        amount = self._parse_amount(row)
+        amount = self._parse_amount(cell("expense"), cell("income"))
         if amount is None:
             return None
 
-        summary = row[self.COL_SUMMARY]
-        detail = row[self.COL_DETAIL] if len(row) > self.COL_DETAIL else ""
-        location = row[self.COL_LOCATION] if len(row) > self.COL_LOCATION else ""
-        counterparty = (
-            row[self.COL_COUNTERPARTY] if len(row) > self.COL_COUNTERPARTY else ""
-        )
-        counter_account = (
-            row[self.COL_COUNTER_ACCOUNT].strip()
-            if len(row) > self.COL_COUNTER_ACCOUNT
-            else ""
-        )
-
-        balance = (
-            row[self.COL_BALANCE].replace(",", "").strip()
-            if len(row) > self.COL_BALANCE
-            else ""
-        )
+        summary = cell("summary")
+        detail = cell("detail")
+        location = cell("location")
+        counterparty = cell("counterparty")
+        counter_account = cell("counter_account")
+        balance = cell("balance").replace(",", "")
         description = join_description(summary, detail, location)
 
         return Transaction(
@@ -139,10 +126,8 @@ class ICBCDebitProvider(BaseProvider):
             },
         )
 
-    def _parse_amount(self, row: list[str]) -> Decimal | None:
-        expense_str = row[self.COL_EXPENSE] if len(row) > self.COL_EXPENSE else ""
-        income_str = row[self.COL_INCOME] if len(row) > self.COL_INCOME else ""
-
+    @staticmethod
+    def _parse_amount(expense_str: str, income_str: str) -> Decimal | None:
         expense = to_decimal(expense_str)
         income = to_decimal(income_str)
 

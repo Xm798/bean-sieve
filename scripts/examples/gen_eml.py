@@ -985,10 +985,102 @@ def _icbc_rows(card: str, rows: list[tuple[str, str, str, str, str, str]]) -> st
     )
 
 
+_ICBC_DETAIL_HEADER = [
+    "交易日期", "记账日期", "摘要", "交易场所", "交易国家或地区简称",
+    "交易金额(收入)", "交易金额(支出)", "交易币种",
+    "记账金额(收入)", "记账金额(支出)", "记账币种", "余额", "对方户名", "对方账户",
+]  # fmt: skip
+
+
+def _icbc_detail_cells(
+    row: tuple[str, str, str, str, str, str, str, str, str, str, str],
+) -> list[str]:
+    """Expand (trans date, post date, summary, place, income, expense, currency,
+    booked income, booked expense, balance, counterparty) to the 14 columns."""
+    trans, post, summary, place, inc, exp, cur, b_inc, b_exp, bal, cp = row
+    name, account = cp.split("|") if cp else ("", "")
+    return [
+        trans, post, summary, place, "CHN", inc, exp, cur,
+        b_inc, b_exp, "人民币", bal, name, account,
+    ]  # fmt: skip
+
+
+def icbc_credit_detail_csv(out: Path) -> None:
+    """Card 1111 from Jan 20 to Mar 2: the reissue and the mailed statement
+    cover February and March, so only the January rows are adopted."""
+    # Booking order, oldest first; the balance runs on into the statements'.
+    rows = [
+        ("2030-01-19", "2030-01-20", "消费", "支付宝-cafe-j", "", "30.00", "人民币", "", "30.00", "-1,896.80", ""),
+        ("2030-01-22", "2030-01-22", "白金卡年费", "卡中心", "", "200.00", "人民币", "", "200.00", "-2,096.80", ""),
+        # The fee reversed: income in the transaction columns, a negative
+        # booked expense.
+        ("2030-01-24", "2030-01-24", "年费及工本费", "卡中心", "200.00", "", "人民币", "", "-200.00", "-1,896.80", ""),
+        ("2030-01-28", "2030-01-28", "信用卡还款", "手机银行", "500.00", "", "人民币", "500.00", "", "-1,396.80", "cardholder-a|6222****9999"),
+        ("2030-02-03", "2030-02-03", "消费", "财付通-market-e", "", "64.00", "人民币", "", "64.00", "-1,460.80", ""),
+        ("2030-02-10", "2030-02-11", "消费", "支付宝-restaurant-f-branch-g", "", "88.00", "人民币", "", "88.00", "-1,548.80", ""),
+        ("2030-02-14", "2030-02-14", "年费减免", "卡中心", "0.00", "", "人民币", "0.00", "", "-1,548.80", ""),
+        ("2030-02-18", "2030-02-18", "信用卡还款", "支付宝", "300.00", "", "人民币", "300.00", "", "-1,248.80", ""),
+        ("2030-03-02", "2030-03-02", "消费", "财付通-store-a", "", "36.40", "人民币", "", "36.40", "-1,285.20", ""),
+    ]  # fmt: skip
+
+    def cell(value: str) -> str:
+        return f'"{value:<20}\t"'
+
+    lines = [
+        "\ufeff明细查询文件下载",
+        "",
+        '卡号: 6222****1111,"卡别名: "',
+        "",
+        "子账户类别: 0",
+        "",
+        ",".join(_ICBC_DETAIL_HEADER),
+    ]
+    # The download lists the newest row first.
+    for row in reversed(rows):
+        trans, post, *rest = _icbc_detail_cells(row)
+        lines.append(",".join([f"{trans:<15}\t", f"{post:<15}\t", *map(cell, rest)]))
+    lines += [
+        " ",
+        '合计金额,,,,,"1,000.00            \t","418.40              \t",\t,'
+        '"800.00              \t","218.40              \t",',
+    ]
+    write_text(out, "\r\n".join(lines))
+
+
+def icbc_credit_detail_txt(out: Path) -> None:
+    """Card 2222 in April, paid off by its last row."""
+    rows = [
+        ("2030-04-02", "2030-04-02", "消费", "支付宝-cafe-k", "", "40.00", "人民币", "", "40.00", "-40.00", ""),
+        ("2030-04-05", "2030-04-06", "跨行消费", "overseas-shop-m", "", "88.00", "港币", "", "80.00", "-120.00", ""),
+        ("2030-04-10", "2030-04-10", "银联入账", "银联转账", "120.00", "", "人民币", "120.00", "", "0.00", "cardholder-a|6222****7777"),
+        ("2030-04-12", "2030-04-12", "年费减免", "卡中心", "0.00", "", "人民币", "0.00", "", "0.00", ""),
+    ]  # fmt: skip
+
+    def line(cells: list[str]) -> str:
+        return "    " + "".join(f"^{cell:<20}" for cell in cells)
+
+    lines = [
+        "明细查询文件下载",
+        "",
+        "    卡号: 6222****2222    卡别名: ",
+        "",
+        "    子账户类别: 0",
+        "",
+        line(_ICBC_DETAIL_HEADER),
+        *(line(_icbc_detail_cells(row)) for row in reversed(rows)),
+        " ",
+        f"     #合计金额{' ' * 60}^120.00              ^128.00"
+        "              ^120.00              ^120.00              ",
+    ]
+    write_text(out, "\r\n".join(lines))
+
+
 @generator("icbc_credit")
 def icbc_credit(out_dir: Path) -> None:
     icbc_credit_reissue(out_dir / "中国工商银行信用卡对账单（补）2030年02月.pdf")
     icbc_credit_export(out_dir / "中国工商银行信用卡历史明细.pdf")
+    icbc_credit_detail_csv(out_dir / "hisdetail20300302.csv")
+    icbc_credit_detail_txt(out_dir / "hisdetail20300412.txt")
     rows = [
         (
             "2030-03-02",

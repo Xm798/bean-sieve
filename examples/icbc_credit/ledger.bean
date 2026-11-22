@@ -2,8 +2,13 @@ option "operating_currency" "CNY"
 
 2030-01-01 open Assets:Bank:Checking CNY
 2030-01-01 open Liabilities:CreditCard:ICBC:1111 CNY
+2030-01-01 open Liabilities:CreditCard:ICBC:2222 CNY
 2030-01-01 open Expenses:Food:Coffee CNY
 2030-01-01 open Expenses:Shopping
+
+2030-01-28 * "信用卡还款"
+  Assets:Bank:Checking  -500.00 CNY
+  Liabilities:CreditCard:ICBC:1111  500.00 CNY
 
 2030-02-03 * "market-e" "消费"
   Liabilities:CreditCard:ICBC:1111  -64.00 CNY

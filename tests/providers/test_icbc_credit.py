@@ -6,14 +6,22 @@ from pathlib import Path
 import fitz
 import pytest
 
+from bean_sieve.api import full_reconcile
 from bean_sieve.core.metadata_keys import (
     ORIGINAL_AMOUNT,
     ORIGINAL_CURRENCY,
     STATEMENT_CYCLE,
 )
-from bean_sieve.providers import auto_detect_provider, get_provider
+from bean_sieve.providers import PROVIDERS, auto_detect_provider, get_provider
 from bean_sieve.providers.banks.credit.icbc import ICBCCreditProvider
-from tests.helpers import select_coverage
+from tests.helpers import (
+    DETAIL_HEADER,
+    DETAIL_ROWS,
+    DetailRow,
+    detail_cells,
+    select_coverage,
+    write_detail_csv,
+)
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
@@ -657,3 +665,219 @@ class TestCoverage:
         }
         # The export's May row is inside the statement cycle; its June rows stay.
         assert by_file == {"s.eml": 6, "r.pdf": 0, "e.pdf": 4}
+
+
+def write_detail_txt(
+    path: Path, rows: list[DetailRow] = DETAIL_ROWS, card: str = "1111"
+) -> Path:
+    def line(cells: list[str]) -> str:
+        return "    " + "".join(f"^{cell:<20}" for cell in cells)
+
+    lines = [
+        "明细查询文件下载",
+        "",
+        f"    卡号: 6222****{card}    卡别名: ",
+        "",
+        "    子账户类别: 0",
+        "",
+        line(DETAIL_HEADER),
+        *(line(detail_cells(row)) for row in reversed(rows)),
+        " ",
+        f"     #合计金额{' ' * 40}^1,000.00   ^1,000.00   ^1,000.00   ^1,000.00   ",
+    ]
+    path.write_bytes("\r\n".join(lines).encode("utf-8"))
+    return path
+
+
+DETAIL_WRITERS = {".csv": write_detail_csv, ".txt": write_detail_txt}
+
+
+@pytest.fixture(params=sorted(DETAIL_WRITERS))
+def detail_file(request, tmp_path) -> Path:
+    suffix = request.param
+    return DETAIL_WRITERS[suffix](tmp_path / f"hisdetail123{suffix}")
+
+
+class TestDetailDownload:
+    @pytest.mark.parametrize("name", ["hisdetail123", "export-a"])
+    @pytest.mark.parametrize("suffix", sorted(DETAIL_WRITERS))
+    def test_only_icbc_credit_claims_it(self, tmp_path, name, suffix):
+        path = DETAIL_WRITERS[suffix](tmp_path / f"{name}{suffix}")
+        claimed = [pid for pid, cls in PROVIDERS.items() if cls.can_handle(path)]
+        assert claimed == ["icbc_credit"]
+        detected = auto_detect_provider(path)
+        assert detected is not None
+        assert detected.provider_id == "icbc_credit"
+
+    def test_csv_and_txt_read_the_same(self, tmp_path):
+        def fields(path: Path):
+            return [
+                t.model_dump(exclude={"source_file"})
+                for t in ICBCCreditProvider().parse(path)
+            ]
+
+        csv_rows = fields(write_detail_csv(tmp_path / "a.csv"))
+        assert len(csv_rows) == 7
+        assert csv_rows == fields(write_detail_txt(tmp_path / "a.txt"))
+
+    def test_rows_in_booking_order(self, provider, detail_file):
+        txns = provider.parse(detail_file)
+        assert [(t.date, t.post_date, t.amount, t.description) for t in txns] == [
+            (date(2030, 7, 1), date(2030, 7, 1), Decimal("100.00"), "消费 payee-b"),
+            (date(2030, 7, 3), date(2030, 7, 5), Decimal("120.00"), "消费 payee-a"),
+            (date(2030, 7, 5), date(2030, 7, 5), Decimal("-20.00"), "退款 payee-a"),
+            (
+                date(2030, 7, 5),
+                date(2030, 7, 5),
+                Decimal("200.00"),
+                "白金卡年费 loc-fee",
+            ),
+            (
+                date(2030, 7, 5),
+                date(2030, 7, 6),
+                Decimal("80.00"),
+                "跨行消费 overseas-shop-c",
+            ),
+            (
+                date(2030, 7, 6),
+                date(2030, 7, 6),
+                Decimal("-200.00"),
+                "年费及工本费 loc-fee",
+            ),
+            (
+                date(2030, 7, 10),
+                date(2030, 7, 10),
+                Decimal("-250.00"),
+                "信用卡还款 手机银行",
+            ),
+        ]
+        assert {(t.card_last4, t.currency, t.time) for t in txns} == {
+            ("1111", "CNY", None)
+        }
+
+    def test_metadata(self, provider, detail_file):
+        txns = provider.parse(detail_file)
+        assert [t.metadata["balance"] for t in txns] == [
+            Decimal(b)
+            for b in ("-100.00", "-220.00", "-200.00", "-400.00", "-480.00")
+            + ("-280.00", "-30.00")
+        ]
+        repayment = txns[-1]
+        assert repayment.metadata["summary"] == "信用卡还款"
+        assert repayment.metadata["counterparty_name"] == "name-x"
+        assert repayment.metadata["counterparty_account"] == "6222****0000"
+        assert "counterparty_name" not in txns[0].metadata
+        fx = txns[4]
+        assert fx.metadata[ORIGINAL_AMOUNT] == Decimal("88.00")
+        assert fx.metadata[ORIGINAL_CURRENCY] == "HKD"
+        assert all(ORIGINAL_AMOUNT not in t.metadata for t in txns if t is not fx)
+
+    def test_zero_row_is_dropped_but_bounds_the_period(self, provider, detail_file):
+        txns = provider.parse(detail_file)
+        assert all(t.amount for t in txns)
+        span = (date(2030, 7, 1), date(2030, 7, 12))
+        assert all(t.statement_period == span for t in txns)
+        assert all(t.metadata[STATEMENT_CYCLE] == span for t in txns)
+        [cov] = provider.coverage(detail_file, txns)
+        assert (cov.account, cov.start, cov.end, cov.source, cov.clip) == (
+            "1111",
+            *span,
+            "export",
+            True,
+        )
+        assert cov.rows == txns
+
+    def test_thousands_commas(self, provider, tmp_path):
+        row: DetailRow = ("2030-07-01", "2030-07-01", "消费", "payee-b", "", "1,200.00", "人民币", "", "1,200.00", "人民币", "-1,200.00", "", "")  # fmt: skip
+        for suffix, writer in DETAIL_WRITERS.items():
+            [txn] = provider.parse(writer(tmp_path / f"t{suffix}", [row]))
+            assert txn.amount == Decimal("1200.00")
+            assert txn.metadata["balance"] == Decimal("-1200.00")
+
+    def test_without_rows_warns_and_covers_nothing(
+        self, provider, detail_file, tmp_path, caplog
+    ):
+        path = DETAIL_WRITERS[detail_file.suffix](
+            tmp_path / f"e{detail_file.suffix}", []
+        )
+        with caplog.at_level("WARNING"):
+            assert provider.parse(path) == []
+        assert provider.coverage(path, []) == []
+        assert "记账日期" in caplog.text
+
+    def test_debit_layout_names_the_file(self, provider, tmp_path):
+        path = tmp_path / "hisdetail123.csv"
+        path.write_text(
+            "明细查询文件下载\n\n卡号: 6222****1111\n\n子账户序号: 00000\n\n"
+            "交易日期,摘要,交易详情,交易场所,交易国家或地区简称,钞/汇,交易金额(收入),"
+            "交易金额(支出),交易币种,记账金额(收入),记账金额(支出),记账币种,余额,"
+            "对方户名,对方账户\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="hisdetail123.csv"):
+            provider.parse(path)
+
+
+LEDGER = """option "operating_currency" "CNY"
+2030-01-01 open Liabilities:CreditCard:ICBC:1111 CNY
+"""
+
+
+def _reconcile(tmp_path: Path, paths: list[Path]):
+    config = tmp_path / "bean-sieve.yaml"
+    config.write_text(
+        "providers:\n  icbc_credit:\n    balance: true\n    accounts:\n"
+        '      "1111": Liabilities:CreditCard:ICBC:1111\n',
+        encoding="utf-8",
+    )
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text(LEDGER, encoding="utf-8")
+    output = tmp_path / "pending.bean"
+    result = full_reconcile(
+        statement_paths=paths,
+        ledger_path=ledger,
+        config_path=config,
+        output_path=output,
+    )
+    return result, output.read_text(encoding="utf-8")
+
+
+class TestDetailReconcile:
+    def test_balance_directive_follows_the_last_booked_row(self, tmp_path):
+        _, output = _reconcile(tmp_path, [write_detail_csv(tmp_path / "d.csv")])
+        # The 0.00 row booked on 07-12 still ends the period.
+        assert output.endswith(
+            "\n2030-07-13 balance Liabilities:CreditCard:ICBC:1111  -30.00 CNY\n"
+        )
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_mailed_statement_wins_its_cycle(self, tmp_path, reverse):
+        in_cycle: list[StatementRow] = [
+            ("1111", "2030-07-01", "2030-07-01", "消费", ["payee-b"], "100.00/RMB", "100.00/RMB(支出)"),
+            ("1111", "2030-07-03", "2030-07-05", "消费", ["payee-a"], "120.00/RMB", "120.00/RMB(支出)"),
+            ("1111", "2030-07-05", "2030-07-05", "退款", ["payee-a"], "20.00/RMB", "20.00/RMB(存入)"),
+            ("1111", "2030-07-05", "2030-07-05", "白金卡年费", ["loc-fee"], "200.00/RMB", "200.00/RMB(支出)"),
+        ]  # fmt: skip
+        statement = write_statement_eml(
+            tmp_path / "s.eml", in_cycle, cycle="账单周期 2030年6月6日—2030年7月5日"
+        )
+        download = write_detail_csv(tmp_path / "d.csv")
+        paths = [statement, download]
+        if reverse:
+            paths.reverse()
+        result, output = _reconcile(tmp_path, paths)
+
+        missing = result.match_result.missing
+        assert sorted((t.source_file.name, t.post_date) for t in missing) == [
+            ("d.csv", date(2030, 7, 6)),
+            ("d.csv", date(2030, 7, 6)),
+            ("d.csv", date(2030, 7, 10)),
+            *[("s.eml", date(2030, 7, d)) for d in (1, 5, 5, 5)],
+        ]
+        assert result.coverage is not None
+        [drop] = result.coverage.drops
+        assert drop.entry.path == download
+        assert len(drop.rows) == 4
+        assert output.endswith(
+            "\n2030-07-13 balance Liabilities:CreditCard:ICBC:1111  -30.00 CNY\n"
+        )

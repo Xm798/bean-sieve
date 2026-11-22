@@ -110,3 +110,74 @@ Content-Transfer-Encoding: base64
 
 {encoded}
 """
+
+
+# (交易日期, 记账日期, 摘要, 交易场所, 交易金额(收入), 交易金额(支出), 交易币种,
+#  记账金额(收入), 记账金额(支出), 记账币种, 余额, 对方户名, 对方账户); the
+# writers add 交易国家或地区简称 after 交易场所.
+DetailRow = tuple[str, str, str, str, str, str, str, str, str, str, str, str, str]
+
+DETAIL_HEADER = [
+    "交易日期",
+    "记账日期",
+    "摘要",
+    "交易场所",
+    "交易国家或地区简称",
+    "交易金额(收入)",
+    "交易金额(支出)",
+    "交易币种",
+    "记账金额(收入)",
+    "记账金额(支出)",
+    "记账币种",
+    "余额",
+    "对方户名",
+    "对方账户",
+]
+
+# Booking order, oldest first; the download lists them the other way round.
+DETAIL_ROWS: list[DetailRow] = [
+    ("2030-07-01", "2030-07-01", "消费", "payee-b", "", "100.00", "人民币", "", "100.00", "人民币", "-100.00", "", ""),
+    ("2030-07-03", "2030-07-05", "消费", "payee-a", "", "120.00", "人民币", "", "120.00", "人民币", "-220.00", "", ""),
+    ("2030-07-05", "2030-07-05", "退款", "payee-a", "20.00", "", "人民币", "20.00", "", "人民币", "-200.00", "", ""),
+    ("2030-07-05", "2030-07-05", "白金卡年费", "loc-fee", "", "200.00", "人民币", "", "200.00", "人民币", "-400.00", "", ""),
+    ("2030-07-05", "2030-07-06", "跨行消费", "overseas-shop-c", "", "88.00", "港币", "", "80.00", "人民币", "-480.00", "", ""),
+    # A fee reversal: an income in the transaction columns, a negative booked expense.
+    ("2030-07-06", "2030-07-06", "年费及工本费", "loc-fee", "200.00", "", "人民币", "", "-200.00", "人民币", "-280.00", "", ""),
+    ("2030-07-10", "2030-07-10", "信用卡还款", "手机银行", "250.00", "", "人民币", "250.00", "", "人民币", "-30.00", "name-x", "6222****0000"),
+    ("2030-07-12", "2030-07-12", "年费减免", "loc-fee", "0.00", "", "人民币", "0.00", "", "人民币", "-30.00", "", ""),
+]  # fmt: skip
+
+
+def detail_cells(row: DetailRow) -> list[str]:
+    return [*row[:4], "CHN", *row[4:]]
+
+
+def write_detail_csv(
+    path: Path, rows: list[DetailRow] = DETAIL_ROWS, card: str = "1111"
+) -> Path:
+    def cell(value: str) -> str:
+        return f'"{value:<20}\t"'
+
+    lines = [
+        "﻿明细查询文件下载",
+        "",
+        f'卡号: 6222****{card},"卡别名: "',
+        "",
+        "子账户类别: 0",
+        "",
+        ",".join(DETAIL_HEADER),
+        *(
+            ",".join(
+                [
+                    f"{row[0]:<15}\t",
+                    f"{row[1]:<15}\t",
+                    *map(cell, detail_cells(row)[2:]),
+                ]
+            )
+            for row in reversed(rows)
+        ),
+        " ",
+        '合计金额,,,,,"1,000.00   \t","1,000.00   \t",\t,"1,000.00   \t","1,000.00   \t",',
+    ]
+    path.write_bytes("\r\n".join(lines).encode("utf-8"))
+    return path
