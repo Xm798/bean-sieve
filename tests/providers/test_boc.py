@@ -301,60 +301,122 @@ class TestBOCTransactionRowParsing:
         assert result.amount == Decimal("12345.67")
 
 
+def _block(x0, y0, x1, text):
+    return (x0, y0, x1, y0 + 10, text, 0, 0)
+
+
+def _parse_pages(tmp_path: Path, pages: list[list[tuple]]):
+    def make_page(blocks):
+        page = MagicMock()
+        page.rect.height = 842.0
+        page.get_text.side_effect = lambda kind="text": (
+            blocks if kind == "blocks" else "".join(str(b[4]) for b in blocks)
+        )
+        return page
+
+    mock_pages = [make_page(blocks) for blocks in pages]
+    mock_doc = MagicMock()
+    mock_doc.page_count = len(mock_pages)
+    mock_doc.__getitem__ = MagicMock(side_effect=lambda i: mock_pages[i])
+
+    file_path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.PDF"
+    file_path.write_bytes(b"%PDF-1.4")
+    with patch("fitz.open", return_value=mock_doc):
+        return BOCCreditProvider().parse(file_path)
+
+
+# Card 1111's section header, table header and one 30.00 row.
+_CARD_A_TABLE = [
+    _block(20, 100, 200, "卡片A(卡号：1111)\n"),
+    _block(500, 140, 550, "Expenditure\n"),
+    _block(40, 200, 450, "2030-01-02\n2030-01-03\n1111\npayee-a\n"),
+    _block(500, 200, 545, "30.00\n"),
+]
+
+
 class TestBOCTableBoundaries:
     def test_next_card_header_ends_table(self, tmp_path):
-        def block(x0, y0, x1, text):
-            return (x0, y0, x1, y0 + 10, text, 0, 0)
+        transactions = _parse_pages(
+            tmp_path,
+            [
+                [
+                    *_CARD_A_TABLE,
+                    _block(20, 240, 200, "卡片B(卡号：2222)\n"),
+                    _block(500, 300, 560, "Available Balance\n"),
+                    _block(40, 330, 550, "外币/USD\n0.00\n0.00\n40.00\n"),
+                ]
+            ],
+        )
 
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = [
-            block(20, 100, 200, "卡片A(卡号：1111)\n"),
-            block(500, 140, 550, "Expenditure\n"),
-            block(40, 200, 450, "2030-01-02\n2030-01-03\n1111\npayee-a\n30.00\n"),
-            block(20, 240, 200, "卡片B(卡号：2222)\n"),
-            block(500, 300, 560, "Available Balance\n"),
-            block(40, 330, 550, "外币/USD\n0.00\n0.00\n40.00\n"),
+        assert [(t.amount, t.description, t.card_last4) for t in transactions] == [
+            (Decimal("30.00"), "payee-a", "1111")
         ]
-
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
-
-        file_path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.PDF"
-        file_path.write_bytes(b"%PDF-1.4")
-
-        with patch("fitz.open", return_value=mock_doc):
-            transactions = BOCCreditProvider().parse(file_path)
-
-        assert len(transactions) == 1
-        txn = transactions[0]
-        assert txn.amount == Decimal("-30.00")
-        assert txn.description == "payee-a"
-        assert txn.card_last4 == "1111"
 
     def test_trailing_summary_without_loyalty_section_is_dropped(self, tmp_path):
-        def block(x0, y0, x1, text):
-            return (x0, y0, x1, y0 + 10, text, 0, 0)
+        transactions = _parse_pages(
+            tmp_path,
+            [
+                [
+                    *_CARD_A_TABLE,
+                    _block(500, 300, 560, "Available Balance\n"),
+                    _block(40, 330, 550, "外币/USD\n0.00\n0.00\n40.00\n"),
+                ]
+            ],
+        )
 
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = [
-            block(20, 100, 200, "卡片A(卡号：1111)\n"),
-            block(500, 140, 550, "Expenditure\n"),
-            block(40, 200, 450, "2030-01-02\n2030-01-03\n1111\npayee-a\n30.00\n"),
-            block(500, 300, 560, "Available Balance\n"),
-            block(40, 330, 550, "外币/USD\n0.00\n0.00\n40.00\n"),
+        assert [(t.amount, t.description) for t in transactions] == [
+            (Decimal("30.00"), "payee-a")
         ]
 
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
 
-        file_path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.PDF"
-        file_path.write_bytes(b"%PDF-1.4")
+class TestBOCPageBreaks:
+    def test_table_continues_on_a_page_without_header(self, tmp_path):
+        transactions = _parse_pages(
+            tmp_path,
+            [
+                [*_CARD_A_TABLE, _block(270, 820, 340, "第 1 页/共 2 页\n")],
+                [
+                    _block(300, 100, 390, "payee-b\n"),
+                    _block(40, 110, 260, "2030-01-05\n2030-01-06\n1111\n"),
+                    _block(300, 110, 545, "loc-b\n40.00\n"),
+                    _block(270, 820, 340, "第 2 页/共 2 页\n"),
+                ],
+            ],
+        )
 
-        with patch("fitz.open", return_value=mock_doc):
-            transactions = BOCCreditProvider().parse(file_path)
+        assert [(t.amount, t.card_last4) for t in transactions] == [
+            (Decimal("30.00"), "1111"),
+            (Decimal("40.00"), "1111"),
+        ]
+        assert transactions[1].description == "payee-bloc-b"
 
-        assert len(transactions) == 1
-        assert transactions[0].amount == Decimal("-30.00")
-        assert transactions[0].description == "payee-a"
+    def test_loyalty_section_closes_the_table_before_the_page_break(self, tmp_path):
+        transactions = _parse_pages(
+            tmp_path,
+            [
+                [*_CARD_A_TABLE, _block(20, 400, 300, "积分奖励计划 Loyalty Plan\n")],
+                [
+                    _block(40, 110, 545, "2030-01-05\n2030-01-06\n1111\npts\n40.00\n"),
+                ],
+            ],
+        )
+
+        assert [t.amount for t in transactions] == [Decimal("30.00")]
+
+
+class TestBOCDeviceCardNumber:
+    def test_section_card_owns_a_device_token_row(self, tmp_path):
+        transactions = _parse_pages(
+            tmp_path,
+            [
+                [
+                    *_CARD_A_TABLE,
+                    _block(40, 230, 450, "2030-01-04\n2030-01-05\n9999\npayee-b\n"),
+                    _block(500, 230, 545, "40.00\n"),
+                ],
+            ],
+        )
+
+        assert [t.card_last4 for t in transactions] == ["1111", "1111"]
+        assert "device_last4" not in transactions[0].metadata
+        assert transactions[1].metadata["device_last4"] == "9999"

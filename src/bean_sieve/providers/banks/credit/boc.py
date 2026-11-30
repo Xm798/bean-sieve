@@ -40,33 +40,39 @@ class BOCCreditProvider(BaseProvider):
 
         closing = self._find_closing_date(doc)
 
-        current_card: str | None = None
-        row_counter = 0
         cards: set[str] = set()
-
+        # Pages are stacked into one coordinate space, so a table cut by a page
+        # break reads on without a header; page footers end up far from every
+        # row and are left out by ``_group_by_row``.
+        blocks: list[tuple[float, float, float, str]] = []
+        page_top = 0.0
         for page_num in range(doc.page_count):
             page = doc[page_num]
-            blocks = list(page.get_text("blocks"))
             # A card without transactions still prints its section header.
             cards.update(
                 number[-4:] for number in _CARD_HEADER_RE.findall(str(page.get_text()))
             )
-
-            tables, current_card = self._find_tables(blocks, current_card)
-
-            for card, trans_blocks in tables:
-                for row_blocks in self._group_by_row(trans_blocks):
-                    txn = self._parse_transaction_row(
-                        row_blocks,
-                        card,
-                        file_path,
-                        row_counter,
-                    )
-                    if txn:
-                        row_counter += 1
-                        transactions.append(txn)
+            blocks.extend(
+                (page_top + float(b[1]), float(b[2]), float(b[0]), str(b[4]).strip())
+                for b in sorted(page.get_text("blocks"), key=lambda b: float(b[1]))
+                if int(b[6]) == 0
+            )
+            page_top += float(page.rect.height)
 
         doc.close()
+
+        row_counter = 0
+        for card, trans_blocks in self._find_tables(blocks):
+            for row_blocks in self._group_by_row(trans_blocks):
+                txn = self._parse_transaction_row(
+                    row_blocks,
+                    card,
+                    file_path,
+                    row_counter,
+                )
+                if txn:
+                    row_counter += 1
+                    transactions.append(txn)
 
         if closing:
             self.stamp_closing_cycle(transactions, closing, cards=cards)
@@ -78,29 +84,21 @@ class BOCCreditProvider(BaseProvider):
         return transactions
 
     def _find_tables(
-        self, blocks: list, current_card: str | None
-    ) -> tuple[list[tuple[str, list[tuple[float, float, float, str]]]], str | None]:
-        """Collect the transaction tables on one page.
+        self, blocks: list[tuple[float, float, float, str]]
+    ) -> list[tuple[str, list[tuple[float, float, float, str]]]]:
+        """Collect the transaction tables from the statement's text blocks.
 
-        A merged statement stacks one section per card, and a page can hold the
-        tail of one card's table followed by the next card's section header.
-        A table runs from its "Expenditure" header to the next card header,
-        the loyalty-plan section, or the page end, whichever comes first.
-        Returns (card, blocks) per table, each block as (y0, x1, x0, text),
-        plus the card in effect at the page end, which a table continuing on
-        the next page belongs to.
+        Blocks are (y0, x1, x0, text) in reading order. A merged statement
+        stacks one section per card, so a table belongs to the card of the
+        last section header and runs from its "Expenditure" header to the
+        next card header, the loyalty-plan section, or the document end.
         """
         tables: list[tuple[str, list[tuple[float, float, float, str]]]] = []
         table_blocks: list[tuple[float, float, float, str]] | None = None
+        current_card: str | None = None
         body_start = 0.0
 
-        text_blocks = sorted(
-            (b for b in blocks if int(b[6]) == 0), key=lambda b: float(b[1])
-        )
-        for block in text_blocks:
-            y0 = float(block[1])
-            content = str(block[4]).strip()
-
+        for y0, x1, x0, content in blocks:
             card_match = _CARD_HEADER_RE.search(content)
             if card_match:
                 table_blocks = None
@@ -114,9 +112,9 @@ class BOCCreditProvider(BaseProvider):
             elif "Loyalty Plan" in content or "积分奖励计划" in content:
                 table_blocks = None
             elif table_blocks is not None and content and y0 >= body_start:
-                table_blocks.append((y0, float(block[2]), float(block[0]), content))
+                table_blocks.append((y0, x1, x0, content))
 
-        return tables, current_card
+        return tables
 
     def _group_by_row(
         self, blocks: list[tuple[float, float, float, str]], tolerance: float = 20
@@ -195,7 +193,7 @@ class BOCCreditProvider(BaseProvider):
 
         trans_date: str | None = None
         post_date: str | None = None
-        card_last4: str | None = None
+        row_last4: str | None = None
         description_parts: list[str] = []
         deposit: str = ""
         expense: str = ""
@@ -215,7 +213,7 @@ class BOCCreditProvider(BaseProvider):
                     continue
 
                 if re.match(r"^\d{4}$", line):
-                    card_last4 = line
+                    row_last4 = line
                     continue
 
                 amount_match = re.match(r"^[\d,]+\.\d{2}$", line)
@@ -248,20 +246,27 @@ class BOCCreditProvider(BaseProvider):
         if not parsed_date:
             return None
 
+        metadata = {
+            "original_trans_date": trans_date,
+            "original_post_date": post_date or "",
+        }
+        # The statement is sectioned by card, so the section owns the row; the
+        # row's own column shows the token of a device-bound card (Apple Pay),
+        # which changes whenever the card is bound again.
+        if row_last4 and row_last4 != current_card:
+            metadata["device_last4"] = row_last4
+
         return Transaction(
             date=parsed_date,
             post_date=self._parse_date(post_date) if post_date else None,
             amount=amount,
             currency="CNY",
             description=description,
-            card_last4=card_last4 or current_card,
+            card_last4=current_card,
             provider=self.provider_id,
             source_file=file_path,
             source_line=row_idx + 1,
-            metadata={
-                "original_trans_date": trans_date,
-                "original_post_date": post_date or "",
-            },
+            metadata=metadata,
         )
 
     @staticmethod
