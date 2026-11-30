@@ -680,7 +680,7 @@ def _interactive_select(methods, accounts, closed: set[str]) -> list[tuple[str, 
     for i, method in enumerate(methods, 1):
         header_lines = [f"[{i}/{total}] {method.raw}"]
         if method.is_credit is not None:
-            card_type = "信用卡" if method.is_credit else "储蓄卡"
+            card_type = "信用卡" if method.is_credit else "借记卡"
             header_lines.append(f"  → {card_type}")
         # The hotkeys are always shown so skipping and quitting are discoverable.
         header_lines.append("  ↵ 选中账户 · Esc 跳过此项 · Ctrl-Q 退出")

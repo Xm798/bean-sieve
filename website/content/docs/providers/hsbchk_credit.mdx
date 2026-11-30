@@ -24,7 +24,7 @@ CSV 里没有卡号。有多张信用卡时，把每张卡的文件重命名为 
 
 信用卡和储蓄账户导出的默认文件名都是 `TransactionHistory.csv`，所以不按文件名识别，而是看表头：以 `Transaction date,Post date,Description,Billing amount` 开头的是信用卡，储蓄账户交给 [`hsbchk_debit`](/docs/providers/hsbchk_debit)。
 
-CSV 有 10 列：Transaction date、Post date、Description、Billing amount、Billing currency、Transaction status、Merchant name、Country / region、Area / district、Credit / Debit。日期是 `DD/MM/YYYY`，取 Transaction date。金额和币种取 Billing amount 与 Billing currency，币种为空时按 `HKD`。Merchant name 写入收款方，Description 合并多余空格后写入描述。金额为 0 的行不输出。
+CSV 有 10 列：Transaction date、Post date、Description、Billing amount、Billing currency、Transaction status、Merchant name、Country / region、Area / district、Credit / Debit。日期是 `DD/MM/YYYY`，取 Transaction date。金额和币种取 Billing amount 与 Billing currency，币种为空时按 `HKD`。Merchant name 写入交易对方，Description 合并多余空格后写入描述。金额为 0 的行不输出。
 
 导出文件里没有账单周期，对账范围取第一笔到最后一笔交易的日期。
 
@@ -46,7 +46,7 @@ rules:
     contra_account: Expenses:Food:Meal
 ```
 
-`accounts` 的键是文件名里的卡号后四位。文件名没有后缀时，`accounts` 只要指向一个账户，所有交易都记到这个账户。商户名在收款方里，规则可以直接按 `payee` 写。
+`accounts` 的键是文件名里的卡号后四位。文件名没有后缀时，`accounts` 只要指向一个账户，所有交易都记到这个账户。商户名在交易对方里，规则可以直接按 `payee` 写。
 
 ## 解析出的元数据字段
 
@@ -65,7 +65,7 @@ rules:
 - 文件名没有 `_<后四位>` 后缀、`accounts` 又指向多个不同账户时，取不到卡号，交易的账户输出为 `Assets:FIXME`。
 - 状态为 `PENDING`、尚未入账的交易也会输出。下次导出时它可能已经入账，金额或日期也可能变了，核对时留意 `transaction_status`。
 - Billing currency 不是港币的行（如在内地扫码付人民币）按该币种记在信用卡账户上，账本里的信用卡账户需要允许这个币种。CSV 里没有另一种币种的金额，不生成 `@@` 价格。
-- 对账范围只到第一笔和最后一笔交易的日期，账本里在这之前或之后的条目不会被报为 Extra。
+- 对账范围只到第一笔和最后一笔交易的日期，账本里在这之前或之后的分录不会被列为 Extra。
 
 ## 输出样例
 

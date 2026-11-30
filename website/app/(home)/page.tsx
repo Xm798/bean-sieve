@@ -23,7 +23,7 @@ const features: { icon: ReactNode; title: string; body: string }[] = [
   {
     icon: <ListPlus />,
     title: '生成',
-    body: '只输出缺失的待录入条目，用规则把交易映射到账户。',
+    body: '只输出缺失的待录入分录，用规则把交易映射到账户。',
   },
   {
     icon: <FileSpreadsheet />,
@@ -47,7 +47,7 @@ export default function HomePage() {
           <span className="text-fd-primary">只补缺的</span>
         </h1>
         <p className="mt-5 max-w-2xl text-base text-fd-muted-foreground md:text-lg">
-          Bean-Sieve 是基于规则的 Beancount 账单导入与对账工具。它把账单和已有账本对账，只为账本里缺失的交易生成条目，避免重复入账。
+          Bean-Sieve 是基于规则的 Beancount 账单导入与对账工具。它把账单与已有账本核对，只为账本里缺失的交易生成分录，避免重复入账。
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
@@ -83,7 +83,7 @@ export default function HomePage() {
               {'\n'}
               <span className="text-fd-primary">$</span> uv tool install beancount-sieve
               {'\n\n'}
-              <span className="text-fd-muted-foreground"># 对账，生成缺失条目</span>
+              <span className="text-fd-muted-foreground"># 对账，生成缺失分录</span>
               {'\n'}
               <span className="text-fd-primary">$</span> bean-sieve reconcile data/statement/*.csv -l books/ -o pending.bean
             </code>

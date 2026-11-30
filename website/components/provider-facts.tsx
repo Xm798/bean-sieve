@@ -119,20 +119,25 @@ export function ProviderFacts({ id }: { id: string }) {
   const markdown = asMarkdown();
   const p = getProvider(id);
   const rows: [string, ReactNode][] = [
-    ['Provider ID', <code key="id">{p.id}</code>],
+    ['数据源 ID', <code key="id">{p.id}</code>],
     ['名称', p.name],
     ['分类', categoryTitle(p.category)],
     ['文件格式', <Codes key="formats" items={p.formats} />],
     ['自动识别', detection(p)],
   ];
-  if (p.category !== 'payment') {
+  if (p.category === 'credit') {
     rows.push([
-      '账单范围',
-      p.perCardStatement ? '每张卡单独一份账单' : '一份账单包含名下所有卡',
+      '对账方式',
+      p.perCardStatement ? '按卡管理（各卡独立对账）' : '按户管理（整户统一对账）',
+    ]);
+  } else if (p.category === 'debit') {
+    rows.push([
+      '对账范围',
+      p.perCardStatement ? '仅覆盖账单对应的单张借记卡' : '覆盖该数据源下所有已配置账户',
     ]);
   }
   rows.push([
-    '预置规则',
+    '预设规则',
     p.presetRules.length > 0 ? p.presetRules.join('、') : '无',
   ]);
   if (p.example) {
@@ -177,7 +182,7 @@ export function ProviderList({ category }: { category: string }) {
     <table>
       <thead>
         <tr>
-          <th>Provider ID</th>
+          <th>数据源 ID</th>
           <th>名称</th>
           <th>文件格式</th>
         </tr>

@@ -27,7 +27,7 @@ class DefaultsConfig(BaseModel):
     # Flag of rows no rule matched: "*" (cleared) or "!" (pending).
     flag: Annotated[str, Field(pattern=r"^[*!]$")] = "!"
     # Rebate income accounts (and their sub-accounts) that the gross-amount
-    # match of rebate-topped repayments adds back to the fund leg
+    # match of rebate-topped repayments adds back to the funding posting
     rebate_account_prefixes: list[str] = Field(
         default_factory=lambda: ["Income:Rebate:"]
     )

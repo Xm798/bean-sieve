@@ -1,6 +1,6 @@
 ---
 title: 元数据与诊断
-description: 选择输出哪些元数据，把卡号写到 posting 下，并检查账本里已有条目的卡号
+description: 选择输出哪些元数据，把卡号写到 posting 下，并检查账本里已有分录的卡号
 icon: Tags
 ---
 
@@ -87,9 +87,9 @@ diagnostics:
   Expenses:Food:Coffee  28.00 CNY
 ```
 
-### 对账时检查已有条目
+### 对账时检查已有分录
 
-账单里的交易匹配到账本条目后，会比较两边的 `card_last4`。不一致不影响匹配结果，只在 pending.bean 末尾列出诊断：
+账单里的交易匹配到账本分录后，会比较两边的 `card_last4`。不一致不影响匹配结果，只在 pending.bean 末尾列出诊断：
 
 ```text
 ; ============================================================
@@ -99,12 +99,12 @@ diagnostics:
 ; books/2030/q2.bean:88    warn  posting meta `card_last4` mismatch on Liabilities:Credit:SPDB: ledger "5678", statement "1234"
 ```
 
-- `hint`：账本里这笔交易没有 `card_last4`，可以按提示补上。
+- `hint`：账本里这笔分录没有 `card_last4`，可以按提示补上。
 - `warn`：账本里的 `card_last4` 和账单不一致，需要核对。这笔交易仍算已匹配，不会重复生成。
 
 账户名本身带卡号的（如 `Assets:Bank:ICBC:9999`）不必列入。没列入的账户不做检查，也不产生诊断。
 
-`meta_check` 默认为 `true`。设为 `false` 后，卡号不一致的条目不再算匹配，账单里的交易会作为缺失条目输出：
+`meta_check` 默认为 `true`。设为 `false` 后，卡号不一致的分录不再算匹配，账单里的交易会作为缺失分录输出：
 
 ```yaml title="bean-sieve.yaml" config
 diagnostics:

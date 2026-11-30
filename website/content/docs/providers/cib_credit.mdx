@@ -43,7 +43,7 @@ rules:
     contra_account: Assets:Bank:Checking
 ```
 
-交易描述写入描述，收款方为空，可以用规则的 `target_payee` 补上。
+交易描述写入描述，交易对方为空，可以用规则的 `target_payee` 补上。
 
 ## 解析出的元数据字段
 
@@ -68,7 +68,7 @@ rules:
 bean-sieve reconcile 兴业银行信用卡2030年03月电子账单.eml -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 3 月 3 日消费被匹配，不再输出；3 月 8 日的充电记录带时间，`original_date` 保留了 `19:30`；账本里 3 月 25 日那笔在账单里找不到，被列为 Extra。
+账本里已有的 3 月 3 日消费被匹配，不再输出；3 月 8 日的充电交易带时间，`original_date` 保留了 `19:30`；账本里 3 月 25 日那笔在账单里找不到，被列为 Extra。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 

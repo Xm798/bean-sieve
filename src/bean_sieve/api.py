@@ -612,7 +612,7 @@ def _deduplicate_cross_statements(
                 break
 
     # A rebate-funded repayment reports the gross amount while the bank debits
-    # only the net, and the ledger has a single fund leg for both rows to
+    # only the net, and the ledger has a single funding posting for both rows to
     # compete for. Pairing runs after every exact pair is taken so a gross row
     # never claims a direct row that an equal-amount indirect row owns, and the
     # largest smaller row is the closest net candidate.
@@ -716,12 +716,13 @@ def _collect_covered_groups(
     config: Config,
 ) -> list[set[str]]:
     """
-    Collect the account groups whose legs one statement row can account for.
+    Collect the account groups whose offsetting postings one statement row can
+    account for.
 
     A statement-wide provider (payment platform, household bank) reports a
     transfer between two of its accounts as one row, so all its accounts form
-    one group. A per-card provider issues a separate statement for each card,
-    each of which must show its own leg, so every account stands alone.
+    one group. A per-card provider tracks each card independently, so each
+    account must show its own statement row and stands alone.
     """
     groups: list[set[str]] = []
     for provider, batch, coverages in scopes:

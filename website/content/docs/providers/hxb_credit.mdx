@@ -51,7 +51,7 @@ rules:
 
 多张卡共用一个账户时，账户名看不出是哪张卡。`posting_metadata` 里写上 `card_last4`，输出时会把卡号后四位写在信用卡 posting 下面。
 
-要进一步检查账本里已有的条目，可以把账户列入 `diagnostics.meta_check_accounts`。Bean-Sieve 会在匹配到的条目缺少 `card_last4` 或与账单不一致时输出提示，匹配结果不受影响：
+要进一步检查账本里已有的分录，可以把账户列入 `diagnostics.meta_check_accounts`。Bean-Sieve 会在匹配到的分录缺少 `card_last4` 或与账单不一致时输出提示，匹配结果不受影响：
 
 ```yaml title="bean-sieve.yaml" config-partial
 diagnostics:
@@ -73,9 +73,9 @@ diagnostics:
 ## 已知限制
 
 - 美元交易按美元记在同一个信用卡账户上，不换算成人民币，也不生成 `@@` 价格。
-- 记账日不写入元数据，没有 `posting_date`。
+- 入账日不写入元数据，没有 `posting_date`。
 - 按账单日推算时，银行改账单日的那个月只有上一期账单一起传入，起点才准。
-- 对账范围退回到自然月时，和实际账单周期并不一致，Extra 结果需要人工核对。
+- 对账范围退回到自然月时，和实际账单周期并不一致，Extra 结果需要手动核对。
 - 账单中出现 `accounts` 没有列出的卡号时，这些交易的账户输出为 `Assets:FIXME`。
 
 ## 输出样例

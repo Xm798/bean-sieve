@@ -138,7 +138,7 @@ class Sieve:
                         self._ledger_index[cost_key].append(txn_posting)
 
                     # A statement row that reports the gross amount of a
-                    # rebate-funded payment finds the fund leg under the sum.
+                    # rebate-funded payment finds the funding posting under the sum.
                     rebate = rebate_sums.get(posting.units.currency)
                     if rebate:
                         gross_key = (entry.date, abs(posting.units.number) + rebate)
@@ -164,7 +164,7 @@ class Sieve:
         when given, and for an account listed in ``covered_ranges`` to those
         dated inside its ranges. ``covered_groups`` are the account sets one
         statement speaks for as a whole: an unmatched posting that offsets a
-        matched sibling in its group is exempt (``_settled_transfer_legs``).
+        matched sibling in its group is exempt (``_settled_offsetting_postings``).
         None makes ``covered_accounts`` the single group, or every account
         when that is None too.
 
@@ -189,7 +189,7 @@ class Sieve:
         found: list[tuple[TxnPosting | None, int]] = [(None, 0)] * len(transactions)
         # Matching a priced posting by its cost is a fallback for statements
         # that cannot show the units currency. It runs once every row had its
-        # chance at a units match, so an exchange leg's cost never takes the
+        # chance at a units match, so an exchange posting's cost never takes the
         # posting a same-sized payment in the price currency was booked to.
         for by_cost in (False, True):
             for i in order:
@@ -220,7 +220,7 @@ class Sieve:
             else:
                 missing.append(txn)
 
-        exempt = self._settled_transfer_legs(
+        exempt = self._settled_offsetting_postings(
             [entry for _, entry in matched],
             used_ledger_entries,
             covered_accounts,
@@ -253,22 +253,22 @@ class Sieve:
             match_diagnostics=match_diagnostics,
         )
 
-    def _settled_transfer_legs(
+    def _settled_offsetting_postings(
         self,
         matched: list[TxnPosting],
         used: set[int],
         covered_accounts: list[str] | None,
         covered_groups: list[set[str]] | None,
     ) -> set[int]:
-        """Return ids of unmatched postings settled by a matched sibling leg.
+        """Return ids of unmatched postings settled by a matched sibling posting.
 
         A transfer between two accounts of one statement-wide provider shows up
-        as a single statement row, which consumes one leg; that same row also
-        accounts for the opposite leg. One row settles one two-sided transfer,
-        so each matched leg pairs with at most one opposite leg. The two legs
-        of a currency exchange or a `{}` lot trade offset each other in the
-        price or cost currency, and a fee or rebate booked beside such a
-        conversion closes the gap between the two legs.
+        as a single statement row, which consumes one posting; that same row
+        also accounts for the offsetting posting. One row settles one two-sided
+        transfer, so each matched posting pairs with at most one offsetting
+        posting. The two postings of a currency exchange or a `{}` lot trade
+        offset each other in the price or cost currency, and a fee or rebate
+        booked beside such a conversion closes the gap between them.
         """
         if covered_groups is None and covered_accounts is not None:
             covered_groups = [set(covered_accounts)]
@@ -281,41 +281,41 @@ class Sieve:
         tolerance = self.config.amount_tolerance
 
         def offsets(
-            leg: dict[str, Decimal],
+            matched_amounts: dict[str, Decimal],
             sibling: dict[str, Decimal],
             charges: dict[str, Decimal],
         ) -> bool:
-            for currency in leg.keys() & sibling.keys():
-                # Opposite signs keep a split payment's second funding leg out:
+            for currency in matched_amounts.keys() & sibling.keys():
+                # Opposite signs keep a split payment's second funding posting out:
                 # its transaction balances through the expense just as well.
-                if leg[currency] * sibling[currency] >= 0:
+                if matched_amounts[currency] * sibling[currency] >= 0:
                     continue
-                net = leg[currency] + sibling[currency]
+                net = matched_amounts[currency] + sibling[currency]
                 charge = charges.get(currency, Decimal(0))
                 if abs(net) <= tolerance or abs(net + charge) <= tolerance:
                     return True
             return False
 
         exempt: set[int] = set()
-        for leg in matched:
-            leg_amounts = _amounts_by_currency(leg.posting)
-            if not leg_amounts:
+        for item in matched:
+            matched_amounts = _amounts_by_currency(item.posting)
+            if not matched_amounts:
                 continue
-            charges = _income_statement_sums(leg.txn)
-            leg_currency = _balance_key(leg.posting)[1]
-            for sibling in self._postings_by_txn[id(leg.txn)]:
+            charges = _income_statement_sums(item.txn)
+            matched_currency = _balance_key(item.posting)[1]
+            for sibling in self._postings_by_txn[id(item.txn)]:
                 posting = sibling.posting
                 # Only a conversion tells a fee or rebate apart: between two
-                # legs of one currency an expense of any size balances the
+                # postings of one currency an expense of any size balances the
                 # transaction, purchase or fee alike.
-                converts = _balance_key(posting)[1] != leg_currency
+                converts = _balance_key(posting)[1] != matched_currency
                 if (
                     id(sibling) in used
                     or id(sibling) in exempt
-                    or _balance_key(posting) == _balance_key(leg.posting)
-                    or not same_group(posting.account, leg.posting.account)
+                    or _balance_key(posting) == _balance_key(item.posting)
+                    or not same_group(posting.account, item.posting.account)
                     or not offsets(
-                        leg_amounts,
+                        matched_amounts,
                         _amounts_by_currency(posting),
                         charges if converts else {},
                     )
@@ -507,7 +507,7 @@ class Sieve:
     ) -> bool:
         """Compare the billed amount against the posting's units or its cost.
 
-        The cost counts only in the price's own currency: an exchange leg
+        The cost counts only in the price's own currency: an exchange posting
         `-630.00 CNY @@ 90.00 USD` is not a 90 USD payment.
         """
         tolerance = self.config.amount_tolerance
@@ -532,7 +532,7 @@ class Sieve:
         """Accept an outflow booked at the amount that arrived, fee left out.
 
         Hand-written ledgers often record a fee-bearing transfer with the net
-        figure on both legs, as bean-sieve itself did before it posted fees.
+        figure on both postings, as bean-sieve itself did before it posted fees.
         """
         net = _net_of_fee(txn)
         if net is None or units_currency != txn.currency:

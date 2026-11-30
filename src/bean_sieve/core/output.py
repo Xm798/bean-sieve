@@ -186,7 +186,7 @@ class BeancountWriter:
 
         # Currency exchange within one account: the sold amount buys
         # price_amount of price_currency. With a fee only the net amount buys
-        # it, so the general path below prices the bought leg instead.
+        # it, so the general path below prices the bought posting instead.
         exchange = txn.price_amount is not None and bool(txn.price_currency)
         if exchange and not txn.fee:
             postings.append(

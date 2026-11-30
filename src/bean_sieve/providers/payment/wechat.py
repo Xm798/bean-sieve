@@ -296,7 +296,7 @@ class WechatProvider(BaseProvider):
             order_id=order_id,
             # Taken from the funding wallet, never the destination card: a card
             # suffix would make this row look like the bank statement's incoming
-            # leg and get it deduplicated away.
+            # posting and get it deduplicated away.
             card_last4=self._extract_card_last4(method),
             provider=self.provider_id,
             source_file=file_path,

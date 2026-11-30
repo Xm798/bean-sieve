@@ -165,7 +165,7 @@ class AlipayProvider(BaseProvider):
         }
         # A purchase paid with "card&红包" reports the net card charge, but a
         # credit repayment reports the gross amount the card was credited with,
-        # which the ledger splits into the fund leg and an Income:Rebate leg.
+        # which the ledger splits into the funding posting and an Income:Rebate posting.
         if category == "信用借还" and any(
             REBATE_METHOD_REGEX.search(extra) for extra in method_extras
         ):
@@ -314,9 +314,9 @@ class AlipayProvider(BaseProvider):
                 action=PresetRuleAction(negate=True),
                 priority=100,
             ),
-            # 花呗还款在账单里是一行，在账本里是银行卡和花呗两条余额表分录。
-            # 这一行匹配花呗分录（流入花呗、冲减负债，故取反），银行卡分录由
-            # 对应银行流水匹配；否则花呗分录无人匹配，报为 Extra。
+            # 花呗还款在账单里是一行，在账本里是银行卡和花呗两条资产/负债分录行。
+            # 这一行匹配花呗分录行（流入花呗、冲减负债，故取反），银行卡分录行由
+            # 对应银行流水匹配；否则花呗分录行无人匹配，列为 Extra。
             PresetRule(
                 rule_id="alipay_huabei_repay",
                 name="花呗还款",

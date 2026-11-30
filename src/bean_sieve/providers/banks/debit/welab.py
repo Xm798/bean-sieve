@@ -48,7 +48,7 @@ FX_REF_RE = re.compile(r"FX Ref:\s*([A-Z0-9]+)")
 POST_DATE_RE = re.compile(r"Transaction Date:\s*(\d{1,2}\s+[A-Z][a-z]{2}\s+\d{4})")
 # Transfer description, e.g. "Receive money from <name>" or "Transfer to <name>"
 _TRANSFER_RE = re.compile(r"(?:Receive money from|Transfer to)\s+(.+)")
-# Normalized description for cross-currency exchange legs (the raw cell holds
+# Normalized description for cross-currency exchange rows (the raw cell holds
 # only the rate/value-date detail, which is kept in metadata instead).
 _EXCHANGE_DESC = "Foreign currency exchange"
 
@@ -113,9 +113,9 @@ class WeLabProvider(BaseProvider):
     - Each section opens with "Balance From Previous Statement" (absent for a
       currency first used in the period) and ends with "Closing Balance"; both
       are checked against the rows and carried into `balance` metadata.
-    - A cross-currency exchange appears as two legs (a debit in the sell-side
+    - A cross-currency exchange appears as two rows (a debit in the sell-side
       currency section, a credit in the buy-side section) that share the same
-      "Ref: FX...". Both legs are kept as separate transactions so each matches
+      "Ref: FX...". Both rows are kept as separate transactions so each matches
       its corresponding posting in the ledger (the natural ledger form is a
       same-account conversion: `Assets:WeLab -X HKD @@ Y CNY` + `Assets:WeLab Y
       CNY`, i.e. two postings on the WeLab account). Merging them into a single

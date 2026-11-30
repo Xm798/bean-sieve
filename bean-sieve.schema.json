@@ -49,7 +49,7 @@
           "type": "array",
           "items": { "type": "string" },
           "default": ["Income:Rebate:"],
-          "description": "Rebate income accounts (each also covers its sub-accounts; a trailing colon is optional) whose postings are added to the fund leg when matching rebate-topped repayments. Configured account_mappings[].rebate_account and providers.*.rebate_income_account values are added automatically"
+          "description": "Rebate income accounts (each also covers its sub-accounts; a trailing colon is optional) whose postings are combined with the funding posting when matching rebate-topped repayments. Configured account_mappings[].rebate_account and providers.*.rebate_income_account values are added automatically"
         },
         "output_metadata": {
           "type": "array",
@@ -282,7 +282,7 @@
           },
           "contra_account": {
             "type": "string",
-            "description": "Contra account (expense/income) to set"
+            "description": "Offsetting account (e.g., expense, income, or transfer account) to set"
           },
           "tags": {
             "type": "array",
@@ -340,7 +340,7 @@
         "bosc_credit": { "$ref": "#/$defs/providerConfig", "description": "上海银行信用卡" },
         "ccb_credit": { "$ref": "#/$defs/providerConfig", "description": "建设银行信用卡" },
         "cgb_credit": {
-          "description": "\u5e7f\u53d1\u94f6\u884c\u4fe1\u7528\u5361",
+          "description": "广发银行信用卡",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["original_date", "trans_type"] } } } }]
         },
         "cib_credit": {
@@ -421,7 +421,7 @@
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["exchange_info", "counterparty", "balance"] } } } }]
         },
         "welab_debit": {
-          "description": "汇立银行（WeLab Bank）",
+          "description": "汇立银行",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_type", "exchange_info", "counterparty", "fx_ref", "transaction_date"] } } } }]
         },
         "cncb_debit": {

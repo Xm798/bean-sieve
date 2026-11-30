@@ -40,7 +40,7 @@ _COLUMN_FIELDS = {
     "对方账号": "counterparty_account",
     "受理机构": "institution",
     "摘要": "summary",
-    # Both legs of one operation can share a serial, so it cannot be order_id.
+    # Both sides of one operation can share a serial, so it cannot be order_id.
     "交易流水号": "reference",
     "交易卡号": "card_number",
     "状态": "status",
