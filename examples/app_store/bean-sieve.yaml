@@ -17,6 +17,7 @@ providers:
     # so every unmatched ledger posting on it is reported, whatever its date.
     accounts:
       "Apple ID": Assets:AppleID:Balance
+    ignore_refund_pairs: true
 
 rules:
   - payee: "app-b"

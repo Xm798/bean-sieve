@@ -132,6 +132,7 @@ class WeLabProvider(BaseProvider):
     supported_formats = [".pdf"]
     filename_keywords = ["welab", "汇立"]
     content_keywords = ["WeLab", "汇立"]
+    refund_by_tag = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         import fitz

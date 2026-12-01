@@ -152,6 +152,9 @@ class CMBCDebitProvider(BaseProvider):
     # when it is the only one, but a complete copy holds the rows it lost.
     coverage_priority = ("statement", "partial")
 
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and "退款" in self.original_description(tx)
+
     def __init__(self) -> None:
         super().__init__()
         # Each file's coverage as parse() read it, rows left to coverage();

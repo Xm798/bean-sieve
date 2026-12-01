@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ...core.metadata_keys import IS_REFUND
 from ...core.types import Transaction
 from .. import register_provider
 from ..base import BaseProvider
@@ -61,6 +62,9 @@ class AppStoreProvider(BaseProvider):
     supported_formats = [".har"]
     filename_keywords = ["apple", "reportaproblem"]
     content_keywords = ["reportaproblem.apple.com/api/purchase/search"]
+
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and bool(tx.metadata.get(IS_REFUND))
 
     def parse(self, file_path: Path) -> list[Transaction]:
         with open(file_path, encoding="utf-8") as f:
@@ -131,8 +135,9 @@ class AppStoreProvider(BaseProvider):
         if amount is None or currency is None or amount == Decimal(0):
             return None
 
+        is_credit = bool(pli.get("isCredit", False))
         # isCredit marks a refund or credit, booked as income.
-        if pli.get("isCredit", False):
+        if is_credit:
             amount = -amount
 
         pli_date_str = pli.get("pliDate", "")
@@ -153,6 +158,14 @@ class AppStoreProvider(BaseProvider):
         # The line items of one purchase share its weborder, so match_key needs the item.
         order_id = f"{weborder}-{item_id}" if weborder and item_id else weborder
 
+        metadata: dict[str, object] = {
+            "media_type": media_type,
+            "item_id": item_id,
+            "adam_id": pli.get("adamId", ""),
+        }
+        if is_credit:
+            metadata[IS_REFUND] = True
+
         return Transaction(
             date=tx_date.date(),
             time=tx_date.time(),
@@ -164,11 +177,7 @@ class AppStoreProvider(BaseProvider):
             provider=self.provider_id,
             source_file=file_path,
             source_line=None,
-            metadata={
-                "media_type": media_type,
-                "item_id": pli.get("itemId", ""),
-                "adam_id": pli.get("adamId", ""),
-            },
+            metadata=metadata,
         )
 
     @staticmethod

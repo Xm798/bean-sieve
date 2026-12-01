@@ -16,6 +16,7 @@ providers:
     accounts:
       HKD: Assets:Bank:WeLab:HKD
       CNY: Assets:Bank:WeLab:CNY
+    ignore_refund_pairs: true
 
 rules:
   - payee: "employer-a"

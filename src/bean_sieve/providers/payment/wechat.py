@@ -62,6 +62,12 @@ COMMISSION_REGEX = re.compile(r"\d+\.\d{2}")
 # Remarks such as 已优惠¥10.00
 REBATE_REGEX = re.compile(r"已优惠¥?(\d+\.?\d*)")
 
+
+def _non_empty_cell(value: object) -> str | None:
+    text = str(value or "").strip()
+    return text if text and text != "/" else None
+
+
 # 起始时间：[2025-01-01 00:00:00] 终止时间：[2025-01-31 23:59:59]
 STATEMENT_PERIOD_REGEX = re.compile(
     r"起始时间[：:]\s*\[?(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}:\d{2}\]?\s*"
@@ -97,6 +103,35 @@ class WechatProvider(BaseProvider):
     content_keywords = ["微信支付账单明细", "微信支付账单"]
 
     _extract_card_last4 = staticmethod(extract_card_last4)
+
+    def is_refund(self, tx: Transaction) -> bool:
+        tx_type = str(tx.metadata.get("tx_type") or "")
+        if not (
+            tx.is_income
+            and tx.metadata.get("order_type") == WechatOrderType.INCOME
+            and tx_type.endswith("-退款")
+            and bool(tx_type.removesuffix("-退款").strip())
+        ):
+            return False
+        if "红包" in tx_type:
+            return _non_empty_cell(tx.order_id) is not None
+        return True
+
+    def refund_key(self, tx: Transaction) -> str | None:
+        # Red-packet refunds print the sent packet's merchant_id as their order_id.
+        if "红包" not in (tx.metadata.get("tx_type") or ""):
+            return None
+        if tx.is_expense:
+            return _non_empty_cell(tx.metadata.get("merchant_id"))
+        if self.is_refund(tx):
+            return _non_empty_cell(tx.order_id)
+        return None
+
+    def is_refunded(self, tx: Transaction) -> bool:
+        # Red packets pair by refund_key; return False so unkeyed fallback cannot claim one.
+        if "红包" in (tx.metadata.get("tx_type") or ""):
+            return False
+        return tx.metadata.get("status") == "已全额退款"
 
     def parse(self, file_path: Path) -> list[Transaction]:
         suffix = file_path.suffix.lower()
@@ -258,7 +293,7 @@ class WechatProvider(BaseProvider):
                 method = "零钱"
             elif match := LINGQIANTONG_IN_REGEX.match(tx_type_str):
                 order_type = WechatOrderType.INCOME
-                withdrawal_target = method if method not in ("", "/") else match[1]
+                withdrawal_target = _non_empty_cell(method) or match[1]
                 method = "零钱通"
             elif tx_type_str == WechatTxType.CREDIT_CARD_REPAY.value:
                 order_type = WechatOrderType.EXPENSE
@@ -300,7 +335,7 @@ class WechatProvider(BaseProvider):
         if order_type == WechatOrderType.INCOME:
             amount = -amount
 
-        description = item if item and item != "/" else tx_type_str
+        description = _non_empty_cell(item) or tx_type_str
 
         return Transaction(
             date=tx_datetime.date(),

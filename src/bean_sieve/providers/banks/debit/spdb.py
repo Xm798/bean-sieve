@@ -60,6 +60,9 @@ class SPDBDebitProvider(BaseProvider):
 
     NUM_COLS = 9
 
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and "退款" in self.original_description(tx)
+
     def parse(self, file_path: Path) -> list[Transaction]:
         import fitz
 

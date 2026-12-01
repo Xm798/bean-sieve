@@ -237,10 +237,13 @@ def welab_debit(out_dir: Path) -> None:
     # Traded on the last day of January, posted in February.
     table.row("31 Jan 2030", ["借记卡消费", "Debit Card spending"], ["WEIXIN*store-c CHN Online 5999", "Ref: FT30F009, Transaction Date: 2 Feb 2030"], "-60.00")  # fmt: skip
     table.row("10 Feb 2030", ["外币兑换", "Foreign currency exchange"], ["CNY/HKD @ 1.10", "Ref: FX30F00003"], "1,000.00")  # fmt: skip
+    table.row("12 Feb 2030", ["借记卡消费", "Debit Card spending"], ["WEIXIN*shop-e CHN Online 5999", "Ref: FT30F010, Transaction Date: 13 Feb 2030"], "-80.00")  # fmt: skip
+    table.row("14 Feb 2030", ["借记卡退款", "Debit Card Refund"], ["WEIXIN*shop-e CHN Online", "Ref: FT30F011"], "80.00")  # fmt: skip
     table.row("18 Feb 2030", ["借记卡消费", "Debit Card spending"], ["WEIXIN*store-c CHN Online 5999", "Ref: FT30F006, Transaction Date: 20 Feb 2030"], "-300.00")  # fmt: skip
     table.row("21 Feb 2030", ["借记卡退款", "Debit Card Refund"], ["WEIXIN*store-c CHN Online", "Ref: FT30F007"], "100.00")  # fmt: skip
     table.row("24 Feb 2030", ["借记卡消费", "Debit Card spending"], ["Alipay*shop-d CHN Online 5812", "Ref: FT30F008, Transaction Date: 26 Feb 2030"], "-45.00")  # fmt: skip
-    table.balance("28 Feb 2030", "帐户结余", "Closing Balance", "945.00")
+    table.row("27 Feb 2030", ["收款", "Receive money"], ["Receive money from friend-f", "Ref: FT30F012"], "45.00")  # fmt: skip
+    table.balance("28 Feb 2030", "帐户结余", "Closing Balance", "990.00")
 
     pdf.put(280, 818, "Page 1 of 1")
     pdf.save(out_dir / "welab_203002.pdf")
@@ -306,6 +309,9 @@ def zabank_debit(out_dir: Path) -> None:
             ["10 Mar 2030", exchange, "1,000.00", "", "1,000.00"],
             ["15 Mar 2030", "Card spending 消费\nALIPAY*STORE-C", "", "260.00", "740.00"],
             ["20 Mar 2030", "Card spending refund 消费冲正\nALIPAY*STORE-C", "60.00", "", "800.00"],
+            ["22 Mar 2030", "Transfer in 转入\nFRIEND*F", "260.00", "", "1,060.00"],
+            ["26 Mar 2030", "Card spending 消费\nWEIXIN*SHOP-E", "", "120.00", "940.00"],
+            ["28 Mar 2030", "Card spending refund 消费冲正\nWEIXIN*SHOP-E", "120.00", "", "1,060.00"],
         ],
     )  # fmt: skip
     pdf.save(out_dir / "zabank_203003.pdf")
@@ -334,8 +340,11 @@ def spdb_debit(out_dir: Path) -> None:
         ["20300308", "121500", card, "网上支付-渠\n道", "-35.00", "8965.00", "商户乙有限\n公司", "100000002", ""],
         ["20300312", "190000", card, "网上支付-渠\n道", "-24.00", "8941.00", "餐厅丙", "100000003", ""],
         ["20300315", "101000", card, "网上支付-渠\n道退款", "15.00", "8956.00", "商户乙有限\n公司", "100000002", ""],
-        ["20300320", "200000", card, "信用卡还款\n5678", "-300.00", "8656.00", "测试用户", "400000000\n0005678", ""],
-        ["20300321", "020000", card, "结息", "1.20", "8657.20", "", "", "利息"],
+        ["20300316", "142000", card, "网上支付-渠\n道", "-80.00", "8876.00", "商户丁有限\n公司", "100000004", ""],
+        ["20300318", "110500", card, "网上支付-渠\n道退款", "80.00", "8956.00", "商户丁有限\n公司", "100000004", ""],
+        ["20300319", "160000", card, "汇入汇款\n30031900000\n002", "35.00", "8991.00", "亲友戊", "620000000\n0009999", ""],
+        ["20300320", "200000", card, "信用卡还款\n5678", "-300.00", "8691.00", "测试用户", "400000000\n0005678", ""],
+        ["20300321", "020000", card, "结息", "1.20", "8692.20", "", "", "利息"],
     ]  # fmt: skip
 
     y = 161.0
@@ -740,8 +749,11 @@ def cmbc_debit(out_dir: Path) -> None:
             # The page break cuts the row above off its account number's tail.
             ["", "", "", "", "", "", "", "", "", "0002222", ""],
             ["卡", card, "2030/04/15 10:10:00", "快捷支付退款", "15.00", "7,150.00", "转账", "网络银行", "8101", "商户乙/100000002", "测试银行乙"],
-            ["卡", card, "2030/04/18 18:40:00", "扫码付款", "-28.00", "7,122.00", "转账", "手机银行", "8102", "餐厅丁/100000003", ""],
-            ["", "", "2030/04/21 02:00:00", "结息", "0.60", "7,122.60", "", "", "", "", ""],
+            ["卡", card, "2030/04/16 14:20:00", "快捷支付", "-90.00", "7,060.00", "转账", "网络银行", "8101", "商户戊/100000004", "测试银行乙"],
+            ["卡", card, "2030/04/18 18:40:00", "扫码付款", "-28.00", "7,032.00", "转账", "手机银行", "8102", "餐厅丁/100000003", ""],
+            ["卡", card, "2030/04/19 11:05:00", "快捷支付退款", "90.00", "7,122.00", "转账", "网络银行", "8101", "商户戊/100000004", "测试银行乙"],
+            ["卡", card, "2030/04/20 16:00:00", "跨行转入", "65.00", "7,187.00", "转账", "手机银行", "8102", "亲友己/620000000\n0003333", "测试银行丁"],
+            ["", "", "2030/04/21 02:00:00", "结息", "0.60", "7,187.60", "", "", "", "", ""],
         ],
     ]  # fmt: skip
 

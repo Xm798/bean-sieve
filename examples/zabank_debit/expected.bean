@@ -30,13 +30,23 @@
     Assets:Bank:ZABank  60.00 CNY
     Expenses:Shopping  -60.00 CNY
 
+2030-03-22 ! "FRIEND*F" "Transfer in 转入"
+    source: "zabank_debit"
+    Assets:Bank:ZABank  260.00 CNY
+    Income:FIXME  -260.00 CNY
+
 2030-03-31 * "Interest 利息"
     source: "zabank_debit"
     Assets:Bank:ZABank  3.50 HKD
     Income:Bank:Interest  -3.50 HKD
 
 ; --- Summary ---
-; Matched: 1, Missing: 6, Extra: 1
+; Matched: 1, Missing: 7, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-26 -> 2030-03-28  120.00 CNY  WEIXIN*SHOP-E  Card spending 消费
 
 ; ============================================================
 ; Extra entries in ledger (1)
@@ -49,5 +59,5 @@
   Expenses:Shopping
 
 
-2030-04-01 balance Assets:Bank:ZABank  800.00 CNY
+2030-04-01 balance Assets:Bank:ZABank  1060.00 CNY
 2030-04-01 balance Assets:Bank:ZABank  8818.50 HKD

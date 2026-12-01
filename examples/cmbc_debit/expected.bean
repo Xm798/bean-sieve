@@ -32,6 +32,13 @@
     Assets:Bank:CMBC  15.00 CNY
     Expenses:Shopping  -15.00 CNY
 
+2030-04-20 ! "亲友己" "跨行转入"
+    time: "16:00:00"
+    source: "cmbc_debit"
+    channel: "手机银行"
+    Assets:Bank:CMBC  65.00 CNY
+    Income:FIXME  -65.00 CNY
+
 2030-04-21 * "结息"
     time: "02:00:00"
     source: "cmbc_debit"
@@ -39,7 +46,12 @@
     Income:Bank:Interest  -0.60 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 6, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-04-16 -> 2030-04-19  90.00 CNY  商户戊  快捷支付
 
 ; ============================================================
 ; Extra entries in ledger (1)
@@ -52,4 +64,4 @@
   Expenses:Shopping
 
 
-2030-05-01 balance Assets:Bank:CMBC  7122.60 CNY
+2030-05-01 balance Assets:Bank:CMBC  7187.60 CNY

@@ -18,22 +18,20 @@
     Assets:FIXME  -6.00 CNY
     Expenses:Digital:Games  6.00 CNY
 
-2030-07-08 * "app-d" "年度订阅"
+2030-07-12 * "app-b" "月度会员"
     time: "12:00:00"
-    order_id: "MXG0000000004-900000000000005"
+    order_id: "MXG0000000006-900000000000007"
     source: "app_store"
-    Assets:FIXME  -18.00 CNY
-    Expenses:Digital:Subscription  18.00 CNY
-
-2030-07-10 * "app-d" "年度订阅"
-    time: "12:00:00"
-    order_id: "MXG0000000005-900000000000006"
-    source: "app_store"
-    Assets:FIXME  18.00 CNY
-    Expenses:Digital:Subscription  -18.00 CNY
+    Assets:FIXME  15.00 CNY
+    Expenses:Digital:Games  -15.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 4, Extra: 1
+; Matched: 1, Missing: 3, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-07-08 -> 2030-07-10  18.00 CNY  app-d  年度订阅
 
 ; ============================================================
 ; Extra entries in ledger (1)

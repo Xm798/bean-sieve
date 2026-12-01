@@ -323,6 +323,11 @@ def app_store(out_dir: Path) -> None:
             "2030-07-10T04:00:00Z",
             [_har_item("900000000000006", "¥18.00", "2030-07-10T04:00:00Z", "年度订阅", "app-d", iap, credit=True)],
         ),
+        _har_purchase(
+            "MXG0000000006",
+            "2030-07-12T04:00:00Z",
+            [_har_item("900000000000007", "¥15.00", "2030-07-12T04:00:00Z", "月度会员", "app-b", iap, credit=True)],
+        ),
     ]  # fmt: skip
     har = {
         "log": {

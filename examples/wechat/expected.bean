@@ -19,20 +19,6 @@
     Income:Rebate:CMB  -5.00 CNY
     Expenses:Food:Meal  43.00 CNY
 
-2030-05-04 ! "store-c" "item-c"
-    time: "16:00:00"
-    order_id: "4200000001203005040003"
-    source: "wechat"
-    Assets:WeChat:Balance  -60.00 CNY
-    Expenses:FIXME  60.00 CNY
-
-2030-05-06 ! "store-c" "退款-item-c"
-    time: "10:00:00"
-    order_id: "4200000001203005040003_R01"
-    source: "wechat"
-    Assets:WeChat:Balance  60.00 CNY
-    Income:FIXME  -60.00 CNY
-
 2030-05-07 ! "friend-d" "微信红包"
     time: "21:00:00"
     order_id: "1000000001203005070004"
@@ -97,8 +83,28 @@
     Assets:WeChat:Balance  -70.00 CNY
     Liabilities:CreditCard:CMB  70.00 CNY
 
+2030-05-18 ! "shop-l" "item-l"
+    time: "11:00:00"
+    order_id: "4200000001203005180016"
+    source: "wechat"
+    Assets:WeChat:Balance  -50.00 CNY
+    Expenses:FIXME  50.00 CNY
+
+2030-05-19 ! "shop-l" "退款-item-l"
+    time: "10:00:00"
+    order_id: "4200000001203005190017"
+    source: "wechat"
+    Assets:WeChat:Balance  15.00 CNY
+    Income:FIXME  -15.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 13, Extra: 1
+; Matched: 1, Missing: 13, Extra: 1, Ignored refund pairs: 2
+
+; ============================================================
+; Ignored refund pairs (2)
+; ============================================================
+; 2030-05-04 -> 2030-05-06  60.00 CNY  store-c  item-c
+; 2030-05-05 -> 2030-05-06  20.00 CNY  friend-k  微信红包（单发）
 
 ; ============================================================
 ; Extra entries in ledger (1)

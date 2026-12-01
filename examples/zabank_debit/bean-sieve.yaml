@@ -18,6 +18,7 @@ providers:
     # Appends one balance directive per account and currency, dated the day
     # after the statement period ends.
     balance: true
+    ignore_refund_pairs: true
 
 rules:
   - payee: "EMPLOYER\\*A"

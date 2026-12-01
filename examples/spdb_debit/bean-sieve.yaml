@@ -15,6 +15,7 @@ providers:
     # Keys are the last four digits of the account printed in the header.
     accounts:
       "1234": Assets:Bank:SPDB
+    ignore_refund_pairs: true
 
 rules:
   - description: "代发工资"

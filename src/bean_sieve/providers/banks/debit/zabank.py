@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from ....core.metadata_keys import IS_REFUND
 from ....core.types import ReconcileContext, Transaction
 from ... import register_provider
 from ...base import BaseProvider
@@ -41,6 +42,16 @@ SECTION_MARKERS: dict[str, str] = {
 _TITLE = "综合月结单"
 # The title and bank name print above the statement period, at the top of page 1.
 _HEADER_CHARS = 500
+_REFUND_RE = re.compile(r"消费冲正|refund", re.IGNORECASE)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_DETAIL_META_RE = re.compile(
+    r"货币兑换|^sell\b|Exchange rate|汇率|Transaction number|交易编号|\*|\d",
+    re.IGNORECASE,
+)
+_EXCLUDED_REFUND_RE = re.compile(
+    r"\b(?:tax|fee)s?\b|\btransfer\b|转入|转出|退[税稅]|年[费費]|手[续續][费費]|服[务務][费費]|[费費]用",
+    re.IGNORECASE,
+)
 
 
 @register_provider
@@ -61,6 +72,9 @@ class ZABankProvider(BaseProvider):
     supported_formats = [".pdf"]
     filename_keywords = ["zabank", "众安", "ZA Bank"]
     content_keywords = ["ZA Bank", "众安银行"]
+
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and bool(tx.metadata.get(IS_REFUND))
 
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
@@ -249,7 +263,9 @@ class ZABankProvider(BaseProvider):
         exchange_info = self._extract_exchange_info(detail_lines)
         counterparty = self._extract_counterparty(detail_lines)
 
-        metadata: dict[str, str] = {}
+        metadata: dict[str, object] = {}
+        if amount < 0 and self._is_refund_type(description, detail_lines, counterparty):
+            metadata[IS_REFUND] = True
         if exchange_info:
             metadata["exchange_info"] = exchange_info
         if counterparty:
@@ -345,6 +361,23 @@ class ZABankProvider(BaseProvider):
             if re.match(r"^[A-Z\u4e00-\u9fff]", line) and "*" in line:
                 return line
         return None
+
+    @staticmethod
+    def _is_refund_type(
+        description: str, detail_lines: list[str], counterparty: str | None
+    ) -> bool:
+        """Match refund markers in the leading bilingual type lines only."""
+        type_lines = [description]
+        has_cjk = bool(_CJK_RE.search(description))
+        for line in detail_lines:
+            if has_cjk or line == counterparty or _DETAIL_META_RE.search(line):
+                break
+            type_lines.append(line)
+            has_cjk = bool(_CJK_RE.search(line))
+        type_text = " ".join(type_lines)
+        return bool(_REFUND_RE.search(type_text)) and not bool(
+            _EXCLUDED_REFUND_RE.search(type_text)
+        )
 
     def _extract_statement_period(self, doc) -> tuple[date, date] | None:
         if doc.page_count < 1:

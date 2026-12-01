@@ -76,19 +76,45 @@ def write_alipay_csv(
     return path
 
 
-def run_full_reconcile(
-    tmp_path: Path, statement_paths: list[Path], config_yaml: str, ledger_text: str
-) -> MatchResult:
-    """Write bean-sieve.yaml and main.bean, then reconcile the statements."""
+def _write_reconcile_inputs(
+    tmp_path: Path, config_yaml: str, ledger_text: str
+) -> tuple[Path, Path]:
     config_path = tmp_path / "bean-sieve.yaml"
     config_path.write_text(config_yaml, encoding="utf-8")
     ledger_path = tmp_path / "main.bean"
     ledger_path.write_text(ledger_text, encoding="utf-8")
+    return config_path, ledger_path
+
+
+def run_full_reconcile(
+    tmp_path: Path, statement_paths: list[Path], config_yaml: str, ledger_text: str
+) -> MatchResult:
+    """Write bean-sieve.yaml and main.bean, then reconcile the statements."""
+    config_path, ledger_path = _write_reconcile_inputs(
+        tmp_path, config_yaml, ledger_text
+    )
     return full_reconcile(
         statement_paths=statement_paths,
         ledger_path=ledger_path,
         config_path=config_path,
     ).match_result
+
+
+def run_full_reconcile_with_output(
+    tmp_path: Path, statement_paths: list[Path], config_yaml: str, ledger_text: str
+) -> tuple[MatchResult, str]:
+    """Write config and ledger, run full_reconcile with output, and return (match_result, content)."""
+    config_path, ledger_path = _write_reconcile_inputs(
+        tmp_path, config_yaml, ledger_text
+    )
+    output_path = tmp_path / "pending.bean"
+    result = full_reconcile(
+        statement_paths=statement_paths,
+        ledger_path=ledger_path,
+        config_path=config_path,
+        output_path=output_path,
+    )
+    return result.match_result, output_path.read_text(encoding="utf-8")
 
 
 def load_sieve(tmp_path: Path, ledger_text: str, *, date_tolerance: int = 0) -> Sieve:

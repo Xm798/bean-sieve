@@ -23,6 +23,13 @@
     Assets:Bank:SPDB  15.00 CNY
     Expenses:Shopping  -15.00 CNY
 
+2030-03-19 ! "亲友戊" "汇入汇款"
+    time: "16:00:00"
+    reference: "30031900000002"
+    source: "spdb_debit"
+    Assets:Bank:SPDB  35.00 CNY
+    Income:FIXME  -35.00 CNY
+
 2030-03-20 * "测试用户" "信用卡还款"
     time: "20:00:00"
     reference: "5678"
@@ -37,7 +44,12 @@
     Income:Bank:Interest  -1.20 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 6, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-16 -> 2030-03-18  80.00 CNY  商户丁有限公司  网上支付-渠道
 
 ; ============================================================
 ; Extra entries in ledger (1)

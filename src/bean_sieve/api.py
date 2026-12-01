@@ -142,7 +142,8 @@ def _pick_refund_purchase(
 
 
 def _refund_account_key(txn: Transaction) -> tuple[str | None, str, str | None]:
-    method = "" if txn.account is not None else str(txn.metadata.get("method") or "")
+    raw_method = str(txn.metadata.get("method") or "").strip()
+    method = "" if txn.account is not None or raw_method == "/" else raw_method
     return (txn.account, method, txn.card_last4)
 
 

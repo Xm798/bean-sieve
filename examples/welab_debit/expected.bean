@@ -46,6 +46,12 @@
     Assets:Bank:WeLab:CNY  -45.00 CNY
     Expenses:FIXME  45.00 CNY
 
+2030-02-27 ! "friend-f" "Receive money from friend-f"
+    order_id: "FT30F012"
+    source: "welab_debit"
+    Assets:Bank:WeLab:CNY  45.00 CNY
+    Income:FIXME  -45.00 CNY
+
 2030-02-28 * "GoSave interest"
     order_id: "FT30F005"
     source: "welab_debit"
@@ -53,7 +59,12 @@
     Income:Bank:Interest  -12.00 HKD
 
 ; --- Summary ---
-; Matched: 2, Missing: 8, Extra: 1
+; Matched: 2, Missing: 9, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-02-12 -> 2030-02-14  80.00 CNY  WEIXIN*shop-e  WEIXIN*shop-e CHN Online 5999
 
 ; ============================================================
 ; Extra entries in ledger (1)
@@ -66,5 +77,5 @@
   Expenses:Shopping
 
 
-2030-03-01 balance Assets:Bank:WeLab:CNY  945.00 CNY
+2030-03-01 balance Assets:Bank:WeLab:CNY  990.00 CNY
 2030-03-01 balance Assets:Bank:WeLab:HKD  3292.00 HKD
