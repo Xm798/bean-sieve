@@ -87,6 +87,9 @@ class CMBDebitProvider(BaseProvider):
             if txn:
                 transactions.append(txn)
 
+        # The export lists rows newest first; reversing restores booking order
+        # for same-day refund tie-breaking and same-moment balance selection.
+        transactions.reverse()
         self.assign_statement_periods(transactions)
         return transactions
 

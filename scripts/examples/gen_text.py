@@ -76,8 +76,8 @@ def cmb_debit(out_dir: Path) -> None:
         "",
         '"交易日期","交易时间","收入","支出","余额","交易类型","交易备注"',
     ]
-    # CMB prefixes the date, time and remark cells with a TAB.
-    for d, t, inc, exp, bal, typ, remark in rows:
+    # CMB exports latest first, and prefixes the date, time and remark cells with a TAB.
+    for d, t, inc, exp, bal, typ, remark in reversed(rows):
         lines.append(f'"\t{d}","\t{t}","{inc}","{exp}","{bal}","{typ}","\t{remark}"')
     lines += [
         "",

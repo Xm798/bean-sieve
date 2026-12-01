@@ -412,17 +412,17 @@ def test_cmb_debit_csv_and_pdf_pair_refund_types_and_keep_distractors(
     csv_path = create_cmb_debit_csv(
         tmp_path,
         [
-            {"date": "20300203", "expense": "70.00", "type": "快捷支付", "remark": "支付宝-shop-f"},
-            {"date": "20300205", "income": "70.00", "type": "快捷退款", "remark": "支付宝-shop-f"},
-            {"date": "20300207", "expense": "90.00", "type": "转账汇款", "remark": "merchant-g"},
-            {"date": "20300209", "income": "90.00", "type": "转账退款", "remark": "merchant-g"},
-            {"date": "20300211", "expense": "55.00", "type": "数币兑出", "remark": "wallet-h"},
-            {"date": "20300213", "income": "55.00", "type": "数币兑回退款", "remark": "wallet-h"},
-            {"date": "20300215", "expense": "35.00", "type": "快捷支付", "remark": "支付宝-shop-i"},
-            {"date": "20300217", "income": "35.00", "type": "汇入汇款", "remark": "亲友聚餐退款"},
-            {"date": "20300219", "expense": "20.00", "type": "银联快捷支付", "remark": "shop-j"},
-            {"date": "20300221", "income": "20.00", "type": "银联快捷支付", "remark": "shop-j"},
             {"date": "20300222", "income": "20.00", "type": "冲补账处理", "remark": "账务调整"},
+            {"date": "20300221", "income": "20.00", "type": "银联快捷支付", "remark": "shop-j"},
+            {"date": "20300219", "expense": "20.00", "type": "银联快捷支付", "remark": "shop-j"},
+            {"date": "20300217", "income": "35.00", "type": "汇入汇款", "remark": "亲友聚餐退款"},
+            {"date": "20300215", "expense": "35.00", "type": "快捷支付", "remark": "支付宝-shop-i"},
+            {"date": "20300213", "income": "55.00", "type": "数币兑回退款", "remark": "wallet-h"},
+            {"date": "20300211", "expense": "55.00", "type": "数币兑出", "remark": "wallet-h"},
+            {"date": "20300209", "income": "90.00", "type": "转账退款", "remark": "merchant-g"},
+            {"date": "20300207", "expense": "90.00", "type": "转账汇款", "remark": "merchant-g"},
+            {"date": "20300205", "income": "70.00", "type": "快捷退款", "remark": "支付宝-shop-f"},
+            {"date": "20300203", "expense": "70.00", "type": "快捷支付", "remark": "支付宝-shop-f"},
         ],
         card_suffix="5678",
         filename="CMB_5678.csv",
@@ -494,5 +494,66 @@ rules:
         ("5678", "银联快捷支付", -20),
         ("5678", "冲补账处理", -20),
     ]
+    _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)
+    assert errors == []
+
+
+def test_cmb_debit_csv_same_day_refund_prefers_earlier_booked_purchase_and_latest_balance(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    csv_path = create_cmb_debit_csv(
+        tmp_path,
+        [
+            {"date": "20300210", "time": "18:00:00", "expense": "15.00", "balance": "925.00", "type": "快捷支付", "remark": "latest-same-second"},
+            {"date": "20300210", "time": "18:00:00", "expense": "10.00", "balance": "940.00", "type": "快捷支付", "remark": "earlier-same-second"},
+            {"date": "20300210", "time": "15:00:00", "expense": "50.00", "balance": "950.00", "type": "快捷支付", "remark": "shop-after"},
+            {"date": "20300210", "time": "12:00:00", "income": "50.00", "balance": "1000.00", "type": "快捷退款", "remark": "shop-before"},
+            {"date": "20300210", "time": "09:00:00", "expense": "50.00", "balance": "950.00", "type": "快捷支付", "remark": "shop-before"},
+        ],
+        card_suffix="5678",
+        filename="CMB_5678.csv",
+    )  # fmt: skip
+    ledger_text = """\
+option "operating_currency" "CNY"
+
+2020-01-01 open Assets:Bank:CMB:5678 CNY
+2020-01-01 open Equity:Opening-Balances CNY
+2020-01-01 open Expenses:FIXME CNY
+2020-01-01 open Income:FIXME CNY
+
+2030-01-01 * "Opening"
+  Assets:Bank:CMB:5678  1000.00 CNY
+  Equity:Opening-Balances
+"""
+
+    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
+        match_result, content = run_full_reconcile_with_output(
+            tmp_path,
+            [csv_path],
+            """\
+providers:
+  cmb_debit:
+    balance: true
+    ignore_refund_pairs: true
+    accounts:
+      "5678": Assets:Bank:CMB:5678
+""",
+            ledger_text,
+        )
+
+    assert [
+        (p.metadata["remark"], r.metadata["remark"])
+        for p, r in match_result.ignored_refund_pairs
+    ] == [("shop-before", "shop-before")]
+    assert [t.metadata["remark"] for t in match_result.missing] == [
+        "shop-after",
+        "earlier-same-second",
+        "latest-same-second",
+    ]
+    warnings = refund_pair_warnings(caplog)
+    assert len(warnings) == 1
+    assert "shop-before" in warnings[0].message
+    assert "shop-after" not in warnings[0].message
+    assert "2030-02-11 balance Assets:Bank:CMB:5678  925.00 CNY" in content
     _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)
     assert errors == []

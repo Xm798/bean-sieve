@@ -115,12 +115,34 @@ class TestCMBDebitProvider:
     def test_parse_transactions(self, cmb_debit_csv: Path) -> None:
         provider = CMBDebitProvider()
         transactions = provider.parse(cmb_debit_csv)
-        assert len(transactions) == 4
+        assert [t.date for t in transactions] == [
+            date(2026, 1, 3),
+            date(2026, 1, 8),
+            date(2026, 1, 12),
+            date(2026, 1, 15),
+        ]
+        assert [t.source_line for t in transactions] == [12, 11, 10, 9]
+
+    def test_same_day_csv_rows_come_out_in_booking_order(self, tmp_path: Path) -> None:
+        file_path = create_cmb_debit_csv(
+            tmp_path,
+            [
+                {"date": "20300109", "time": "10:00:00", "expense": "30.00", "balance": "940.00", "type": "快捷支付", "remark": "third"},
+                {"date": "20300109", "time": "10:00:00", "expense": "20.00", "balance": "970.00", "type": "快捷支付", "remark": "second"},
+                {"date": "20300109", "time": "09:00:00", "expense": "10.00", "balance": "990.00", "type": "快捷支付", "remark": "first"},
+            ],
+        )  # fmt: skip
+        transactions = CMBDebitProvider().parse(file_path)
+        assert [t.metadata["remark"] for t in transactions] == [
+            "first",
+            "second",
+            "third",
+        ]
 
     def test_income_transaction(self, cmb_debit_csv: Path) -> None:
         provider = CMBDebitProvider()
         transactions = provider.parse(cmb_debit_csv)
-        txn = transactions[0]
+        txn = transactions[3]
 
         assert txn.date == date(2026, 1, 15)
         assert txn.time == time(10, 30, 0)
@@ -132,7 +154,7 @@ class TestCMBDebitProvider:
     def test_expense_transaction(self, cmb_debit_csv: Path) -> None:
         provider = CMBDebitProvider()
         transactions = provider.parse(cmb_debit_csv)
-        txn = transactions[2]
+        txn = transactions[1]
 
         assert txn.date == date(2026, 1, 8)
         assert txn.amount == Decimal("200.00")
@@ -142,7 +164,7 @@ class TestCMBDebitProvider:
     def test_transfer_expense(self, cmb_debit_csv: Path) -> None:
         provider = CMBDebitProvider()
         transactions = provider.parse(cmb_debit_csv)
-        txn = transactions[3]
+        txn = transactions[0]
 
         assert txn.amount == Decimal("3000.00")
         assert "转账汇款" in txn.description
@@ -166,14 +188,14 @@ class TestCMBDebitProvider:
         provider = CMBDebitProvider()
         transactions = provider.parse(cmb_debit_csv)
 
-        assert transactions[1].time == time(18, 45, 20)
+        assert transactions[2].time == time(18, 45, 20)
 
     def test_metadata_contains_type(self, cmb_debit_csv: Path) -> None:
         provider = CMBDebitProvider()
         transactions = provider.parse(cmb_debit_csv)
 
-        assert transactions[0].metadata["type"] == "账户结息"
-        assert transactions[2].metadata["type"] == "银联在线支付"
+        assert transactions[3].metadata["type"] == "账户结息"
+        assert transactions[1].metadata["type"] == "银联在线支付"
 
 
 class TestCMBDebitEdgeCases:
