@@ -48,6 +48,7 @@ class PSBCCreditProvider(BaseProvider):
         "中国邮政储蓄银行信用卡对账单",
     ]
     per_card_statement = True  # PSBC sends separate statements per card
+    refund_by_description = True
 
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:

@@ -39,6 +39,7 @@ _POSTING_CURRENCY_COLUMN = re.compile(r"入账金额\s+入账货币")
 
 
 _ROW_HEAD = re.compile(rf"({_DATE})\s+({_DATE})\s+\(([^)]+)\)")
+_REFUND_TYPE_PREFIX = re.compile(r"^\(还款\)\s*")
 
 
 def _amounts_pattern(currency: str) -> re.Pattern[str]:
@@ -190,6 +191,15 @@ class CGBCreditProvider(BaseProvider):
         """Cover each card for the printed cycle; the mail outranks its reissue."""
         source = "reissue" if file_path.suffix.lower() == ".pdf" else "statement"
         return self.cycle_coverages(transactions, source=source)
+
+    def is_refund(self, tx: Transaction) -> bool:
+        if not tx.is_income:
+            return False
+        desc = self.original_description(tx)
+        match = _REFUND_TYPE_PREFIX.match(desc)
+        return match is not None and bool(
+            self.REFUND_DESCRIPTION_RE.match(desc[match.end() :])
+        )
 
     def _extract_statement_period(self, text: str) -> tuple[date, date] | None:
         match = _CYCLE.search(text)

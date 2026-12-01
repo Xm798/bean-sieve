@@ -11,24 +11,18 @@
     Liabilities:CreditCard:BOSC  -56.00 CNY
     Expenses:Food:Meal  56.00 CNY
 
-2030-03-09 ! "store-c 消费"
-    card_last4: "4321"
-    source: "bosc_credit"
-    Liabilities:CreditCard:BOSC  -120.00 CNY
-    Expenses:FIXME  120.00 CNY
-
-2030-03-12 ! "退款-store-c"
-    card_last4: "4321"
-    source: "bosc_credit"
-    Liabilities:CreditCard:BOSC  120.00 CNY
-    Income:FIXME  -120.00 CNY
-
 2030-03-15 * "还款"
     card_last4: "4321"
     source: "bosc_credit"
     matched_rule: "^还款$"
     Liabilities:CreditCard:BOSC  500.00 CNY
     Assets:Bank:Checking  -500.00 CNY
+
+2030-03-18 ! "刷卡金返还"
+    card_last4: "4321"
+    source: "bosc_credit"
+    Liabilities:CreditCard:BOSC  56.00 CNY
+    Income:FIXME  -56.00 CNY
 
 2030-03-20 * "分期手续费"
     card_last4: "4321"
@@ -38,7 +32,12 @@
     Expenses:Finance:Fee  6.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 4, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-09 -> 2030-03-12  120.00 CNY  store-c 消费
 
 ; ============================================================
 ; Extra entries in ledger (1)

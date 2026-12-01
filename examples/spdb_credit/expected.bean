@@ -10,18 +10,6 @@
         card_last4: "1234"
     Expenses:Food:Meal  45.00 CNY
 
-2030-04-02 * "网上消费 shop-b"
-    source: "spdb_credit"
-    Liabilities:CreditCard:SPDB  -260.00 CNY
-        card_last4: "1234"
-    Expenses:Shopping  260.00 CNY
-
-2030-04-06 * "退货 shop-b"
-    source: "spdb_credit"
-    Liabilities:CreditCard:SPDB  260.00 CNY
-        card_last4: "1234"
-    Expenses:Shopping  -260.00 CNY
-
 2030-04-10 ! "分期付款-shop-e第01期共03期"
     source: "spdb_credit"
     Liabilities:CreditCard:SPDB  -120.00 CNY
@@ -40,18 +28,6 @@
         card_last4: "5678"
     Expenses:Food:Meal  18.00 CNY
 
-2030-05-05 * "网上消费 shop-b"
-    source: "spdb_credit"
-    Liabilities:CreditCard:SPDB  -150.00 CNY
-        card_last4: "1234"
-    Expenses:Shopping  150.00 CNY
-
-2030-05-08 * "退货 shop-b"
-    source: "spdb_credit"
-    Liabilities:CreditCard:SPDB  150.00 CNY
-        card_last4: "1234"
-    Expenses:Shopping  -150.00 CNY
-
 2030-05-10 ! "境外消费 merchant-x"
     source: "spdb_credit"
     Liabilities:CreditCard:SPDB  -36.00 CNY
@@ -64,6 +40,12 @@
         card_last4: "5678"
     Expenses:Food:Meal  22.00 CNY
 
+2030-05-18 ! "刷卡金返还"
+    source: "spdb_credit"
+    Liabilities:CreditCard:SPDB  22.00 CNY
+        card_last4: "5678"
+    Income:FIXME  -22.00 CNY
+
 2030-05-20 * "还款"
     source: "spdb_credit"
     Liabilities:CreditCard:SPDB  600.00 CNY
@@ -71,7 +53,13 @@
     Assets:Bank:Checking  -600.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 11, Extra: 1
+; Matched: 1, Missing: 8, Extra: 1, Ignored refund pairs: 2
+
+; ============================================================
+; Ignored refund pairs (2)
+; ============================================================
+; 2030-04-02 -> 2030-04-06  260.00 CNY  网上消费 shop-b
+; 2030-05-05 -> 2030-05-08  150.00 CNY  网上消费 shop-b
 
 ; ============================================================
 ; Extra entries in ledger (1)

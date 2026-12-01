@@ -48,22 +48,6 @@
     Liabilities:CreditCard:CGB:4321  -145.00 CNY
     Expenses:FIXME  20.00 USD @@ 145.00 CNY
 
-2030-03-11 ! "(消费)store-e"
-    card_last4: "8765"
-    source: "cgb_credit"
-    original_date: "2030/03/11"
-    trans_type: "消费"
-    Liabilities:CreditCard:CGB:8765  -120.00 CNY
-    Expenses:FIXME  120.00 CNY
-
-2030-03-13 ! "(还款)退货-store-e"
-    card_last4: "8765"
-    source: "cgb_credit"
-    original_date: "2030/03/13"
-    trans_type: "还款"
-    Liabilities:CreditCard:CGB:8765  120.00 CNY
-    Income:FIXME  -120.00 CNY
-
 2030-03-15 * "(赠送)bonus-d"
     card_last4: "4321"
     source: "cgb_credit"
@@ -82,8 +66,22 @@
     Liabilities:CreditCard:CGB:4321  1500.00 CNY
     Assets:Bank:Checking  -1500.00 CNY
 
+2030-03-18 * "(还款)网银还款"
+    card_last4: "8765"
+    source: "cgb_credit"
+    matched_rule: "网银还款"
+    original_date: "2030/03/18"
+    trans_type: "还款"
+    Liabilities:CreditCard:CGB:8765  93.00 CNY
+    Assets:Bank:Checking  -93.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 9, Extra: 1
+; Matched: 1, Missing: 8, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-11 -> 2030-03-13  120.00 CNY  (消费)store-e
 
 ; ============================================================
 ; Extra entries in ledger (1)

@@ -5,3 +5,4 @@ Transaction date,Post date,Description,Billing amount,Billing currency,Transacti
 09/06/2030,10/06/2030,QR       merchant-c                CHN          CN,"-50.00"	,CNY,POSTED,merchant-c,CHINA,CHN,DEBIT
 15/06/2030,15/06/2030,PAYMENT - THANK YOU,"1,000.00"	,HKD,POSTED,,,,CREDIT
 20/06/2030,,MARKET-D                 HONG KONG    HK,"-75.00"	,HKD,PENDING,market-d,HONG KONG,HKG,DEBIT
+20/06/2030,20/06/2030,CASH REBATE,"75.00"	,HKD,POSTED,,,,CREDIT

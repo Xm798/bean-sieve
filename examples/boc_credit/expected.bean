@@ -4,20 +4,10 @@
 ; Source: 中国银行信用卡电子合并账单2030年03月账单.pdf
 ; ============================================================
 
-2030-02-10 * "网上消费 shop-b"
-    source: "boc_credit"
-    Liabilities:CreditCard:BOC:1234  -120.00 CNY
-    Expenses:Shopping  120.00 CNY
-
 2030-02-12 * "消费 cafe-c"
     source: "boc_credit"
     Liabilities:CreditCard:BOC:5678  -28.00 CNY
     Expenses:Food:Meal  28.00 CNY
-
-2030-02-15 * "退货 shop-b"
-    source: "boc_credit"
-    Liabilities:CreditCard:BOC:1234  120.00 CNY
-    Expenses:Shopping  -120.00 CNY
 
 2030-02-20 * "还款"
     source: "boc_credit"
@@ -29,8 +19,18 @@
     Liabilities:CreditCard:BOC:5678  -66.00 CNY
     Expenses:FIXME  66.00 CNY
 
+2030-02-28 ! "消费返还"
+    source: "boc_credit"
+    Liabilities:CreditCard:BOC:5678  28.00 CNY
+    Income:FIXME  -28.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 4, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-02-10 -> 2030-02-15  120.00 CNY  网上消费 shop-b
 
 ; ============================================================
 ; Extra entries in ledger (1)

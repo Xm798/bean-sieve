@@ -13,14 +13,6 @@
         card_last4: "4321"
     Expenses:Food:Meal  56.00 CNY
 
-2030-03-09 ! "store-c"
-    card_last4: "8765"
-    source: "hxb_credit"
-    original_date: "03/09"
-    Liabilities:CreditCard:HXB  -120.00 CNY
-        card_last4: "8765"
-    Expenses:FIXME  120.00 CNY
-
 2030-03-11 ! "overseas-shop-d"
     card_last4: "4321"
     source: "hxb_credit"
@@ -28,14 +20,6 @@
     Liabilities:CreditCard:HXB  -20.00 USD
         card_last4: "4321"
     Expenses:FIXME  20.00 USD
-
-2030-03-12 ! "退款-store-c"
-    card_last4: "8765"
-    source: "hxb_credit"
-    original_date: "03/12"
-    Liabilities:CreditCard:HXB  120.00 CNY
-        card_last4: "8765"
-    Income:FIXME  -120.00 CNY
 
 2030-03-15 * "网银还款"
     card_last4: "4321"
@@ -46,8 +30,21 @@
         card_last4: "4321"
     Assets:Bank:Checking  -1500.00 CNY
 
+2030-03-16 ! "活动返还"
+    card_last4: "4321"
+    source: "hxb_credit"
+    original_date: "03/16"
+    Liabilities:CreditCard:HXB  56.00 CNY
+        card_last4: "4321"
+    Income:FIXME  -56.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 4, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-09 -> 2030-03-12  120.00 CNY  store-c
 
 ; ============================================================
 ; Extra entries in ledger (1)

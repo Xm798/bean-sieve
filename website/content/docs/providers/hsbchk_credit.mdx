@@ -66,6 +66,7 @@ rules:
 - 状态为 `PENDING`、尚未入账的交易也会输出。下次导出时它可能已经入账，金额或日期也可能变了，核对时留意 `transaction_status`。
 - Billing currency 不是港币的行（如在内地扫码付人民币）按该币种记在信用卡账户上，账本里的信用卡账户需要允许这个币种。CSV 里没有另一种币种的金额，不生成 `@@` 价格。
 - 对账范围只到第一笔和最后一笔交易的日期，账本里在这之前或之后的分录不会被列为 Extra。
+- 退款识别（`ignore_refund_pairs`）：开启后，`Description` 以 `RETURN:` 开头的正值入账行（`CREDIT`）视为退款，在同卡、同入账币种（`Billing currency`）内与最近的前一笔同金额 Missing 消费配对忽略；`PAYMENT - THANK YOU` 等还款行以及返现、年费及手续费返还不会当作退款。部分退款、原消费不在本次对账账单中的退款、外币消费与退款因汇率变动导致入账金额（`Billing amount`）不等的情况，以及消费与退款分属不同数据源的情况，均不配对并照常留在 Missing。
 
 ## 输出样例
 
@@ -75,7 +76,7 @@ rules:
 bean-sieve reconcile TransactionHistory_8888.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-文件名后缀 `_8888` 让交易记到 `Liabilities:CreditCard:HSBCHK:8888`。账本里已有的 6 月 2 日消费被匹配，不再输出；6 月 9 日那笔按人民币记账；6 月 20 日那笔还是 `PENDING`，也输出了；账本里 6 月 12 日那笔在账单里找不到，被列为 Extra。
+文件名后缀 `_8888` 让交易记到 `Liabilities:CreditCard:HSBCHK:8888`。账本里已有的 6 月 2 日消费被匹配，不再输出；开启 `ignore_refund_pairs` 后，6 月 4 日 `SHOP-B` 消费与 6 月 7 日 `RETURN: SHOP-B` 全额退款配对忽略并列在注释块中，`PAYMENT - THANK YOU` 还款和与消费同金额的 `CASH REBATE` 留在 Missing；6 月 9 日那笔按人民币记账；6 月 20 日那笔还是 `PENDING`，也输出了；账本里 6 月 12 日那笔在账单里找不到，被列为 Extra。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 

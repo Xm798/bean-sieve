@@ -46,6 +46,8 @@ class HSBCHKCreditProvider(BaseProvider):
     ]
     # One CSV download covers exactly one card.
     per_card_statement = True
+    refund_by_description = True
+    REFUND_DESCRIPTION_RE = re.compile(r"^RETURN:")
 
     REQUIRED_COLUMNS = (
         "Transaction date",

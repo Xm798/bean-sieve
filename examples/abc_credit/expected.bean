@@ -56,24 +56,18 @@
     Liabilities:CreditCard:ABC:4321  -57.00 CNY
     Expenses:Food:Meal  57.00 CNY
 
-2030-03-09 ! "消费 store-c"
-    card_last4: "4321"
-    source: "abc_credit"
-    Liabilities:CreditCard:ABC:4321  -123.00 CNY
-    Expenses:FIXME  123.00 CNY
-
-2030-03-12 ! "退货 store-c"
-    card_last4: "4321"
-    source: "abc_credit"
-    Liabilities:CreditCard:ABC:4321  123.00 CNY
-    Income:FIXME  -123.00 CNY
-
 2030-03-15 * "约定还款"
     card_last4: "4321"
     source: "abc_credit"
     matched_rule: "约定还款"
     Liabilities:CreditCard:ABC:4321  1500.00 CNY
     Assets:Bank:Checking  -1500.00 CNY
+
+2030-03-18 ! "活动返还"
+    card_last4: "4321"
+    source: "abc_credit"
+    Liabilities:CreditCard:ABC:4321  57.00 CNY
+    Income:FIXME  -57.00 CNY
 
 2030-03-20 * "分期手续费"
     card_last4: "4321"
@@ -89,7 +83,12 @@
     Expenses:FIXME  51.00 USD
 
 ; --- Summary ---
-; Matched: 1, Missing: 13, Extra: 1
+; Matched: 1, Missing: 12, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-09 -> 2030-03-12  123.00 CNY  消费 store-c
 
 ; ============================================================
 ; Extra entries in ledger (1)
@@ -136,13 +135,13 @@
 ;   币种: CNY
 ;   解析消费:             280.00 CNY
 ;   账单消费:             280.00 CNY
-;   账单应还:             152.30 CNY
+;   账单应还:              95.30 CNY
 ;   刷卡金抵扣:             4.70 CNY
 ;
 ;   状态: ⚠️ 待补刷卡金抵扣 4.70
-;   账单余额:            -152.30 CNY
+;   账单余额:             -95.30 CNY
 ;   账本余额:            -121.00 CNY
-;   余额: ⚠️ 账本差额 +31.30 CNY
+;   余额: ⚠️ 账本差额 -25.70 CNY
 ;
 ;   币种: USD
 ;   解析消费:              51.00 USD

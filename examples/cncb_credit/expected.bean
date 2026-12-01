@@ -4,20 +4,15 @@
 ; Source: 中信银行信用卡已出账单明细2030年04月.xls
 ; ============================================================
 
-2030-04-06 * "网上消费 shop-b"
-    source: "cncb_credit"
-    Liabilities:CreditCard:CNCB:1234  -200.00 CNY
-    Expenses:Shopping  200.00 CNY
-
-2030-04-09 * "退货 shop-b"
-    source: "cncb_credit"
-    Liabilities:CreditCard:CNCB:1234  200.00 CNY
-    Expenses:Shopping  -200.00 CNY
-
 2030-04-12 ! "境外消费 merchant-x"
     source: "cncb_credit"
     Liabilities:CreditCard:CNCB:1234  -72.00 CNY
     Expenses:FIXME  72.00 CNY
+
+2030-04-16 ! "活动返还"
+    source: "cncb_credit"
+    Liabilities:CreditCard:CNCB:1234  72.00 CNY
+    Income:FIXME  -72.00 CNY
 
 2030-04-18 * "还款"
     source: "cncb_credit"
@@ -25,7 +20,12 @@
     Assets:Bank:Checking  -800.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 4, Extra: 1
+; Matched: 1, Missing: 3, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-04-06 -> 2030-04-09  200.00 CNY  网上消费 shop-b
 
 ; ============================================================
 ; Extra entries in ledger (1)

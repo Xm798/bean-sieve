@@ -21,6 +21,7 @@ class BOSCCreditProvider(BaseProvider):
     supported_formats = [".eml"]
     filename_keywords = ["上海银行信用卡"]
     content_keywords = ["上海银行信用卡电子对账单", "bosc.cn"]
+    refund_by_description = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         html = self.extract_html_from_eml(file_path)

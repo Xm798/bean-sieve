@@ -145,6 +145,7 @@ class ABCCreditProvider(BaseProvider):
     content_keywords = ["金穗信用卡电子对账单", _PDF_TITLE]
     per_card_statement = True  # ABC sends separate statements per card
     coverage_priority = ("statement", "reissue")
+    refund_by_description = True
 
     def __init__(self) -> None:
         super().__init__()

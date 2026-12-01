@@ -10,6 +10,7 @@ providers:
     accounts:
       "4321": Liabilities:CreditCard:CGB:4321
       "8765": Liabilities:CreditCard:CGB:8765
+    ignore_refund_pairs: true
 
 rules:
   - description: "午餐"

@@ -20,20 +20,6 @@
     Liabilities:CreditCard:CIB:4321  -45.00 CNY
     Expenses:Transport:Charging  45.00 CNY
 
-2030-03-10 ! "store-d"
-    card_last4: "4321"
-    source: "cib_credit"
-    original_date: "2030-03-10"
-    Liabilities:CreditCard:CIB:4321  -120.00 CNY
-    Expenses:FIXME  120.00 CNY
-
-2030-03-12 ! "退货--store-d"
-    card_last4: "4321"
-    source: "cib_credit"
-    original_date: "2030-03-12"
-    Liabilities:CreditCard:CIB:4321  120.00 CNY
-    Income:FIXME  -120.00 CNY
-
 2030-03-15 * "活动刷卡金"
     card_last4: "4321"
     source: "cib_credit"
@@ -41,6 +27,13 @@
     original_date: "2030-03-15"
     Liabilities:CreditCard:CIB:4321  5.00 CNY
     Income:Rebate:CIB  -5.00 CNY
+
+2030-03-16 ! "年费返还"
+    card_last4: "4321"
+    source: "cib_credit"
+    original_date: "2030-03-16"
+    Liabilities:CreditCard:CIB:4321  45.00 CNY
+    Income:FIXME  -45.00 CNY
 
 2030-03-18 * "网银还款"
     card_last4: "4321"
@@ -51,7 +44,12 @@
     Assets:Bank:Checking  -1500.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 6, Extra: 1
+; Matched: 1, Missing: 5, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-10 -> 2030-03-12  120.00 CNY  store-d
 
 ; ============================================================
 ; Extra entries in ledger (1)

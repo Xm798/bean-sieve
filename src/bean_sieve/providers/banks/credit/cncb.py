@@ -43,6 +43,7 @@ class CNCBCreditProvider(BaseProvider):
     per_card_statement = True  # CNCB sends separate statements per card
     # The 已出账单明细 export lists one billed cycle without printing it.
     uncycled_export_is_statement = True
+    refund_by_description = True
 
     COL_TRANS_DATE = 0
     COL_POST_DATE = 1

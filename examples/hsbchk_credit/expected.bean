@@ -4,16 +4,6 @@
 ; Source: TransactionHistory_8888.csv
 ; ============================================================
 
-2030-06-04 * "shop-b" "SHOP-B HONG KONG HK"
-    source: "hsbchk_credit"
-    Liabilities:CreditCard:HSBCHK:8888  -260.00 HKD
-    Expenses:Shopping  260.00 HKD
-
-2030-06-07 * "shop-b" "RETURN: SHOP-B HONG KONG HK"
-    source: "hsbchk_credit"
-    Liabilities:CreditCard:HSBCHK:8888  260.00 HKD
-    Expenses:Shopping  -260.00 HKD
-
 2030-06-09 ! "merchant-c" "QR merchant-c CHN CN"
     source: "hsbchk_credit"
     Liabilities:CreditCard:HSBCHK:8888  -50.00 CNY
@@ -29,8 +19,18 @@
     Liabilities:CreditCard:HSBCHK:8888  -75.00 HKD
     Expenses:FIXME  75.00 HKD
 
+2030-06-20 ! "CASH REBATE"
+    source: "hsbchk_credit"
+    Liabilities:CreditCard:HSBCHK:8888  75.00 HKD
+    Income:FIXME  -75.00 HKD
+
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 4, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-06-04 -> 2030-06-07  260.00 HKD  shop-b  SHOP-B HONG KONG HK
 
 ; ============================================================
 ; Extra entries in ledger (1)

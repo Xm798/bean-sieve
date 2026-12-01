@@ -9,6 +9,7 @@ providers:
   psbc_credit:
     accounts:
       "4321": Liabilities:CreditCard:PSBC:4321
+    ignore_refund_pairs: true
 
 rules:
   - description: "午餐"

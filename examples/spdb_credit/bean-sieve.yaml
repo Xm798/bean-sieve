@@ -16,6 +16,7 @@ providers:
       "5678": Liabilities:CreditCard:SPDB
     posting_metadata:
       - card_last4
+    ignore_refund_pairs: true
 
 rules:
   - description: "还款"

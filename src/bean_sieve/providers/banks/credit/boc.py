@@ -31,6 +31,7 @@ class BOCCreditProvider(BaseProvider):
     filename_keywords = ["中国银行"]
     content_keywords = ["中国银行信用卡账单"]
     per_card_statement = True  # Each card is repaid separately (按卡管理).
+    refund_by_description = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         import fitz

@@ -9,6 +9,7 @@ providers:
   bosc_credit:
     accounts:
       "4321": Liabilities:CreditCard:BOSC
+    ignore_refund_pairs: true
 
 rules:
   - description: "午餐"

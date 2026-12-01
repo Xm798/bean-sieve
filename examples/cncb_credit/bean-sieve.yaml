@@ -13,6 +13,7 @@ providers:
     # CITIC exports one file per card.
     accounts:
       "1234": Liabilities:CreditCard:CNCB:1234
+    ignore_refund_pairs: true
 
 rules:
   - description: "还款"

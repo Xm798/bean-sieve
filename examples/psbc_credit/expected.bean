@@ -21,22 +21,6 @@
     Liabilities:CreditCard:PSBC:4321  -145.00 CNY
     Expenses:FIXME  145.00 CNY
 
-2030-03-11 ! "store-d"
-    card_last4: "4321"
-    source: "psbc_credit"
-    country: "CHN"
-    domestic_or_overseas: "境内"
-    Liabilities:CreditCard:PSBC:4321  -120.00 CNY
-    Expenses:FIXME  120.00 CNY
-
-2030-03-13 ! "退货-store-d"
-    card_last4: "4321"
-    source: "psbc_credit"
-    country: "CHN"
-    domestic_or_overseas: "境内"
-    Liabilities:CreditCard:PSBC:4321  120.00 CNY
-    Income:FIXME  -120.00 CNY
-
 2030-03-15 * "网银还款"
     card_last4: "4321"
     source: "psbc_credit"
@@ -44,8 +28,21 @@
     Liabilities:CreditCard:PSBC:4321  1500.00 CNY
     Assets:Bank:Checking  -1500.00 CNY
 
+2030-03-18 ! "刷卡金返还"
+    card_last4: "4321"
+    source: "psbc_credit"
+    country: "CHN"
+    domestic_or_overseas: "境内"
+    Liabilities:CreditCard:PSBC:4321  56.00 CNY
+    Income:FIXME  -56.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 5, Extra: 1
+; Matched: 1, Missing: 4, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-11 -> 2030-03-13  120.00 CNY  store-d
 
 ; ============================================================
 ; Extra entries in ledger (1)

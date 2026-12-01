@@ -70,6 +70,7 @@ class SPDBCreditProvider(BaseProvider):
     # The XLS export is one monthly report, and a PDF without a closing date
     # is still one month's statement: both bill every row inside one cycle.
     uncycled_export_is_statement = True
+    refund_by_description = True
 
     EXPECTED_HEADERS = (
         "交易日期",

@@ -27,6 +27,7 @@ class CIBCreditProvider(BaseProvider):
     filename_keywords = ["兴业银行", "兴业信用卡"]
     content_keywords = ["兴业银行信用卡"]
     per_card_statement = True  # CIB sends separate statements per card
+    refund_by_description = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         html = self.extract_html_from_eml(file_path)
