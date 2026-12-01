@@ -688,6 +688,49 @@ class TestWechatWalletTransferPresets:
         assert result.account == "Assets:WeChat:Fund"
         assert result.contra_account == "Assets:WeChat:Balance"
 
+    def test_lingqiantong_in_from_bank(self):
+        txn = self._txn("转入零钱通-来自某银行(1111)", "零钱通", "某银行储蓄卡(1111)")
+        result = self._engine().apply(txn)
+        assert result.account == "Assets:WeChat:Fund"
+        assert result.contra_account == "Assets:Bank:Some"
+        assert result.metadata[MATCHED_PRESET_RULE] == "wechat_lingqiantong_in"
+
+    def test_lingqiantong_in_from_balance(self):
+        txn = self._txn("转入零钱通-来自零钱", "零钱通", "零钱")
+        result = self._engine().apply(txn)
+        assert result.account == "Assets:WeChat:Fund"
+        assert result.contra_account == "Assets:WeChat:Balance"
+
+    def test_cash_top_up(self):
+        txn = self._txn("零钱充值", "零钱", "某银行储蓄卡(1111)")
+        result = self._engine().apply(txn)
+        assert result.contra_account == "Assets:Bank:Some"
+        assert result.metadata[MATCHED_PRESET_RULE] == "wechat_cash_top_up"
+
+    def test_credit_card_repay_resolves_bank_level_pattern(self):
+        config = Config(
+            account_mappings=[
+                AccountMapping(pattern="零钱", account="Assets:WeChat:Balance"),
+                AccountMapping(pattern="某银行信用卡", account="Liabilities:CC:Some"),
+            ],
+        )
+        txn = self._txn("信用卡还款", "零钱", "某银行信用卡")
+        result = self._engine(config).apply(txn)
+        assert result.contra_account == "Liabilities:CC:Some"
+        assert result.metadata[MATCHED_PRESET_RULE] == "wechat_credit_card_repay"
+
+    def test_credit_card_repay_leaves_card_specific_pattern_unresolved(self):
+        config = Config(
+            account_mappings=[
+                AccountMapping(pattern="零钱", account="Assets:WeChat:Balance"),
+                AccountMapping(
+                    pattern="某银行信用卡(3333)", account="Liabilities:CC:Some"
+                ),
+            ],
+        )
+        txn = self._txn("信用卡还款", "零钱", "某银行信用卡")
+        assert self._engine(config).apply(txn).contra_account is None
+
     def test_target_account_resolution_in_api(self):
         txns = [
             self._txn("经营账户充值", "零钱", "经营账户"),

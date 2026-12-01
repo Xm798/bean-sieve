@@ -69,8 +69,36 @@
     Assets:WeChat:Balance  -15.00 CNY
     Expenses:FIXME  15.00 CNY
 
+2030-05-14 * "招商银行(5678)" "零钱充值"
+    time: "09:00:00"
+    order_id: "1000000001203005140010"
+    source: "wechat"
+    Assets:WeChat:Balance  30.00 CNY
+    Assets:Bank:CMB  -30.00 CNY
+
+2030-05-15 * "/" "转入零钱通-来自招商银行(5678)"
+    time: "09:00:00"
+    order_id: "1000000001203005150011"
+    source: "wechat"
+    Assets:WeChat:LingQianTong  40.00 CNY
+    Assets:Bank:CMB  -40.00 CNY
+
+2030-05-16 * "/" "转入零钱通-来自零钱"
+    time: "09:00:00"
+    order_id: "1000000001203005160012"
+    source: "wechat"
+    Assets:WeChat:LingQianTong  25.00 CNY
+    Assets:WeChat:Balance  -25.00 CNY
+
+2030-05-17 * "招商银行信用卡还款" "信用卡还款"
+    time: "09:00:00"
+    order_id: "1000000001203005170013"
+    source: "wechat"
+    Assets:WeChat:Balance  -70.00 CNY
+    Liabilities:CreditCard:CMB  70.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 9, Extra: 1
+; Matched: 1, Missing: 13, Extra: 1
 
 ; ============================================================
 ; Extra entries in ledger (1)

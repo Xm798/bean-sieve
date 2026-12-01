@@ -211,7 +211,7 @@ class TestWechatProvider:
         ws.append(
             (
                 "2025-01-15 11:00:00",
-                "零钱充值",
+                "其他",
                 "银行卡",
                 "充值",
                 "/",
@@ -470,12 +470,12 @@ class TestWechatCashWithdraw:
         assert txn.amount == Decimal("500.00")
 
 
-def _wechat_workbook(tmp_path: Path, rows: list[list[str]]) -> Path:
-    """Write a WeChat export: 16 blank rows, the 11-column header, then rows."""
+def _wechat_workbook(tmp_path: Path, rows: list[list[str]], preamble: int = 16) -> Path:
+    """Write a WeChat export: blank preamble rows, the 11-column header, then rows."""
     wb = Workbook()
     ws = wb.active
     assert ws is not None
-    for _ in range(16):
+    for _ in range(preamble):
         ws.append((None,))
     ws.append(
         (
@@ -549,9 +549,76 @@ class TestWechatWalletTransfers:
         assert txn.metadata["method"] == "零钱通"
         assert txn.metadata["_withdrawal_target"] == "零钱"
 
-    def test_neutral_row_with_unrelated_status_is_dropped(self):
+    def test_neutral_row_with_unrelated_status_is_dropped(self, caplog):
         row = self._row("其他", "40.00", "零钱", "状态-x")
         assert WechatProvider()._parse_row(row, Path("wechat.xlsx"), 1) is None
+        assert "其他" in caplog.text
+
+    def test_cash_top_up_from_bank(self):
+        row = self._row("零钱充值", "15.00", "某银行储蓄卡(1111)", "充值完成")
+        txn = WechatProvider()._parse_row(row, Path("wechat.xlsx"), 1)
+
+        assert txn is not None
+        assert txn.amount == Decimal("-15.00")
+        assert txn.metadata["method"] == "零钱"
+        assert txn.metadata["_withdrawal_target"] == "某银行储蓄卡(1111)"
+        assert txn.card_last4 is None
+        assert txn.description == "零钱充值"
+
+    def test_lingqiantong_in_from_bank(self):
+        row = self._row(
+            "转入零钱通-来自某银行(1111)", "25.00", "某银行储蓄卡(1111)", "支付成功"
+        )
+        txn = WechatProvider()._parse_row(row, Path("wechat.xlsx"), 1)
+
+        assert txn is not None
+        assert txn.amount == Decimal("-25.00")
+        assert txn.metadata["method"] == "零钱通"
+        assert txn.metadata["_withdrawal_target"] == "某银行储蓄卡(1111)"
+        assert txn.card_last4 is None
+
+    def test_lingqiantong_in_from_balance(self):
+        row = self._row("转入零钱通-来自零钱", "35.00", "零钱", "支付成功")
+        txn = WechatProvider()._parse_row(row, Path("wechat.xlsx"), 1)
+
+        assert txn is not None
+        assert txn.amount == Decimal("-35.00")
+        assert txn.metadata["method"] == "零钱通"
+        assert txn.metadata["_withdrawal_target"] == "零钱"
+
+    def test_lingqiantong_in_source_from_tx_type_without_method(self):
+        row = self._row("转入零钱通-来自某银行(1111)", "25.00", "/", "支付成功")
+        txn = WechatProvider()._parse_row(row, Path("wechat.xlsx"), 1)
+
+        assert txn is not None
+        assert txn.metadata["_withdrawal_target"] == "某银行(1111)"
+
+    @pytest.mark.parametrize(
+        ("method", "card_last4"), [("零钱", None), ("某银行储蓄卡(2222)", "2222")]
+    )
+    def test_credit_card_repay(self, method, card_last4):
+        row = self._row("信用卡还款", "45.00", method, "支付成功")
+        row[2] = "某银行信用卡还款"
+        txn = WechatProvider()._parse_row(row, Path("wechat.xlsx"), 1)
+
+        assert txn is not None
+        assert txn.amount == Decimal("45.00")
+        assert txn.metadata["method"] == method
+        assert txn.metadata["_withdrawal_target"] == "某银行信用卡"
+        assert txn.card_last4 == card_last4
+
+    @pytest.mark.parametrize("preamble", [15, 16, 17])
+    def test_header_row_located_by_content(self, tmp_path, caplog, preamble):
+        file_path = _wechat_workbook(
+            tmp_path,
+            [self._row("零钱充值", "15.00", "某银行储蓄卡(1111)", "充值完成")],
+            preamble=preamble,
+        )
+
+        transactions = WechatProvider().parse(file_path)
+
+        assert [t.order_id for t in transactions] == ["T0001"]
+        assert caplog.text == ""
 
     def test_parsed_from_xlsx(self, tmp_path):
         file_path = _wechat_workbook(

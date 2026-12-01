@@ -16,7 +16,7 @@ from ...core.metadata_keys import WITHDRAWAL_TARGET
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
 from ...core.types import Transaction
 from .. import register_provider
-from .._tabular import amount_cell_str
+from .._tabular import amount_cell_str, find_header_line
 from ..base import BaseProvider
 from ._utils import extract_card_last4
 
@@ -34,32 +34,26 @@ class WechatOrderType(StrEnum):
 class WechatTxType(StrEnum):
     """WeChat transaction type (交易类型 column)."""
 
-    CONSUME = "商户消费"
-    LUCKY_MONEY = "微信红包"
-    TRANSFER = "转账"
-    QR_INCOME = "二维码收款"
-    QR_SEND = "扫二维码付款"
-    GROUP_COLLECT = "群收款"
-    REFUND = "退款"
-    CASH_TO_CASH = "转入零钱通-来自零钱"
-    INTO_CASH = "转入零钱通"
     CASH_IN = "零钱充值"
     CASH_WITHDRAW = "零钱提现"
     MERCHANT_WITHDRAW = "经营账户提现"
     MERCHANT_TOP_UP = "经营账户充值"
-    CREDIT_CARD_REFUND = "信用卡还款"
-    BUY_LICAITONG = "购买理财通"
-    FAMILY_CARD = "亲属卡交易"
-    SPONSOR_CODE = "赞赏码"
-    OTHER = "其他"
-    DONATION = "分分捐"
+    CREDIT_CARD_REPAY = "信用卡还款"
 
 
 # 零钱通转出-到招商银行(1234): the destination follows "到"
 LINGQIANTONG_OUT_PREFIX = "^零钱通转出-到"
 LINGQIANTONG_OUT_REGEX = re.compile(LINGQIANTONG_OUT_PREFIX + "(.+)$")
 
-WECHAT_HEADER_LINES = 17
+# 转入零钱通-来自招商银行(1234): the source follows "来自"
+LINGQIANTONG_IN_PREFIX = "^转入零钱通-来自"
+LINGQIANTONG_IN_REGEX = re.compile(LINGQIANTONG_IN_PREFIX + "(.+)$")
+
+# 交易对方 of a 信用卡还款 row, e.g. 招商银行信用卡还款; it names no card suffix.
+CREDIT_CARD_REPAY_SUFFIX = "还款"
+
+# The column header row; the summary block above it varies in length by format.
+WECHAT_HEADER_CELL = "交易时间"
 
 _COL_AMOUNT = 5
 
@@ -120,18 +114,23 @@ class WechatProvider(BaseProvider):
         if ws is None:
             raise ValueError(f"No active sheet in {file_path}")
 
-        statement_period: tuple[date, date] | None = None
-        header_text = ""
-        for line_num, row in enumerate(ws.iter_rows(values_only=True)):
-            if line_num >= WECHAT_HEADER_LINES:
-                break
-            row_text = " ".join(str(cell) for cell in row if cell is not None)
-            header_text += row_text + "\n"
+        rows = list(ws.iter_rows(values_only=True))
+        wb.close()
+        header_idx = next(
+            (i for i, row in enumerate(rows) if row and row[0] == WECHAT_HEADER_CELL),
+            None,
+        )
+        if header_idx is None:
+            raise ValueError(f"No {WECHAT_HEADER_CELL} header row in {file_path}")
 
+        header_text = "\n".join(
+            " ".join(str(cell) for cell in row if cell is not None)
+            for row in rows[:header_idx]
+        )
         statement_period = self._extract_statement_period(header_text)
 
-        for line_num, row in enumerate(ws.iter_rows(values_only=True)):
-            if line_num < WECHAT_HEADER_LINES:
+        for line_num, row in enumerate(rows):
+            if line_num <= header_idx:
                 continue
 
             row_data = [
@@ -158,7 +157,6 @@ class WechatProvider(BaseProvider):
                 )
                 continue
 
-        wb.close()
         return transactions
 
     def _parse_csv(self, file_path: Path) -> list[Transaction]:
@@ -178,13 +176,13 @@ class WechatProvider(BaseProvider):
         content = content.replace("\t", "")
 
         lines = content.splitlines()
-        header_text = "\n".join(lines[:WECHAT_HEADER_LINES])
-        statement_period = self._extract_statement_period(header_text)
+        header_idx = find_header_line(lines, [WECHAT_HEADER_CELL + ","])
+        if header_idx is None:
+            raise ValueError(f"No {WECHAT_HEADER_CELL} header row in {file_path}")
+        statement_period = self._extract_statement_period("\n".join(lines[:header_idx]))
 
-        reader = csv.reader(lines)
-
-        for line_num, row in enumerate(reader):
-            if line_num < WECHAT_HEADER_LINES:
+        for line_num, row in enumerate(csv.reader(lines)):
+            if line_num <= header_idx:
                 continue
 
             if not row or len(row) < 10:
@@ -253,7 +251,25 @@ class WechatProvider(BaseProvider):
                 order_type = WechatOrderType.EXPENSE
                 withdrawal_target = match.group(1)
                 method = "零钱通"
+            # The three transfers below name their source in 支付方式.
+            elif tx_type_str == WechatTxType.CASH_IN.value:
+                order_type = WechatOrderType.INCOME
+                withdrawal_target = method
+                method = "零钱"
+            elif match := LINGQIANTONG_IN_REGEX.match(tx_type_str):
+                order_type = WechatOrderType.INCOME
+                withdrawal_target = method if method not in ("", "/") else match[1]
+                method = "零钱通"
+            elif tx_type_str == WechatTxType.CREDIT_CARD_REPAY.value:
+                order_type = WechatOrderType.EXPENSE
+                withdrawal_target = peer.removesuffix(CREDIT_CARD_REPAY_SUFFIX)
             else:
+                logger.warning(
+                    "Skipped line %s in %s: no direction known for 交易类型 %s",
+                    line_num,
+                    file_path,
+                    tx_type_str,
+                )
                 return None
 
         tx_datetime = datetime.strptime(tx_time_str, "%Y-%m-%d %H:%M:%S")
@@ -406,6 +422,48 @@ class WechatProvider(BaseProvider):
                 ),
                 action=PresetRuleAction(
                     account_keyword="零钱通",
+                    contra_account_metadata_key=WITHDRAWAL_TARGET,
+                ),
+                priority=90,
+            ),
+            PresetRule(
+                rule_id="wechat_lingqiantong_in",
+                name="转入零钱通",
+                provider="wechat",
+                condition=PresetRuleCondition(
+                    metadata={"tx_type": LINGQIANTONG_IN_PREFIX},
+                ),
+                action=PresetRuleAction(
+                    account_keyword="零钱通",
+                    contra_account_metadata_key=WITHDRAWAL_TARGET,
+                ),
+                priority=90,
+            ),
+            # The wallet side of the two below resolves through the row's
+            # method, like 经营账户充值.
+            PresetRule(
+                rule_id="wechat_cash_top_up",
+                name="零钱充值",
+                provider="wechat",
+                condition=PresetRuleCondition(
+                    metadata={"tx_type": r"^零钱充值$"},
+                ),
+                action=PresetRuleAction(
+                    contra_account_metadata_key=WITHDRAWAL_TARGET,
+                ),
+                priority=90,
+            ),
+            # 信用卡还款 names only the bank, so its card resolves through a
+            # pattern such as "招商银行信用卡"; a card-specific pattern stays
+            # unresolved and the row keeps the default contra account.
+            PresetRule(
+                rule_id="wechat_credit_card_repay",
+                name="信用卡还款",
+                provider="wechat",
+                condition=PresetRuleCondition(
+                    metadata={"tx_type": r"^信用卡还款$"},
+                ),
+                action=PresetRuleAction(
                     contra_account_metadata_key=WITHDRAWAL_TARGET,
                 ),
                 priority=90,
