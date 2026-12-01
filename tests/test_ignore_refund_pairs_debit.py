@@ -8,7 +8,11 @@ import fitz
 import pytest
 from beancount import loader as beancount_loader
 
-from tests.helpers import run_full_reconcile, run_full_reconcile_with_output
+from tests.helpers import (
+    refund_pair_warnings,
+    run_full_reconcile,
+    run_full_reconcile_with_output,
+)
 from tests.providers.test_cmb_debit import create_cmb_debit_pdf
 from tests.providers.test_cmbc_debit import _CARD as CMBC_CARD
 from tests.providers.test_cmbc_debit import _build_statement as build_cmbc_pdf
@@ -192,7 +196,8 @@ rules:
     )
     assert len(off_result.missing) == 11
     assert '"ALIPAY*SHOP-A" "Card spending reversal"' in off_content
-    for forbidden in ("_is_refund", "_is_credit", "is_refund", "is_credit"):
+    forbidden_tokens = ("_is_refund", "_is_credit", "is_refund", "is_credit")
+    for forbidden in forbidden_tokens:
         assert forbidden not in off_content
     _, off_errors, _ = beancount_loader.load_string(ledger_text + "\n" + off_content)
     assert off_errors == []
@@ -217,7 +222,7 @@ rules:
         ("SHOP*T", "Card spending", 40),
         (None, "Tax refund", -40),
     ]
-    for forbidden in ("_is_refund", "_is_credit", "is_refund", "is_credit"):
+    for forbidden in forbidden_tokens:
         assert forbidden not in content
     _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)
     assert errors == []
@@ -428,7 +433,7 @@ providers:
         )
     assert res_global.ignored_refund_pairs == []
     assert len(res_global.missing) == 2
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
@@ -446,6 +451,6 @@ providers:
         )
     assert res_explicit.ignored_refund_pairs == []
     assert len(res_explicit.missing) == 2
-    warnings = [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    warnings = refund_pair_warnings(caplog)
     assert len(warnings) == 1
     assert "cmb_debit" in warnings[0].message

@@ -142,6 +142,9 @@ _Avoid_: Mixing 报 Extra, 报为 Extra, and 列为 Extra inconsistently
 **Offsetting Posting Exemption（对应分录行免报多余）**:
 The **Reconciliation** rule that when a **Journal Entry** contains two offsetting **Balance Sheet Account** **Posting** lines within the same covered group (such as an internal transfer, currency exchange, or security trade), matching one **Posting** exempts the offsetting **Posting** from being flagged as **Extra**.
 
+**Refund Pair（退款对）**:
+A **Missing** purchase **Statement Transaction** and its matching full refund on the same **Provider**, **Account**, and **Billing Currency** whose **Billing Amount** values net to zero; when `ignore_refund_pairs` is enabled, both are omitted from generated **Journal Entry** output.
+
 **Statement Selection（重叠账单选择）**:
 The process of adopting one **Statement** and excluding overlapping rows from lower-priority **Statement** files for the same **Account** and period. When two itemized sources disagree on transaction count or total over their overlap, a **Discrepancy（差异）** is reported.
 _Avoid_: 对手, 占住, 抢走

@@ -21,7 +21,7 @@ from bs4 import BeautifulSoup
 
 from ..config import Config
 from ..core.coverage import Coverage
-from ..core.metadata_keys import ORIGINAL_DESCRIPTION, STATEMENT_CYCLE
+from ..core.metadata_keys import ORIGINAL_DESCRIPTION, SECTION, STATEMENT_CYCLE
 from ..core.types import ReconcileContext, ReconcileResult, Transaction
 from ._pdf import first_page_text
 from ._tabular import with_bom_encoding
@@ -118,11 +118,14 @@ class BaseProvider(ABC):
     coverage_priority: tuple[str, ...] = ()
 
     # Refund-pair identification for ignore_refund_pairs. A provider opts in by
-    # overriding is_refund(), enabling one of the two shared rules below, or
+    # overriding is_refund(), enabling one of the shared rules below, or
     # declaring refunds_netted = True when refunds are already netted on parse.
     refund_by_tag: bool = False
     refund_by_description: bool = False
     refunds_netted: bool = False
+    # A row whose parser recorded its statement section is a refund exactly
+    # when that section is listed here; the other rules then do not apply.
+    refund_sections: ClassVar[frozenset[str]] = frozenset()
 
     REFUND_DESCRIPTION_RE: ClassVar[re.Pattern[str]] = re.compile(r"^(?:退货|退款)")
 
@@ -528,10 +531,16 @@ class BaseProvider(ABC):
         return tx.metadata.get(ORIGINAL_DESCRIPTION, tx.description)
 
     def is_refund(self, tx: Transaction) -> bool:
-        if self.refund_by_tag and tx.is_income and "refund" in tx.tags:
+        if not tx.is_income:
+            return False
+        if self.refund_sections and SECTION in tx.metadata:
+            return tx.metadata[SECTION] in self.refund_sections
+        if self.refund_by_tag and "refund" in tx.tags:
             return True
-        if self.refund_by_description and tx.is_income:
-            return bool(self.REFUND_DESCRIPTION_RE.match(self.original_description(tx)))
+        if self.refund_by_description:
+            return bool(
+                self.REFUND_DESCRIPTION_RE.search(self.original_description(tx))
+            )
         return False
 
     def refund_key(self, tx: Transaction) -> str | None:  # noqa: ARG002
@@ -543,12 +552,16 @@ class BaseProvider(ABC):
         not to be (False), or unknown (None)."""
         return None
 
+    def refund_method(self, tx: Transaction) -> str | None:
+        """Statement payment method for refund pairing, or None when blank."""
+        return str(tx.metadata.get("method") or "").strip() or None
+
     @classmethod
     def supports_refund_pairing(cls) -> bool:
         return (
-            cls.refunds_netted
-            or cls.refund_by_tag
+            cls.refund_by_tag
             or cls.refund_by_description
+            or bool(cls.refund_sections)
             or cls.is_refund is not BaseProvider.is_refund
         )
 

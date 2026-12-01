@@ -30,6 +30,7 @@ class AlipayTxType(StrEnum):
 
 
 ALIPAY_HEADER_LINES = 24
+_CLOSED_STATUSES = ("交易关闭", "已关闭")
 
 
 def _refund_original_order_id(order_id: str) -> str | None:
@@ -95,8 +96,9 @@ class AlipayProvider(BaseProvider):
 
     def is_refunded(self, tx: Transaction) -> bool | None:
         status = tx.metadata.get("status", "")
-        if status in ("交易关闭", "已关闭"):
+        if status in _CLOSED_STATUSES:
             return True
+        # Refunded orders may keep "交易成功", whereas these rule out unkeyed fallback.
         if status in ("部分退款", "还款成功"):
             return False
         return None
@@ -244,10 +246,7 @@ class AlipayProvider(BaseProvider):
             # A closed order without a refund row never settled, whatever its
             # 收/支 (e.g. a 闲鱼 收入 order cancelled before completion); one with a
             # refund moved money and is kept so the linked pair nets to zero.
-            if (
-                status in ("交易关闭", "已关闭")
-                and txn.order_id not in refunded_order_ids
-            ):
+            if status in _CLOSED_STATUSES and txn.order_id not in refunded_order_ids:
                 continue
 
             if txn.order_id:

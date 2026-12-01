@@ -68,6 +68,10 @@ def _non_empty_cell(value: object) -> str | None:
     return text if text and text != "/" else None
 
 
+def _is_red_packet(tx: Transaction) -> bool:
+    return "红包" in str(tx.metadata.get("tx_type") or "")
+
+
 # 起始时间：[2025-01-01 00:00:00] 终止时间：[2025-01-31 23:59:59]
 STATEMENT_PERIOD_REGEX = re.compile(
     r"起始时间[：:]\s*\[?(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}:\d{2}\]?\s*"
@@ -110,16 +114,16 @@ class WechatProvider(BaseProvider):
             tx.is_income
             and tx.metadata.get("order_type") == WechatOrderType.INCOME
             and tx_type.endswith("-退款")
-            and bool(tx_type.removesuffix("-退款").strip())
+            and tx_type.removesuffix("-退款").strip()
         ):
             return False
-        if "红包" in tx_type:
+        if _is_red_packet(tx):
             return _non_empty_cell(tx.order_id) is not None
         return True
 
     def refund_key(self, tx: Transaction) -> str | None:
         # Red-packet refunds print the sent packet's merchant_id as their order_id.
-        if "红包" not in (tx.metadata.get("tx_type") or ""):
+        if not _is_red_packet(tx):
             return None
         if tx.is_expense:
             return _non_empty_cell(tx.metadata.get("merchant_id"))
@@ -129,9 +133,12 @@ class WechatProvider(BaseProvider):
 
     def is_refunded(self, tx: Transaction) -> bool:
         # Red packets pair by refund_key; return False so unkeyed fallback cannot claim one.
-        if "红包" in (tx.metadata.get("tx_type") or ""):
+        if _is_red_packet(tx):
             return False
         return tx.metadata.get("status") == "已全额退款"
+
+    def refund_method(self, tx: Transaction) -> str | None:
+        return _non_empty_cell(tx.metadata.get("method"))
 
     def parse(self, file_path: Path) -> list[Transaction]:
         suffix = file_path.suffix.lower()

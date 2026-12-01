@@ -254,7 +254,8 @@ providers:
     )
     assert len(off_result.missing) == 6
     assert 'order_id: "MXG0000000102-900000000000102"' in off_content
-    for forbidden in ("_is_refund", "_is_credit", "is_refund", "is_credit"):
+    forbidden_tokens = ("_is_refund", "_is_credit", "is_refund", "is_credit")
+    for forbidden in forbidden_tokens:
         assert forbidden not in off_content
     _, off_errors, _ = beancount_loader.load_string(ledger_text + "\n" + off_content)
     assert off_errors == []
@@ -275,7 +276,7 @@ providers:
         "MXG0000000105-900000000000105",
         "MXG0000000106-900000000000106",
     }
-    for forbidden in ("_is_refund", "_is_credit", "is_refund", "is_credit"):
+    for forbidden in forbidden_tokens:
         assert forbidden not in content
     assert "; Ignored refund pairs (1)" in content
     _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)

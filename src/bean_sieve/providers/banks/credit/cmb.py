@@ -152,6 +152,7 @@ class CMBCreditProvider(BaseProvider):
     # print no card.
     unkeyed_rows_share_account = True
     refund_by_description = True
+    refund_sections = frozenset({"退款", "退货"})
 
     def __init__(self) -> None:
         super().__init__()
@@ -201,11 +202,6 @@ class CMBCreditProvider(BaseProvider):
             )
             for currency, itemized in statement.accounts.items()
         ]
-
-    def is_refund(self, tx: Transaction) -> bool:
-        if SECTION in tx.metadata:
-            return tx.is_income and tx.metadata[SECTION] in ("退款", "退货")
-        return super().is_refund(tx)
 
     def _read(self, file_path: Path) -> _Statement | None:
         if file_path.suffix.lower() == ".pdf":

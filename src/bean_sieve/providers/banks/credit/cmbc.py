@@ -77,6 +77,7 @@ class CMBCCreditProvider(BaseProvider):
     # whose card cell is missing still belongs to that account.
     unkeyed_rows_share_account = True
     refund_by_description = True
+    refund_sections = frozenset({"退货"})
 
     def __init__(self) -> None:
         super().__init__()
@@ -146,11 +147,6 @@ class CMBCCreditProvider(BaseProvider):
         if statement is None or statement.cycle is None:
             return []
         return [Coverage("", *statement.cycle, rows=transactions)]
-
-    def is_refund(self, tx: Transaction) -> bool:
-        if SECTION in tx.metadata:
-            return tx.is_income and tx.metadata[SECTION] == "退货"
-        return super().is_refund(tx)
 
     @staticmethod
     def _template_rows(loop_band) -> list[tuple[Any, _Section]]:

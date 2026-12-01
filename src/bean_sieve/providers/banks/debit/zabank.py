@@ -375,8 +375,8 @@ class ZABankProvider(BaseProvider):
             type_lines.append(line)
             has_cjk = bool(_CJK_RE.search(line))
         type_text = " ".join(type_lines)
-        return bool(_REFUND_RE.search(type_text)) and not bool(
-            _EXCLUDED_REFUND_RE.search(type_text)
+        return bool(_REFUND_RE.search(type_text)) and not _EXCLUDED_REFUND_RE.search(
+            type_text
         )
 
     def _extract_statement_period(self, doc) -> tuple[date, date] | None:

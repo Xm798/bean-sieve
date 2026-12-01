@@ -151,9 +151,8 @@ class CMBCDebitProvider(BaseProvider):
     # A statement missing a page for its layout still stands for its period
     # when it is the only one, but a complete copy holds the rows it lost.
     coverage_priority = ("statement", "partial")
-
-    def is_refund(self, tx: Transaction) -> bool:
-        return tx.is_income and "退款" in self.original_description(tx)
+    refund_by_description = True
+    REFUND_DESCRIPTION_RE = re.compile("退款")
 
     def __init__(self) -> None:
         super().__init__()

@@ -123,40 +123,44 @@ def reconcile(
     return ReconcileResult(match_result=match_result, processed=processed)
 
 
+def _row_seq(txn: Transaction) -> tuple[int, ...]:
+    return txn.metadata.get(ROW_SEQ, ())
+
+
 def _pick_refund_purchase(
     candidates: list[Transaction], refund: Transaction
 ) -> Transaction:
     """Choose the nearest preceding purchase; on the same date, prefer rows
     ordered before the refund in statement order, then the latest row."""
-    r_seq = refund.metadata.get(ROW_SEQ, ())
-    return max(
-        candidates,
-        key=lambda p: (
-            p.date,
-            p.metadata.get(ROW_SEQ, ()) < r_seq
-            if p.date == refund.date and r_seq
-            else True,
-            p.metadata.get(ROW_SEQ, ()),
-        ),
-    )
+    r_seq = _row_seq(refund)
+
+    def rank(p: Transaction) -> tuple[date, bool, tuple[int, ...]]:
+        p_seq = _row_seq(p)
+        before = p_seq < r_seq if p.date == refund.date and r_seq else True
+        return (p.date, before, p_seq)
+
+    return max(candidates, key=rank)
 
 
-def _refund_account_key(txn: Transaction) -> tuple[str | None, str, str | None]:
-    raw_method = str(txn.metadata.get("method") or "").strip()
-    method = "" if txn.account is not None or raw_method == "/" else raw_method
+def _refund_account_key(
+    provider: BaseProvider, txn: Transaction
+) -> tuple[str | None, str | None, str | None]:
+    method = None if txn.account is not None else provider.refund_method(txn)
     return (txn.account, method, txn.card_last4)
 
 
 def _same_refund_account(
-    purchase: Transaction, refund: Transaction, *, allow_unattributed_refund: bool
+    provider: BaseProvider,
+    purchase: Transaction,
+    refund: Transaction,
 ) -> bool:
     # Some statements (such as Alipay) leave the payment method blank on refund
     # rows; when an exact refund_key links the order, an unattributed refund
     # still pairs with its purchase, whereas two explicit accounts must match.
-    refund_account_key = _refund_account_key(refund)
-    if allow_unattributed_refund and refund_account_key == (None, "", None):
+    refund_account_key = _refund_account_key(provider, refund)
+    if refund_account_key == (None, None, None):
         return True
-    return _refund_account_key(purchase) == refund_account_key
+    return _refund_account_key(provider, purchase) == refund_account_key
 
 
 def _pair_provider_refunds(
@@ -164,7 +168,7 @@ def _pair_provider_refunds(
 ) -> list[tuple[Transaction, Transaction]]:
     refunds = sorted(
         (t for t in batch if t.is_income and provider.is_refund(t)),
-        key=lambda t: (t.date, t.metadata.get(ROW_SEQ, ())),
+        key=lambda t: (t.date, _row_seq(t)),
     )
     purchases = [t for t in batch if t.is_expense and not provider.is_refund(t)]
     if not refunds or not purchases:
@@ -172,56 +176,54 @@ def _pair_provider_refunds(
 
     used_purchases: set[int] = set()
     pairs: list[tuple[Transaction, Transaction]] = []
-    refund_keys = {id(r): provider.refund_key(r) for r in refunds}
+    keyed_refunds: list[tuple[Transaction, str]] = []
+    unkeyed_refunds: list[Transaction] = []
+    for r in refunds:
+        if (rkey := provider.refund_key(r)) is not None:
+            keyed_refunds.append((r, rkey))
+        else:
+            unkeyed_refunds.append(r)
 
-    def match_one(
-        refund: Transaction,
-        candidates: list[Transaction],
-        *,
-        allow_unattributed: bool,
-    ) -> None:
+    def match_one(refund: Transaction, candidates: list[Transaction]) -> None:
         eligible = [
             p
             for p in candidates
-            if id(p) not in used_purchases
-            and p.amount == -refund.amount
-            and p.date <= refund.date
-            and _same_refund_account(
-                p, refund, allow_unattributed_refund=allow_unattributed
-            )
+            if id(p) not in used_purchases and p.date <= refund.date
         ]
         if eligible:
             purchase = _pick_refund_purchase(eligible, refund)
             used_purchases.add(id(purchase))
             pairs.append((purchase, refund))
 
-    keyed_refunds = [r for r in refunds if refund_keys[id(r)] is not None]
     if keyed_refunds:
         purchases_by_key: dict[str, list[Transaction]] = defaultdict(list)
         for p in purchases:
-            pkey = provider.refund_key(p)
-            if pkey is not None:
+            if (pkey := provider.refund_key(p)) is not None:
                 purchases_by_key[pkey].append(p)
-        for refund in keyed_refunds:
-            rkey = refund_keys[id(refund)]
-            assert rkey is not None
-            match_one(refund, purchases_by_key.get(rkey, []), allow_unattributed=True)
+        for refund, rkey in keyed_refunds:
+            candidates = [
+                p
+                for p in purchases_by_key.get(rkey, [])
+                if p.amount == -refund.amount
+                and _same_refund_account(provider, p, refund)
+            ]
+            match_one(refund, candidates)
 
     # A refund carrying an authoritative key only pairs with its own
     # order, never by amount against an unrelated purchase.
-    unkeyed_refunds = [r for r in refunds if refund_keys[id(r)] is None]
     if unkeyed_refunds:
         fallback_by_key: dict[
-            tuple[Decimal, tuple[str | None, str, str | None]], list[Transaction]
+            tuple[Decimal, tuple[str | None, str | None, str | None]],
+            list[Transaction],
         ] = defaultdict(list)
         for p in purchases:
             if id(p) not in used_purchases and provider.is_refunded(p) is not False:
-                fallback_by_key[(p.amount, _refund_account_key(p))].append(p)
+                fallback_by_key[(p.amount, _refund_account_key(provider, p))].append(p)
         for refund in unkeyed_refunds:
             candidates = fallback_by_key.get(
-                (-refund.amount, _refund_account_key(refund)), []
+                (-refund.amount, _refund_account_key(provider, refund)), []
             )
-            match_one(refund, candidates, allow_unattributed=False)
+            match_one(refund, candidates)
 
     return pairs
 
@@ -246,24 +248,17 @@ def _ignore_refund_pairs(
 
     active_providers: dict[str, BaseProvider] = {}
     for pid, provider in provider_map.items():
-        cfg = config.providers.get(pid)
-        if (
-            cfg is not None
-            and cfg.ignore_refund_pairs is True
-            and (provider is None or not provider.supports_refund_pairing())
-        ):
-            logger.warning(
-                "Provider '%s' does not support ignore_refund_pairs; "
-                "refund pairs will not be ignored.",
-                pid,
-            )
-        if (
-            config.should_ignore_refund_pairs(pid)
-            and provider is not None
-            and provider.supports_refund_pairing()
-            and not provider.refunds_netted
-        ):
-            active_providers[pid] = provider
+        if provider is not None and provider.supports_refund_pairing():
+            if config.should_ignore_refund_pairs(pid):
+                active_providers[pid] = provider
+        elif provider is None or not provider.refunds_netted:
+            cfg = config.providers.get(pid)
+            if cfg is not None and cfg.ignore_refund_pairs is True:
+                logger.warning(
+                    "Provider '%s' does not support ignore_refund_pairs; "
+                    "refund pairs will not be ignored.",
+                    pid,
+                )
 
     if not active_providers:
         return processed
@@ -285,9 +280,9 @@ def _ignore_refund_pairs(
     pairs.sort(
         key=lambda pair: (
             pair[0].date,
-            pair[0].metadata.get(ROW_SEQ, ()),
+            _row_seq(pair[0]),
             pair[1].date,
-            pair[1].metadata.get(ROW_SEQ, ()),
+            _row_seq(pair[1]),
         )
     )
     dropped = {id(t) for pair in pairs for t in pair}
@@ -1002,7 +997,7 @@ def _generate_balance_directives(
             key=lambda t: (
                 t.booked_date,
                 t.time or time.min,
-                t.metadata.get(ROW_SEQ, ()),
+                _row_seq(t),
             )
         )
         last_txn = txns[-1]

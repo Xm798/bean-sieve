@@ -11,12 +11,13 @@ import fitz
 import pytest
 from beancount import loader as beancount_loader
 
-from bean_sieve.api import full_reconcile, reconcile
+from bean_sieve.api import reconcile
 from bean_sieve.config.schema import Config
 from bean_sieve.core.sieve import Sieve
 from bean_sieve.core.types import Transaction
 from tests.helpers import (
     create_bocom_eml,
+    refund_pair_warnings,
     run_full_reconcile,
     run_full_reconcile_with_output,
     write_detail_csv,
@@ -313,57 +314,40 @@ def test_shared_credit_providers_pair_refunds_and_keep_same_amount_distractors(
     builder: Callable[[Path, list[CreditRow]], Path],
 ) -> None:
     statement = builder(tmp_path, SHARED_SCENARIO_ROWS)
-    ledger = tmp_path / "ledger.bean"
-    ledger.write_text(
+    ledger_text = (
         'option "operating_currency" "CNY"\n'
-        "2020-01-01 open Liabilities:CreditCard:Test CNY\n",
-        encoding="utf-8",
+        "2020-01-01 open Liabilities:CreditCard:Test CNY\n"
     )
-    off_config = tmp_path / "off.yaml"
-    off_config.write_text(
-        f"""\
+    base_config = f"""\
 providers:
   {provider_id}:
     accounts:
       "1234": Liabilities:CreditCard:Test
-""",
-        encoding="utf-8",
-    )
-    off_result = full_reconcile([statement], ledger, config_path=off_config)
-    assert off_result.match_result.ignored_refund_pairs == []
-    assert len(off_result.match_result.missing) == 10
+"""
+    off_result = run_full_reconcile(tmp_path, [statement], base_config, ledger_text)
+    assert off_result.ignored_refund_pairs == []
+    assert len(off_result.missing) == 10
 
-    on_config = tmp_path / "on.yaml"
-    on_config.write_text(
-        f"""\
-providers:
-  {provider_id}:
-    accounts:
-      "1234": Liabilities:CreditCard:Test
+    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
+        on_result, out_content = run_full_reconcile_with_output(
+            tmp_path,
+            [statement],
+            base_config
+            + """\
     ignore_refund_pairs: true
 rules:
   - description: "退货-item-a"
     target_description: "normalized-return"
 """,
-        encoding="utf-8",
-    )
-    out = tmp_path / "pending.bean"
-    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
-        on_result = full_reconcile(
-            [statement],
-            ledger,
-            config_path=on_config,
-            output_path=out,
+            ledger_text,
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
-    assert [
-        (p.amount, r.amount) for p, r in on_result.match_result.ignored_refund_pairs
-    ] == [
+    assert not refund_pair_warnings(caplog)
+    assert [(p.amount, r.amount) for p, r in on_result.ignored_refund_pairs] == [
         (Decimal("60.00"), Decimal("-60.00")),
         (Decimal("75.00"), Decimal("-75.00")),
     ]
-    assert [(t.description, t.amount) for t in on_result.match_result.missing] == [
+    assert [(t.description, t.amount) for t in on_result.missing] == [
         ("消费 item-c", Decimal("40.00")),
         ("网银还款", Decimal("-40.00")),
         ("消费 item-d", Decimal("55.00")),
@@ -371,7 +355,7 @@ rules:
         ("年费", Decimal("90.00")),
         ("年费返还", Decimal("-90.00")),
     ]
-    assert "; Ignored refund pairs (2)" in out.read_text(encoding="utf-8")
+    assert "; Ignored refund pairs (2)" in out_content
 
 
 def test_cgb_credit_strips_type_prefix_for_refunds_and_keeps_repayments(
@@ -414,7 +398,7 @@ rules:
             "2020-01-01 open Liabilities:CreditCard:CGB:4321 CNY\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -468,7 +452,7 @@ rules:
             "2020-01-01 open Liabilities:CreditCard:HSBCHK:8888 HKD\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.payee, p.amount, r.amount) for p, r in match_result.ignored_refund_pairs
     ] == [
@@ -495,15 +479,9 @@ def test_abc_credit_post_output_rebate_deduction_does_not_pair(
         card="4321",
         rebate_used=Decimal("15.00"),
     )
-    ledger = tmp_path / "ledger.bean"
-    ledger.write_text(
-        'option "operating_currency" "CNY"\n'
-        "2020-01-01 open Liabilities:CreditCard:ABC:4321 CNY\n"
-        "2020-01-01 open Income:Rebate:ABC CNY\n",
-        encoding="utf-8",
-    )
-    config = tmp_path / "bean-sieve.yaml"
-    config.write_text(
+    match_result, content = run_full_reconcile_with_output(
+        tmp_path,
+        [statement],
         """\
 providers:
   abc_credit:
@@ -512,23 +490,21 @@ providers:
     rebate_income_account: Income:Rebate:ABC
     ignore_refund_pairs: true
 """,
-        encoding="utf-8",
+        'option "operating_currency" "CNY"\n'
+        "2020-01-01 open Liabilities:CreditCard:ABC:4321 CNY\n"
+        "2020-01-01 open Income:Rebate:ABC CNY\n",
     )
-    out = tmp_path / "pending.bean"
-
-    result = full_reconcile([statement], ledger, config_path=config, output_path=out)
 
     assert [
         (p.description, p.amount, r.amount)
-        for p, r in result.match_result.ignored_refund_pairs
+        for p, r in match_result.ignored_refund_pairs
     ] == [
         ("消费 item-a", Decimal("110.00"), Decimal("-110.00")),
     ]
-    assert [(t.description, t.amount) for t in result.match_result.missing] == [
+    assert [(t.description, t.amount) for t in match_result.missing] == [
         ("消费 item-b", Decimal("15.00")),
         ("刷卡金抵扣 (尾号4321)", Decimal("-15.00")),
     ]
-    content = out.read_text(encoding="utf-8")
     assert "; --- 刷卡金抵扣 ---" in content
     assert '2030-05-31 * "农业银行" "刷卡金抵扣 (尾号4321)"' in content
 
@@ -586,7 +562,7 @@ rules:
             "2020-01-01 open Liabilities:CreditCard:BOCOM:4321 CNY\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -684,7 +660,7 @@ rules:
             "2020-01-01 open Liabilities:CreditCard:CCB:4321 CNY\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -739,7 +715,7 @@ rules:
             "2020-01-01 open Liabilities:CreditCard:ICBC:1111 CNY\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -804,7 +780,7 @@ providers:
             "2020-01-01 open Liabilities:CreditCard:ICBC:1111 CNY\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.description, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -881,11 +857,12 @@ providers:
         ("银联在线网络还款", Decimal("-95.00")),
         ("退款补贴", Decimal("-42.00")),
     ]
-    for forbidden in (
+    forbidden_tokens = (
         "_section",
         "section:",
         *(f': "{v}"' for v in ("消费", "退款", "还款", "回馈")),
-    ):
+    )
+    for forbidden in forbidden_tokens:
         assert forbidden not in off_content
     _, off_errors, _ = beancount_loader.load_string(ledger_text + "\n" + off_content)
     assert off_errors == []
@@ -898,7 +875,7 @@ providers:
             ledger_text,
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.description, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -913,14 +890,44 @@ providers:
         ("退款补贴", Decimal("-42.00")),
     ]
     assert "; Ignored refund pairs (2)" in content
-    for forbidden in (
-        "_section",
-        "section:",
-        *(f': "{v}"' for v in ("消费", "退款", "还款", "回馈")),
-    ):
+    for forbidden in forbidden_tokens:
         assert forbidden not in content
     _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)
     assert errors == []
+
+
+def _cmb_pdf_put(page: fitz.Page, x: float, y: float, text: str) -> None:
+    page.insert_text((x, y), text, fontname="china-s", fontsize=8)
+
+
+def _add_cmb_pdf_table_page(
+    doc: fitz.Document,
+    heading: str,
+    rows: list[tuple[str, ...]],
+) -> fitz.Page:
+    page = doc.new_page(width=624, height=863)
+    _cmb_pdf_put(page, 42, 133, heading)
+    amount_header = "美元金额" if heading.startswith("美元") else "人民币金额"
+    headers = (
+        "交易日",
+        "记账日",
+        "交易摘要",
+        amount_header,
+        "卡号末四位",
+        "交易地金额",
+    )
+    for x, label in zip(CMB_PDF_COLUMNS.values(), headers, strict=True):
+        _cmb_pdf_put(page, x, 140, label)
+    y = 150.0
+    for row in rows:
+        for x, cell in zip(CMB_PDF_COLUMNS.values(), row, strict=True):
+            if cell:
+                _cmb_pdf_put(page, x, y, cell)
+        y += 13
+    _cmb_pdf_put(
+        page, 40, 820, "招商银行信用卡对账单（个人消费卡账户 2030年06月）（补）"
+    )
+    return page
 
 
 def test_cmb_credit_pdf_refund_section_survives_footer_and_continued_page(
@@ -944,31 +951,14 @@ def test_cmb_credit_pdf_refund_section_survives_footer_and_continued_page(
         closing="2030年06月22日",
     )  # fmt: skip
 
-    def put(page: fitz.Page, x: float, y: float, text: str) -> None:
-        page.insert_text((x, y), text, fontname="china-s", fontsize=8)
-
     with fitz.open(pdf) as doc:
-        put(doc[0], 43, 500, "温馨提示")
-        page2 = doc.new_page(width=624, height=863)
-        put(page2, 45, 126, "到期还款日")
-        put(page2, 42, 133, CMB_RMB)
-        for y, cells in (
-            (
-                140,
-                (
-                    "交易日",
-                    "记账日",
-                    "交易摘要",
-                    "人民币金额",
-                    "卡号末四位",
-                    "交易地金额",
-                ),
-            ),
-            (150, ("06/12", "06/13", "merchant-delta", "-38.00", "8765", "-38.00(CN)")),
-        ):
-            for x, text in zip(CMB_PDF_COLUMNS.values(), cells, strict=True):
-                put(page2, x, y, text)
-        put(page2, 40, 820, "招商银行信用卡对账单（个人消费卡账户 2030年06月）（补）")
+        _cmb_pdf_put(doc[0], 43, 500, "温馨提示")
+        page2 = _add_cmb_pdf_table_page(
+            doc,
+            CMB_RMB,
+            [("06/12", "06/13", "merchant-delta", "-38.00", "8765", "-38.00(CN)")],
+        )
+        _cmb_pdf_put(page2, 45, 126, "到期还款日")
         rewritten = tmp_path / "reissue-2030-06-multipage.pdf"
         doc.save(rewritten)
 
@@ -1015,38 +1005,9 @@ def test_cmb_credit_pdf_trailing_section_label_carries_to_next_page_of_same_curr
         closing="2030年06月22日",
     )  # fmt: skip
 
-    def put(page: fitz.Page, x: float, y: float, text: str) -> None:
-        page.insert_text((x, y), text, fontname="china-s", fontsize=8)
-
-    def add_table_page(
-        doc: fitz.Document,
-        heading: str,
-        rows: list[tuple[str, ...]],
-    ) -> None:
-        page = doc.new_page(width=624, height=863)
-        put(page, 42, 120, heading)
-        amount_header = "美元金额" if heading.startswith("美元") else "人民币金额"
-        headers = (
-            "交易日",
-            "记账日",
-            "交易摘要",
-            amount_header,
-            "卡号末四位",
-            "交易地金额",
-        )
-        for x, label in zip(CMB_PDF_COLUMNS.values(), headers, strict=True):
-            put(page, x, 134, label)
-        y = 150.0
-        for row in rows:
-            for x, cell in zip(CMB_PDF_COLUMNS.values(), row, strict=True):
-                if cell:
-                    put(page, x, y, cell)
-            y += 13
-        put(page, 40, 820, "招商银行信用卡对账单（个人消费卡账户 2030年06月）（补）")
-
     with fitz.open(pdf) as doc:
-        put(doc[0], 43, 500, "温馨提示")
-        add_table_page(
+        _cmb_pdf_put(doc[0], 43, 500, "温馨提示")
+        _add_cmb_pdf_table_page(
             doc,
             CMB_RMB,
             [
@@ -1054,7 +1015,7 @@ def test_cmb_credit_pdf_trailing_section_label_carries_to_next_page_of_same_curr
                 ("回馈", "", "", "", "", ""),
             ],
         )
-        add_table_page(
+        _add_cmb_pdf_table_page(
             doc,
             CMB_RMB,
             [
@@ -1062,7 +1023,7 @@ def test_cmb_credit_pdf_trailing_section_label_carries_to_next_page_of_same_curr
                 ("退款", "", "", "", "", ""),
             ],
         )
-        add_table_page(
+        _add_cmb_pdf_table_page(
             doc,
             "美元账户 USD A/C",
             [
@@ -1136,7 +1097,7 @@ rules:
             "2020-01-01 open Liabilities:CreditCard:CMB CNY\n",
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -1227,11 +1188,12 @@ providers:
         ("银联入账还款", Decimal("-64.00")),
         ("退款补贴", Decimal("-35.00")),
     ]
-    for forbidden in (
+    forbidden_tokens = (
         "_section",
         "section:",
         *(f': "{v}"' for v in ("消费", "退货", "还款", "奖励返还")),
-    ):
+    )
+    for forbidden in forbidden_tokens:
         assert forbidden not in off_content
     _, off_errors, _ = beancount_loader.load_string(ledger_text + "\n" + off_content)
     assert off_errors == []
@@ -1244,7 +1206,7 @@ providers:
             ledger_text,
         )
 
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.description, p.amount, r.description, r.amount)
         for p, r in match_result.ignored_refund_pairs
@@ -1266,11 +1228,7 @@ providers:
         ("退款补贴", Decimal("-35.00")),
     ]
     assert "; Ignored refund pairs (2)" in content
-    for forbidden in (
-        "_section",
-        "section:",
-        *(f': "{v}"' for v in ("消费", "退货", "还款", "奖励返还")),
-    ):
+    for forbidden in forbidden_tokens:
         assert forbidden not in content
     _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)
     assert errors == []

@@ -15,7 +15,13 @@ from bean_sieve.cli import main as cli_main
 from bean_sieve.core.types import ReconcileContext, ReconcileResult, Transaction
 from bean_sieve.providers import PROVIDERS
 from bean_sieve.providers.base import BaseProvider
-from tests.helpers import run_full_reconcile, write_alipay_csv
+from tests.helpers import (
+    refund_pair_warnings,
+    run_full_reconcile,
+    run_full_reconcile_with_output,
+    write_alipay_csv,
+)
+from tests.providers.test_cmb_debit import create_cmb_debit_csv
 
 ALIPAY_LEDGER = """\
 option "operating_currency" "CNY"
@@ -146,26 +152,6 @@ def _write_meituan_csv(
         for dt, tx_type, title, direction, method, amt, oid in rows
     )
     return _write_file(tmp_path / name, MEITUAN_HEADER + body, encoding="utf-8-sig")
-
-
-def _write_cmb_debit_csv(
-    tmp_path: Path,
-    card_suffix: str,
-    rows: list[tuple[str, str, str, str]],
-    name: str | None = None,
-) -> Path:
-    lines = [
-        '"# 招商银行交易记录"',
-        f'"# 账    号: [一卡通:6214********{card_suffix}   招商银行]"',
-        "",
-        '"交易日期","交易时间","收入","支出","余额","交易类型","交易备注"',
-    ]
-    lines += [
-        f'"\t{day}","\t12:00:00","{inc}","{exp}","100.00","快捷支付","\t{remark}"'
-        for day, inc, exp, remark in rows
-    ]
-    filename = name or f"CMB_{card_suffix}.csv"
-    return _write_file(tmp_path / filename, "\n".join(lines) + "\n")
 
 
 def _make_desc_provider(
@@ -929,17 +915,37 @@ providers:
 def test_unsupported_provider_warns_only_when_explicitly_enabled(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    cmb_a = _write_cmb_debit_csv(
+    cmb_a = create_cmb_debit_csv(
         tmp_path,
-        "1111",
-        [("20300802", "", "50.00", "shop-a"), ("20300803", "50.00", "", "退款-shop-a")],
-        name="CMB_a.csv",
+        [
+            {
+                "date": "20300802",
+                "expense": "50.00",
+                "type": "快捷支付",
+                "remark": "shop-a",
+            },
+            {
+                "date": "20300803",
+                "income": "50.00",
+                "type": "快捷支付",
+                "remark": "退款-shop-a",
+            },
+        ],
+        card_suffix="1111",
+        filename="CMB_a.csv",
     )
-    cmb_b = _write_cmb_debit_csv(
+    cmb_b = create_cmb_debit_csv(
         tmp_path,
-        "1111",
-        [("20300810", "", "20.00", "shop-b")],
-        name="CMB_b.csv",
+        [
+            {
+                "date": "20300810",
+                "expense": "20.00",
+                "type": "快捷支付",
+                "remark": "shop-b",
+            }
+        ],
+        card_suffix="1111",
+        filename="CMB_b.csv",
     )
     ledger_text = "2020-01-01 open Assets:Bank:CMB:1111 CNY\n"
 
@@ -959,7 +965,7 @@ providers:
         )
     assert res_global.ignored_refund_pairs == []
     assert len(res_global.missing) == 3
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
@@ -977,7 +983,7 @@ providers:
         )
     assert res_explicit.ignored_refund_pairs == []
     assert len(res_explicit.missing) == 3
-    warnings = [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    warnings = refund_pair_warnings(caplog)
     assert len(warnings) == 1
     assert "cmb_debit" in warnings[0].message
 
@@ -985,6 +991,7 @@ providers:
 def test_jd_nets_refunds_without_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    assert not PROVIDERS["jd"].supports_refund_pairing()
     row = "2030-06-02 10:00:00\t,store-a,日用品,50.00,京东白条,交易成功,支出,日用百货,300001\t,400001\t,\n"
     jd_csv = _write_file(
         tmp_path / "京东交易流水.csv", JD_HEADER + row, encoding="utf-8-sig"
@@ -1006,7 +1013,7 @@ providers:
 
     assert len(match_result.missing) == 1
     assert match_result.ignored_refund_pairs == []
-    assert not [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+    assert not refund_pair_warnings(caplog)
 
 
 def test_post_output_hook_rows_do_not_participate_in_pairing(
@@ -1313,6 +1320,8 @@ def test_alipay_empty_method_refund_pairs_by_key_while_different_account_does_no
             "2030-03-07 10:00:00,退款,store-a,a@example.com,退款-item-a,不计收支,80.00,,退款成功,ORD001_R001,M001,",
             "2030-03-08 10:00:00,日用百货,store-b,b@example.com,item-b,支出,40.00,花呗,交易成功,ORD002,M002,",
             "2030-03-09 10:00:00,退款,store-b,b@example.com,退款-item-b,不计收支,40.00,余额,退款成功,ORD002_R001,M002,",
+            "2030-03-10 10:00:00,日用百货,store-c,c@example.com,item-c,支出,30.00,余额,交易成功,ORD003,M003,",
+            "2030-03-11 10:00:00,退款,store-c,c@example.com,退款-item-c,不计收支,30.00,/,退款成功,ORD003_R001,M003,",
         ],
     )
 
@@ -1329,6 +1338,8 @@ def test_alipay_empty_method_refund_pairs_by_key_while_different_account_does_no
     assert {t.order_id for t in match_result.missing} == {
         "ORD002",
         "ORD002_R001",
+        "ORD003",
+        "ORD003_R001",
     }
 
 
@@ -1392,9 +1403,9 @@ def test_ignored_refund_comment_preserves_original_payee_when_rule_clears_it(
             "2030-03-07 10:00:00,退款,store-cleared,a@example.com,退款-item-a,不计收支,80.00,余额,退款成功,ORD001_R001,M001,",
         ],
     )
-    ledger = _write_file(tmp_path / "ledger.bean", ALIPAY_LEDGER)
-    config = _write_file(
-        tmp_path / "bean-sieve.yaml",
+    match_result, content = run_full_reconcile_with_output(
+        tmp_path,
+        [statement],
         ALIPAY_BASE_CONFIG
         + """\
     ignore_refund_pairs: true
@@ -1404,13 +1415,11 @@ rules:
     target_payee: ""
     contra_account: Expenses:Shopping
 """,
+        ALIPAY_LEDGER,
     )
-    out = tmp_path / "pending.bean"
 
-    result = full_reconcile([statement], ledger, config_path=config, output_path=out)
-
-    assert len(result.match_result.ignored_refund_pairs) == 1
-    assert "store-cleared" in out.read_text(encoding="utf-8")
+    assert len(match_result.ignored_refund_pairs) == 1
+    assert "store-cleared" in content
 
 
 def test_alipay_unkeyed_refund_does_not_pair_purchase_with_non_refunded_status(

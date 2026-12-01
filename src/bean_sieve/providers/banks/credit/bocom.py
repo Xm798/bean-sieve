@@ -140,6 +140,7 @@ class BOCOMCreditProvider(BaseProvider):
         return self.cycle_coverages(transactions)
 
     def is_refund(self, tx: Transaction) -> bool:
+        # "payment" includes repayments and fee credits, unlike refund_sections.
         return tx.metadata.get("section") == "payment" and super().is_refund(tx)
 
     def _detect_section(self, first_row) -> str | None:
