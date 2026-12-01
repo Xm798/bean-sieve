@@ -405,6 +405,9 @@ class ABCCreditProvider(BaseProvider):
             adopted = {entry.path for entry in result.coverage.adopted}
             dropped = {drop.entry.path for drop in result.coverage.drops} - adopted
             source_files = [path for path in source_files if path not in dropped]
+        source_files = [
+            path for path in source_files if self._statement_card_kept(path, context)
+        ]
 
         if not source_files:
             return content
@@ -610,6 +613,21 @@ class ABCCreditProvider(BaseProvider):
             provider=self.provider_id,
             account=self._card_account(card_last4, context),
             contra_account=income_account,
+        )
+
+    def _statement_card_kept(self, file_path: Path, context: ReconcileContext) -> bool:
+        """Whether card_filter keeps the card a statement is issued for.
+
+        The summary, rebate entry and balance check all belong to that card, so
+        a filtered-out card gets none of them; a statement whose card number
+        was not read is kept.
+        """
+        provider_config = self._provider_config(context)
+        card_number = self._extract_summary(file_path).card_number
+        return (
+            provider_config is None
+            or not card_number
+            or provider_config.keeps_card(card_number[-4:])
         )
 
     def _provider_config(self, context: ReconcileContext) -> ProviderConfig | None:

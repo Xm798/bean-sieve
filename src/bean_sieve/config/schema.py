@@ -118,12 +118,30 @@ class FormatConfig(BaseModel):
         return kwargs
 
 
+def is_card_key(key: str) -> bool:
+    """Return whether an account/coverage key is a 4-digit card suffix."""
+    return len(key) == 4 and key.isdigit()
+
+
+class CardFilter(BaseModel):
+    """Whitelist/blacklist of card_last4 values taking part in reconciliation."""
+
+    include: list[str] | None = None
+    exclude: list[str] | None = None
+
+    def allows(self, card_last4: str | None) -> bool:
+        if self.include is not None and card_last4 not in self.include:
+            return False
+        return not (self.exclude and card_last4 in self.exclude)
+
+
 class ProviderConfig(BaseModel):
     # Key -> account. A payment platform keys on metadata['method']
     # ("余额" -> Assets:Wallet:Alipay:Balance), a bank on card_last4
     # ("1234" -> Assets:Bank:PAB:1234). These accounts also bound the
     # accounts Extra is reported for.
     accounts: dict[str, str] = Field(default_factory=dict)
+    card_filter: CardFilter | None = None
     # Transaction-level metadata fields, appended to the global output_metadata.
     output_metadata: list[str] = Field(default_factory=list)
     # Posting-level metadata fields; there is no global counterpart.
@@ -134,6 +152,20 @@ class ProviderConfig(BaseModel):
     fee_account: str | None = None
     # Append a balance directive from the last row's metadata["balance"].
     balance: bool = False
+
+    def keeps_card(self, card_last4: str | None) -> bool:
+        return self.card_filter is None or self.card_filter.allows(card_last4)
+
+    def keeps_key(self, key: str) -> bool:
+        """Whether ``card_filter`` keeps an ``accounts`` or coverage key.
+
+        Only a card suffix is filtered: a wallet name, currency code or label
+        names an account-level mapping, which no card filter strips.
+        """
+        return not is_card_key(key) or self.keeps_card(key)
+
+    def filtered_accounts(self) -> dict[str, str]:
+        return {key: acc for key, acc in self.accounts.items() if self.keeps_key(key)}
 
 
 class DiagnosticsConfig(BaseModel):

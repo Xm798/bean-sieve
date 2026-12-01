@@ -436,7 +436,9 @@ class BaseProvider(ABC):
             return list(covered_ranges)
         if self.per_card_statement:
             return []
-        return list(config.get_provider_config(self.provider_id).accounts.values())
+        return list(
+            config.get_provider_config(self.provider_id).filtered_accounts().values()
+        )
 
     def get_covered_ranges(
         self,
@@ -460,7 +462,9 @@ class BaseProvider(ABC):
         stands for the row's, so a statement without rows still covers its
         account.
         """
-        card_to_account = config.get_provider_config(self.provider_id).accounts
+        card_to_account = config.get_provider_config(
+            self.provider_id
+        ).filtered_accounts()
         sole_account = self.sole_account(config)
 
         # Every statement period stays a range of its own: merging them into one

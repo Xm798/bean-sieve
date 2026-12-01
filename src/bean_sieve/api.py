@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .config import Config, load_config
+from .config.schema import is_card_key
 from .core import (
     BeancountWriter,
     MatchResult,
@@ -185,12 +186,16 @@ def full_reconcile(
         provider_ids={path: provider.provider_id for path, provider in pset.files},
     )
 
-    transactions = [txn for path, _ in pset.files for txn in context.parsed[path]]
     _stamp_row_order(pset, context.parsed)
+    kept_rows = {
+        path: _filter_provider_cards(rows, config)
+        for path, rows in context.parsed.items()
+    }
+    transactions = [txn for path, _ in pset.files for txn in kept_rows[path]]
 
     # Runs on the parse output itself, ahead of the model_copy steps below:
     # keep() tells rows apart by identity.
-    coverage = None if keep_overlap else _select_coverage(pset, context.parsed)
+    coverage = None if keep_overlap else _select_coverage(pset, kept_rows, config)
     if coverage is not None:
         transactions = coverage.keep(transactions)
 
@@ -310,12 +315,13 @@ def _stamp_row_order(pset: ProviderSet, parsed: dict[Path, list[Transaction]]) -
 
 
 def _select_coverage(
-    pset: ProviderSet, parsed: dict[Path, list[Transaction]]
+    pset: ProviderSet, parsed: dict[Path, list[Transaction]], config: Config
 ) -> CoverageSelection:
     """Adopt one statement file per provider, account and overlapping period."""
     entries: list[CoverageEntry] = []
     for path, provider in pset.files:
         ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
+        provider_config = config.get_provider_config(provider.provider_id)
         entries.extend(
             CoverageEntry(
                 provider_id=provider.provider_id,
@@ -324,6 +330,7 @@ def _select_coverage(
                 rank=ranks.get(coverage.source, len(ranks)),
             )
             for coverage in provider.coverage(path, parsed[path])
+            if provider_config.keeps_key(coverage.account)
         )
     return select(entries)
 
@@ -464,7 +471,7 @@ def _carry_sole_card_key(
     card_keys: dict[str, str] = {}
     for provider_id in sole_accounts:
         keys = list(config.get_provider_config(provider_id).accounts)
-        if len(keys) == 1 and len(keys[0]) == 4 and keys[0].isdigit():
+        if len(keys) == 1 and is_card_key(keys[0]):
             card_keys[provider_id] = keys[0]
     return [
         txn.model_copy(update={"card_last4": card_keys[txn.provider]})
@@ -481,6 +488,23 @@ def _provider_account(
     if txn.card_last4:
         return config.get_provider_config(txn.provider).accounts.get(txn.card_last4)
     return sole_accounts.get(txn.provider)
+
+
+def _filter_provider_cards(
+    transactions: list[Transaction],
+    config: Config,
+) -> list[Transaction]:
+    """Drop statement rows outside each provider's card_filter.
+
+    Filtering happens before coverage selection and matching, so a dropped row
+    produces no Missing entry, never constrains which ledger account another
+    row may match, and does not pull filtered-out cards into Extra.
+    """
+    return [
+        txn
+        for txn in transactions
+        if config.get_provider_config(txn.provider).keeps_card(txn.card_last4)
+    ]
 
 
 def _set_target_accounts(
