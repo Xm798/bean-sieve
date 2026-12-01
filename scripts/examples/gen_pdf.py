@@ -369,9 +369,9 @@ def cmb_credit_reissue(
 ) -> None:
     """Draw a CMB reissued statement (补发账单) at the bank's column positions.
 
-    A section is (label, rows); the label sits in the 交易日 column of its
-    first row, as the bank prints 还款 / 消费 / 退款. A row is (trans, post,
-    description, amount, card, original), "" for an empty cell.
+    A section is (label, rows); the label sits in the 交易日 column, on its own
+    line when the first row carries a 交易日 and on that row otherwise. A row
+    is (trans, post, description, amount, card, original), "" for an empty cell.
     """
     pdf = PdfPage(font_size=8)
     # The bank's page is wider than A4; the 交易地金额 column needs the room.
@@ -387,6 +387,8 @@ def cmb_credit_reissue(
     y = 150
     for label, rows in sections:
         pdf.put(xs[0], y, label)
+        if rows and rows[0][0]:
+            y += 13
         for row in rows:
             for x, cell in zip(xs, row, strict=True):
                 if cell:

@@ -65,6 +65,7 @@ class BOCOMCreditProvider(BaseProvider):
     filename_keywords = ["交通银行"]
     content_keywords = ["交通银行信用卡电子账单"]
     per_card_statement = True  # BOCOM sends separate statements per card
+    refund_by_description = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         html = self.extract_html_from_eml(file_path)
@@ -137,6 +138,9 @@ class BOCOMCreditProvider(BaseProvider):
         source kind and the earlier file on the command line wins.
         """
         return self.cycle_coverages(transactions)
+
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.metadata.get("section") == "payment" and super().is_refund(tx)
 
     def _detect_section(self, first_row) -> str | None:
         """Detect section type from the nearest heading before the table's rows.

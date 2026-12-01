@@ -87,7 +87,12 @@ def _write_reconcile_inputs(
 
 
 def run_full_reconcile(
-    tmp_path: Path, statement_paths: list[Path], config_yaml: str, ledger_text: str
+    tmp_path: Path,
+    statement_paths: list[Path],
+    config_yaml: str,
+    ledger_text: str,
+    *,
+    output_path: Path | None = None,
 ) -> MatchResult:
     """Write bean-sieve.yaml and main.bean, then reconcile the statements."""
     config_path, ledger_path = _write_reconcile_inputs(
@@ -97,6 +102,7 @@ def run_full_reconcile(
         statement_paths=statement_paths,
         ledger_path=ledger_path,
         config_path=config_path,
+        output_path=output_path,
     ).match_result
 
 

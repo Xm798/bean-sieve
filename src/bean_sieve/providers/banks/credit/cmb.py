@@ -5,14 +5,16 @@ from __future__ import annotations
 import calendar
 import email
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import groupby
 from pathlib import Path
 
 from ....core.coverage import Coverage
-from ....core.metadata_keys import ORIGINAL_AMOUNT
+from ....core.metadata_keys import ORIGINAL_AMOUNT, SECTION
 from ....core.types import Transaction
 from ... import register_provider
 from ...base import BaseProvider
@@ -24,6 +26,7 @@ _FOUR_DIGITS_RE = re.compile(r"^\d{4}$")
 _PDF_MONTH_RE = re.compile(r"对账单（[^）]*?(\d{4})年(\d{1,2})月）")
 _PDF_CLOSING_RE = re.compile(r"账单日\s*(\d{4})年(\d{1,2})月(\d{1,2})日")
 _PDF_DATE_RE = re.compile(r"^\d{2}/\d{2}$")
+_PDF_SECTION_RE = re.compile(r"^[\u4e00-\u9fff]{2,6}$")
 _HEADERS = {
     "交易日": "trans_date",
     "记账日": "post_date",
@@ -58,6 +61,7 @@ _AMOUNT_CELL_RE = re.compile(f"^[{_CURRENCY_SIGNS}]")
 # Amounts are right-aligned, so a long one starts left of its header label.
 _PDF_COLUMN_SLACK = 12.0
 _PDF_ROW_TOLERANCE = 3.0
+_PDF_SECTION_GAP = 25.0
 
 
 @dataclass
@@ -73,6 +77,7 @@ class _Row:
     country: str
     currency: str
     line: int
+    section: str = ""
 
 
 _ROW_TEXT_FIELDS = (
@@ -146,6 +151,7 @@ class CMBCreditProvider(BaseProvider):
     # Interest, rebates and similar rows belong to the customer account and
     # print no card.
     unkeyed_rows_share_account = True
+    refund_by_description = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -195,6 +201,11 @@ class CMBCreditProvider(BaseProvider):
             )
             for currency, itemized in statement.accounts.items()
         ]
+
+    def is_refund(self, tx: Transaction) -> bool:
+        if SECTION in tx.metadata:
+            return tx.is_income and tx.metadata[SECTION] in ("退款", "退货")
+        return super().is_refund(tx)
 
     def _read(self, file_path: Path) -> _Statement | None:
         if file_path.suffix.lower() == ".pdf":
@@ -399,45 +410,79 @@ class CMBCreditProvider(BaseProvider):
             if ln.text in _HEADERS:
                 columns.setdefault(_HEADERS[ln.text], ln.x)
         edges = sorted((x, name) for name, x in columns.items())
+        trans_x = columns.get("trans_date")
 
         def column(ln: _PdfLine) -> str | None:
-            names = [name for x, name in edges if x <= ln.x + _PDF_COLUMN_SLACK]
-            return names[-1] if names else None
+            for x, name in reversed(edges):
+                if x <= ln.x + _PDF_COLUMN_SLACK:
+                    return name
+            return None
+
+        def is_section_label(ln: _PdfLine) -> bool:
+            return (
+                trans_x is not None
+                and abs(ln.x - trans_x) <= _PDF_COLUMN_SLACK
+                and ln.text not in _HEADERS
+                and bool(_PDF_SECTION_RE.match(ln.text))
+            )
 
         rows: list[_Row] = []
         currency = "CNY"
-        for ln in lines:
-            for heading, code in _PDF_ACCOUNTS.items():
-                if ln.text.startswith(heading):
-                    currency = code
-            if not _PDF_DATE_RE.match(ln.text) or column(ln) != "post_date":
-                continue
-            cells: dict[str, str] = {}
-            for other in lines:
-                if other.page != ln.page or abs(other.y - ln.y) > _PDF_ROW_TOLERANCE:
+        section = ""
+        for _, group in groupby(lines, key=lambda ln: ln.page):
+            page_lines = list(group)
+            upper_y = -math.inf
+            for ln in page_lines:
+                for heading, code in _PDF_ACCOUNTS.items():
+                    if ln.text.startswith(heading) and code != currency:
+                        currency = code
+                        section = ""
+                        upper_y = ln.y
+                if ln.text == "交易日" and column(ln) == "trans_date":
+                    upper_y = ln.y
                     continue
-                name = column(other)
-                # A section label (还款, 消费, …) can share the 交易日 column
-                # with the first row of its section.
-                if name == "trans_date" and not _PDF_DATE_RE.match(other.text):
+                if not _PDF_DATE_RE.match(ln.text) or column(ln) != "post_date":
                     continue
-                if name:
-                    cells[name] = (cells.get(name, "") + " " + other.text).strip()
-            # 交易地金额 carries the country code, as "10.00(HK)".
-            original, _, country = cells.get("original_amount", "").partition("(")
-            rows.append(
-                _Row(
-                    trans_date=cells.get("trans_date", "").replace("/", ""),
-                    post_date=ln.text.replace("/", ""),
-                    description=cells.get("description", ""),
-                    amount=cells.get("amount", ""),
-                    card=cells.get("card", ""),
-                    original_amount=original,
-                    country=country.rstrip(")"),
-                    currency=currency,
-                    line=len(rows) + 1,
+                cells: dict[str, str] = {}
+                for other in page_lines:
+                    if (
+                        upper_y < other.y <= ln.y + _PDF_ROW_TOLERANCE
+                        and ln.y - other.y <= _PDF_SECTION_GAP
+                        and is_section_label(other)
+                    ):
+                        section = other.text
+                    if abs(other.y - ln.y) > _PDF_ROW_TOLERANCE:
+                        continue
+                    name = column(other)
+                    # A section label (还款, 消费, …) can share the 交易日 column
+                    # with the first row of its section.
+                    if name == "trans_date" and not _PDF_DATE_RE.match(other.text):
+                        continue
+                    if name:
+                        cells[name] = (cells.get(name, "") + " " + other.text).strip()
+                upper_y = ln.y + _PDF_ROW_TOLERANCE
+                # 交易地金额 carries the country code, as "10.00(HK)".
+                original, _, country = cells.get("original_amount", "").partition("(")
+                rows.append(
+                    _Row(
+                        trans_date=cells.get("trans_date", "").replace("/", ""),
+                        post_date=ln.text.replace("/", ""),
+                        description=cells.get("description", ""),
+                        amount=cells.get("amount", ""),
+                        card=cells.get("card", ""),
+                        original_amount=original,
+                        country=country.rstrip(")"),
+                        currency=currency,
+                        line=len(rows) + 1,
+                        section=section,
+                    )
                 )
-            )
+            # A section label at the foot of the table has its first row on the next page.
+            for other in page_lines:
+                if upper_y < other.y <= upper_y + _PDF_SECTION_GAP and is_section_label(
+                    other
+                ):
+                    section = other.text
         return rows
 
     def _build(self, row: _Row, closing: date, file_path: Path) -> Transaction | None:
@@ -459,6 +504,8 @@ class CMBCreditProvider(BaseProvider):
             return None
 
         metadata: dict = {}
+        if row.section:
+            metadata[SECTION] = row.section
         if trans_date and trans_date != post_date:
             metadata["posting_date"] = post_date.isoformat()
 

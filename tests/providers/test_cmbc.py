@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bean_sieve.core.coverage import CoverageEntry, select
-from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
+from bean_sieve.core.metadata_keys import SECTION, STATEMENT_CYCLE
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.banks.credit.cmbc import CMBCCreditProvider
 
@@ -320,6 +320,7 @@ class TestCMBCStatementPeriod:
 
 # Section loop id -> (row, date wrapper, summary, amount, card) span ids.
 _SECTIONED_IDS = {
+    "loopBand1": ("fixBand1", "fixBand8", "fixBand82", "fixBand22", "fixBand9"),
     "loopBand7": ("fixBand39", "fixBand40", "fixBand65", "fixBand64", "fixBand41"),
     "loopBand5": ("fixBand15", "fixBand16", "fixBand19", "fixBand18", "fixBand17"),
     "loopBand9": ("fixBand77", "fixBand78", "fixBand81", "fixBand80", "fixBand79"),
@@ -327,10 +328,7 @@ _SECTIONED_IDS = {
 
 
 def create_sectioned_html(sections: dict[str, list[tuple[str, ...]]]) -> str:
-    """Build a sectioned statement whose non-purchase sections hold the rows.
-
-    Each row is (trans_date, post_date, summary, amount, card_last4).
-    """
+    """Each row is (trans_date, post_date, summary, amount, card_last4)."""
     blocks = []
     for loop_id, rows in sections.items():
         row_id, wrap_id, desc_id, amt_id, card_id = _SECTIONED_IDS[loop_id]
@@ -459,6 +457,7 @@ class TestCMBCPostingDate:
 
         assert txn.metadata == {
             "posting_date": "2030-03-06",
+            SECTION: "退货",
             STATEMENT_CYCLE: (date(2030, 2, 21), date(2030, 3, 20)),
         }
 
@@ -481,8 +480,12 @@ def test_both_templates_produce_the_same_transactions(tmp_path):
         ("03/07", "03/07", "还款-d", "-300.00", "2222"),
     ]
     single = parse_html(tmp_path, create_single_table_html(rows))
-    sectioned = parse_html(tmp_path, create_sectioned_html({"loopBand5": rows}))
+    sectioned = parse_html(
+        tmp_path,
+        create_sectioned_html({"loopBand7": rows[:1], "loopBand5": rows[1:]}),
+    )
 
+    assert [t.metadata.pop(SECTION) for t in sectioned] == ["退货", "还款"]
     assert [t.model_dump() for t in single] == [t.model_dump() for t in sectioned]
 
 

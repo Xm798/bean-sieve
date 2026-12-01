@@ -9,6 +9,7 @@ providers:
   bocom_credit:
     accounts:
       "4321": Liabilities:CreditCard:BOCOM:4321
+    ignore_refund_pairs: true
 
 rules:
   - description: "午餐"

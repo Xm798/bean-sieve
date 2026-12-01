@@ -36,13 +36,6 @@
     Liabilities:CreditCard:ICBC:1111  -88.00 CNY
     Expenses:FIXME  88.00 CNY
 
-2030-03-02 ! "消费 财付通-store-a"
-    card_last4: "1111"
-    source: "icbc_credit"
-    transaction_type: "消费"
-    Liabilities:CreditCard:ICBC:1111  -36.40 CNY
-    Expenses:FIXME  36.40 CNY
-
 2030-03-09 ! "跨行消费 overseas-shop-c"
     card_last4: "1111"
     source: "icbc_credit"
@@ -51,13 +44,6 @@
     original_currency: "HKD"
     Liabilities:CreditCard:ICBC:1111  -86.20 CNY
     Expenses:FIXME  97.50 HKD @@ 86.20 CNY
-
-2030-03-12 ! "退货 财付通-store-a"
-    card_last4: "1111"
-    source: "icbc_credit"
-    transaction_type: "退货"
-    Liabilities:CreditCard:ICBC:1111  36.40 CNY
-    Income:FIXME  -36.40 CNY
 
 2030-03-15 ! "分期付款 shop-d 第2/6期"
     card_last4: "1111"
@@ -128,7 +114,12 @@
     Income:FIXME  -120.00 CNY
 
 ; --- Summary ---
-; Matched: 5, Missing: 14, Extra: 1
+; Matched: 5, Missing: 12, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-02 -> 2030-03-12  36.40 CNY  消费 财付通-store-a
 
 ; ============================================================
 ; Extra entries in ledger (1)

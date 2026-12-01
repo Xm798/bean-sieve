@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ....core.coverage import Coverage
+from ....core.metadata_keys import SECTION
 from ....core.types import Transaction
 from ... import register_provider
 from ...base import BaseProvider, ClosingStatement
@@ -18,9 +19,9 @@ logger = logging.getLogger(__name__)
 
 
 class _Section(NamedTuple):
-    """Span ids of one transaction section: its loop, rows and cells.
+    """One transaction section's span ids (loop, rows, cells) and optional name.
 
-    ``loop_id`` is None when the rows sit directly in loopBand3.
+    ``loop_id`` and ``name`` are None when the rows sit directly in loopBand3.
     """
 
     loop_id: str | None
@@ -28,6 +29,7 @@ class _Section(NamedTuple):
     description_id: str
     amount_id: str
     card_id: str
+    name: str | None = None
 
 
 # Templates in detection order; the first one with rows inside loopBand3 is
@@ -37,10 +39,16 @@ class _Section(NamedTuple):
 _TEMPLATES: tuple[tuple[_Section, ...], ...] = (
     # Sectioned: 消费, 退货, 还款 and 奖励返还 each in a loop of their own.
     (
-        _Section("loopBand1", "fixBand1", "fixBand82", "fixBand22", "fixBand9"),
-        _Section("loopBand7", "fixBand39", "fixBand65", "fixBand64", "fixBand41"),
-        _Section("loopBand5", "fixBand15", "fixBand19", "fixBand18", "fixBand17"),
-        _Section("loopBand9", "fixBand77", "fixBand81", "fixBand80", "fixBand79"),
+        _Section("loopBand1", "fixBand1", "fixBand82", "fixBand22", "fixBand9", "消费"),
+        _Section(
+            "loopBand7", "fixBand39", "fixBand65", "fixBand64", "fixBand41", "退货"
+        ),
+        _Section(
+            "loopBand5", "fixBand15", "fixBand19", "fixBand18", "fixBand17", "还款"
+        ),
+        _Section(
+            "loopBand9", "fixBand77", "fixBand81", "fixBand80", "fixBand79", "奖励返还"
+        ),
     ),
     # Single table (earlier statements): refunds and payments are rows with
     # negative amounts.
@@ -68,6 +76,7 @@ class CMBCCreditProvider(BaseProvider):
     # Every card of the household account shares one statement, so a row
     # whose card cell is missing still belongs to that account.
     unkeyed_rows_share_account = True
+    refund_by_description = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -138,6 +147,11 @@ class CMBCCreditProvider(BaseProvider):
             return []
         return [Coverage("", *statement.cycle, rows=transactions)]
 
+    def is_refund(self, tx: Transaction) -> bool:
+        if SECTION in tx.metadata:
+            return tx.is_income and tx.metadata[SECTION] == "退货"
+        return super().is_refund(tx)
+
     @staticmethod
     def _template_rows(loop_band) -> list[tuple[Any, _Section]]:
         for sections in _TEMPLATES:
@@ -200,6 +214,8 @@ class CMBCCreditProvider(BaseProvider):
                 return None
 
             metadata: dict = {}
+            if section.name is not None:
+                metadata[SECTION] = section.name
             if trans_date != post_date:
                 metadata["posting_date"] = post_date.isoformat()
 

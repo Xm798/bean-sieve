@@ -85,6 +85,9 @@ _X_SLACK = 1.0
 
 # Table text of the reissue is 8pt; its watermark is 13pt.
 _WATERMARK_SIZE = 10
+_REFUND_TYPES = ("退货", "退款")
+# Exports print a purchase reversal as summary "消费" with a negative amount.
+_EXPORT_INFLOW_REFUND_SUMMARIES = (*_REFUND_TYPES, "消费")
 
 
 @register_provider
@@ -171,6 +174,12 @@ class ICBCCreditProvider(BaseProvider):
             )
             for card in report.cards
         ]
+
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and (
+            tx.metadata.get("transaction_type") in _REFUND_TYPES
+            or tx.metadata.get("summary") in _EXPORT_INFLOW_REFUND_SUMMARIES
+        )
 
     def _read(self, file_path: Path) -> tuple[list[Transaction], _Report]:
         source = self._source(file_path)

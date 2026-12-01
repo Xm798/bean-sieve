@@ -78,6 +78,7 @@ class CCBCreditProvider(BaseProvider):
     content_keywords = ["中国建设银行信用卡", "龙卡信用卡对账单"]
     per_card_statement = True  # CCB sends separate statements per card
     coverage_priority = ("statement", "reissue", "export")
+    refund_by_description = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         suffix = file_path.suffix.lower()
@@ -111,6 +112,9 @@ class CCBCreditProvider(BaseProvider):
             )
         source = "reissue" if suffix == ".pdf" else "statement"
         return self.cycle_coverages(transactions, source=source)
+
+    def is_refund(self, tx: Transaction) -> bool:
+        return super().is_refund(tx) and "退税" not in self.original_description(tx)
 
     def _parse_csv(self, file_path: Path) -> list[Transaction]:
         rows = read_csv_rows(file_path, encodings=_CSV_ENCODINGS, strip_cells=False)

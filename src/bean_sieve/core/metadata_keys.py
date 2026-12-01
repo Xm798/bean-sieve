@@ -19,6 +19,7 @@ FEE_ACCOUNT = "_fee_account"
 WITHDRAWAL_TARGET = "_withdrawal_target"
 REBATE_TOPUP_MATCH = "_rebate_topup_match"
 STATEMENT_CYCLE = "_statement_cycle"
+SECTION = "_section"
 ROW_SEQ = "_row_seq"
 IS_REFUND = "_is_refund"
 

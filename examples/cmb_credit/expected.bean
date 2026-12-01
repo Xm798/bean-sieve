@@ -63,14 +63,6 @@
         card_last4: "4321"
     Assets:Bank:Checking  -1357.00 CNY
 
-2030-02-08 ! "支付宝-store-a"
-    card_last4: "4321"
-    source: "cmb_credit"
-    posting_date: "2030-02-09"
-    Liabilities:CreditCard:CMB  -57.30 CNY
-        card_last4: "4321"
-    Expenses:FIXME  57.30 CNY
-
 2030-02-12 ! "overseas-shop-c"
     card_last4: "8765"
     source: "cmb_credit"
@@ -81,13 +73,12 @@
         card_last4: "8765"
     Expenses:FIXME  83.40 CNY
 
-2030-02-18 ! "退款-store-a"
-    card_last4: "4321"
+2030-02-20 ! "刷卡达标返现"
+    card_last4: "8765"
     source: "cmb_credit"
-    posting_date: "2030-02-19"
-    Liabilities:CreditCard:CMB  57.30 CNY
-        card_last4: "4321"
-    Income:FIXME  -57.30 CNY
+    Liabilities:CreditCard:CMB  83.40 CNY
+        card_last4: "8765"
+    Income:FIXME  -83.40 CNY
 
 2030-03-06 * "财付通-restaurant-b午餐"
     card_last4: "4321"
@@ -108,21 +99,12 @@
         card_last4: "8765"
     Expenses:FIXME  88.80 CNY
 
-2030-03-11 ! "store-d"
-    card_last4: "8765"
+2030-03-15 ! "掌上生活返现"
+    card_last4: "4321"
     source: "cmb_credit"
-    posting_date: "2030-03-12"
-    Liabilities:CreditCard:CMB  -123.10 CNY
-        card_last4: "8765"
-    Expenses:FIXME  123.10 CNY
-
-2030-03-13 ! "退款-store-d"
-    card_last4: "8765"
-    source: "cmb_credit"
-    posting_date: "2030-03-14"
-    Liabilities:CreditCard:CMB  123.10 CNY
-        card_last4: "8765"
-    Income:FIXME  -123.10 CNY
+    Liabilities:CreditCard:CMB  53.80 CNY
+        card_last4: "4321"
+    Income:FIXME  -53.80 CNY
 
 2030-03-16 ! "app-store-g"
     card_last4: "8765"
@@ -151,7 +133,13 @@
     Expenses:FIXME  17.60 USD
 
 ; --- Summary ---
-; Matched: 1, Missing: 17, Extra: 1
+; Matched: 1, Missing: 15, Extra: 1, Ignored refund pairs: 2
+
+; ============================================================
+; Ignored refund pairs (2)
+; ============================================================
+; 2030-02-08 -> 2030-02-18  57.30 CNY  支付宝-store-a
+; 2030-03-11 -> 2030-03-13  123.10 CNY  store-d
 
 ; ============================================================
 ; Extra entries in ledger (1)

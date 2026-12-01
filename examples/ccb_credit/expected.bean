@@ -32,18 +32,6 @@
     Liabilities:CreditCard:CCB:4321  -56.00 CNY
     Expenses:Food:Meal  56.00 CNY
 
-2030-03-09 ! "store-c"
-    card_last4: "4321"
-    source: "ccb_credit"
-    Liabilities:CreditCard:CCB:4321  -120.00 CNY
-    Expenses:FIXME  120.00 CNY
-
-2030-03-12 ! "退货-store-c"
-    card_last4: "4321"
-    source: "ccb_credit"
-    Liabilities:CreditCard:CCB:4321  120.00 CNY
-    Income:FIXME  -120.00 CNY
-
 2030-03-14 * "年费"
     card_last4: "4321"
     source: "ccb_credit"
@@ -79,6 +67,13 @@
     Liabilities:CreditCard:CCB:4321  -45.00 CNY
     Expenses:FIXME  45.00 CNY
 
+2030-04-05 ! "退货退税-shop-k"
+    card_last4: "4321"
+    source: "ccb_credit"
+    transaction_type: "退货退税"
+    Liabilities:CreditCard:CCB:4321  45.00 CNY
+    Income:FIXME  -45.00 CNY
+
 2030-04-06 ! "商户分期1/3:shop-i"
     card_last4: "4321"
     source: "ccb_credit"
@@ -95,7 +90,12 @@
     Assets:Bank:Checking  -500.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 13, Extra: 1
+; Matched: 1, Missing: 12, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-03-09 -> 2030-03-12  120.00 CNY  store-c
 
 ; ============================================================
 ; Extra entries in ledger (1)
