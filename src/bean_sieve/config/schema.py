@@ -31,6 +31,7 @@ class DefaultsConfig(BaseModel):
     rebate_account_prefixes: list[str] = Field(
         default_factory=lambda: ["Income:Rebate:"]
     )
+    ignore_refund_pairs: bool = False
 
 
 class AccountMapping(BaseModel):
@@ -152,6 +153,8 @@ class ProviderConfig(BaseModel):
     fee_account: str | None = None
     # Append a balance directive from the last row's metadata["balance"].
     balance: bool = False
+    # None inherits defaults.ignore_refund_pairs.
+    ignore_refund_pairs: bool | None = None
 
     def keeps_card(self, card_last4: str | None) -> bool:
         return self.card_filter is None or self.card_filter.allows(card_last4)
@@ -191,6 +194,12 @@ class Config(BaseModel):
 
     def get_provider_config(self, provider_id: str) -> ProviderConfig:
         return self.providers.get(provider_id, ProviderConfig())
+
+    def should_ignore_refund_pairs(self, provider_id: str) -> bool:
+        cfg = self.providers.get(provider_id)
+        if cfg is not None and cfg.ignore_refund_pairs is not None:
+            return cfg.ignore_refund_pairs
+        return self.defaults.ignore_refund_pairs
 
     def rebate_account_prefixes(self) -> tuple[str, ...]:
         """Rebate accounts for matching: the defaults list, then every

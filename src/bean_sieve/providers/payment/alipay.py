@@ -83,6 +83,24 @@ class AlipayProvider(BaseProvider):
     filename_keywords = ["支付宝", "alipay"]
     content_keywords = ["支付宝交易记录明细", "支付宝（中国）"]
 
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and tx.metadata.get("status") == "退款成功"
+
+    def refund_key(self, tx: Transaction) -> str | None:
+        if not tx.order_id:
+            return None
+        if self.is_refund(tx):
+            return _refund_original_order_id(tx.order_id)
+        return tx.order_id
+
+    def is_refunded(self, tx: Transaction) -> bool | None:
+        status = tx.metadata.get("status", "")
+        if status in ("交易关闭", "已关闭"):
+            return True
+        if status in ("部分退款", "还款成功"):
+            return False
+        return None
+
     def parse(self, file_path: Path) -> list[Transaction]:
         transactions = []
 

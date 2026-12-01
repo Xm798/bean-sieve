@@ -31,6 +31,7 @@ class JDProvider(BaseProvider):
     supported_formats = [".csv"]
     filename_keywords = ["京东交易流水"]
     content_keywords = ["京东账号名", "交易订单号", "商家订单号"]
+    refunds_netted = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
         transactions = []

@@ -2,7 +2,7 @@
 
 import datetime as dt
 import linecache
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from decimal import Decimal
 from io import StringIO
@@ -21,9 +21,7 @@ from .metadata_keys import (
     REFERENCE,
 )
 from .types import (
-    MatchDiagnostic,
     MatchSource,
-    MetaDiagnostic,
     ReconcileResult,
     Transaction,
 )
@@ -300,6 +298,15 @@ class BeancountWriter:
         output.write("; --- Summary ---\n")
         output.write(f"; {result.match_result.summary}\n")
 
+        self._write_comment_section(
+            output,
+            "Ignored refund pairs",
+            [
+                self._format_ignored_refund_pair(purchase, refund)
+                for purchase, refund in result.match_result.ignored_refund_pairs
+            ],
+        )
+
         if result.match_result.extra:
             output.write("\n")
             output.write("; " + "=" * 60 + "\n")
@@ -320,31 +327,48 @@ class BeancountWriter:
             ),
             key=lambda d: (d.file, d.line, d.severity),
         )
-        self._write_diagnostic_section(output, "Metadata diagnostics", diagnostics)
+        self._write_comment_section(
+            output, "Metadata diagnostics", [d.message for d in diagnostics]
+        )
 
         # Ambiguous matches are not gated by check_scope: the chosen account
         # (e.g. a clearing account) often falls outside the meta_check scope.
         ambiguous = sorted(
             result.match_result.match_diagnostics, key=lambda d: (d.file, d.line)
         )
-        self._write_diagnostic_section(output, "Ambiguous matches", ambiguous)
+        self._write_comment_section(
+            output, "Ambiguous matches", [d.message for d in ambiguous]
+        )
 
         return output.getvalue()
 
     @staticmethod
-    def _write_diagnostic_section(
+    def _format_ignored_refund_pair(purchase: Transaction, refund: Transaction) -> str:
+        payee = purchase.payee or purchase.metadata.get(ORIGINAL_PAYEE)
+        if payee and purchase.description and payee != purchase.description:
+            label = f"{payee}  {purchase.description}"
+        else:
+            label = payee or purchase.description
+        label = label.replace("\n", " ")
+        return (
+            f"{purchase.date} -> {refund.date}  "
+            f"{purchase.amount} {purchase.currency}  {label}"
+        )
+
+    @staticmethod
+    def _write_comment_section(
         output: StringIO,
         title: str,
-        items: list[MetaDiagnostic] | list[MatchDiagnostic],
+        lines: Sequence[str],
     ) -> None:
-        if not items:
+        if not lines:
             return
         output.write("\n")
         output.write("; " + "=" * 60 + "\n")
-        output.write(f"; {title} ({len(items)})\n")
+        output.write(f"; {title} ({len(lines)})\n")
         output.write("; " + "=" * 60 + "\n")
-        for d in items:
-            output.write(f"; {d.message}\n")
+        for line in lines:
+            output.write(f"; {line}\n")
 
     def _extract_entry_source(self, filename: str, lineno: int) -> str | None:
         """The source text from 1-based ``lineno`` up to the next non-blank line

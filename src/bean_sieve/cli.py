@@ -733,6 +733,11 @@ def _print_match_counts(match_result):
     console.print(f"  [green]✅ Matched:[/green] {len(match_result.matched)}")
     console.print(f"  [yellow]⚠️  Missing:[/yellow] {len(match_result.missing)}")
     console.print(f"  [red]❓ Extra:[/red] {len(match_result.extra)}")
+    if match_result.ignored_refund_pairs:
+        console.print(
+            f"  [cyan]↩️  Ignored refund pairs:[/cyan] "
+            f"{len(match_result.ignored_refund_pairs)}"
+        )
     if match_result.match_diagnostics:
         console.print(
             f"  [yellow]⚠️  Ambiguous:[/yellow] {len(match_result.match_diagnostics)}"

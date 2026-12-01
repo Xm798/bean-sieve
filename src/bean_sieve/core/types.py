@@ -160,23 +160,30 @@ class MatchResult(BaseModel):
     matched: list[tuple[Transaction, TxnPosting]] = Field(default_factory=list)
     missing: list[Transaction] = Field(default_factory=list)
     extra: list[TxnPosting] = Field(default_factory=list)
+    ignored_refund_pairs: list[tuple[Transaction, Transaction]] = Field(
+        default_factory=list
+    )
     meta_diagnostics: list[MetaDiagnostic] = Field(default_factory=list)
     match_diagnostics: list[MatchDiagnostic] = Field(default_factory=list)
 
     @computed_field
     @property
     def summary(self) -> str:
-        return (
+        text = (
             f"Matched: {len(self.matched)}, "
             f"Missing: {len(self.missing)}, "
             f"Extra: {len(self.extra)}"
         )
+        if self.ignored_refund_pairs:
+            text += f", Ignored refund pairs: {len(self.ignored_refund_pairs)}"
+        return text
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "matched_count": len(self.matched),
             "missing": [t.to_dict() for t in self.missing],
             "extra_count": len(self.extra),
+            "ignored_refund_pairs_count": len(self.ignored_refund_pairs),
             "summary": self.summary,
         }
 

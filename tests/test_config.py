@@ -127,3 +127,43 @@ def test_provider_filtered_accounts_drops_rejected_card_keys_only():
         "1111": "Liabilities:Credit:CMB:1111",
         "CNY": "Liabilities:Credit:CMB",
     }
+
+
+def test_ignore_refund_pairs_defaults_and_override():
+    default_cfg = Config()
+    assert default_cfg.defaults.ignore_refund_pairs is False
+    assert default_cfg.get_provider_config("alipay").ignore_refund_pairs is None
+    assert default_cfg.should_ignore_refund_pairs("alipay") is False
+
+    cfg = Config.from_dict(
+        {
+            "defaults": {"ignore_refund_pairs": True},
+            "providers": {
+                "alipay": {"ignore_refund_pairs": False},
+                "meituan": {},
+            },
+        }
+    )
+    assert cfg.defaults.ignore_refund_pairs is True
+    assert cfg.should_ignore_refund_pairs("alipay") is False
+    assert cfg.should_ignore_refund_pairs("meituan") is True
+    assert cfg.should_ignore_refund_pairs("wechat") is True
+
+    provider_only = Config.from_dict(
+        {"providers": {"alipay": {"ignore_refund_pairs": True}}}
+    )
+    assert provider_only.defaults.ignore_refund_pairs is False
+    assert provider_only.should_ignore_refund_pairs("alipay") is True
+    assert provider_only.should_ignore_refund_pairs("meituan") is False
+
+
+def test_ignore_refund_pairs_is_in_json_schema():
+    root = Path(__file__).parents[1]
+    schema = json.loads((root / "bean-sieve.schema.json").read_text(encoding="utf-8"))
+    default_prop = schema["properties"]["defaults"]["properties"]["ignore_refund_pairs"]
+    assert default_prop["type"] == "boolean"
+    assert default_prop["default"] is False
+    provider_prop = schema["$defs"]["providerConfig"]["properties"][
+        "ignore_refund_pairs"
+    ]
+    assert provider_prop["type"] == "boolean"

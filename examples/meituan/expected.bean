@@ -11,20 +11,6 @@
     Liabilities:CreditCard:CMB  -25.00 CNY
     Expenses:Food:Meal  25.00 CNY
 
-2030-08-07 * "酒店丙" "房费"
-    time: "10:00:05"
-    order_id: "TX0000000003"
-    source: "meituan"
-    Liabilities:Meituan:YueFu  -40.00 CNY
-    Expenses:Travel:Hotel  40.00 CNY
-
-2030-08-08 * "酒店丙" "房费" #refund
-    time: "09:00:04"
-    order_id: "TX0000000004"
-    source: "meituan"
-    Liabilities:Meituan:YueFu  40.00 CNY
-    Expenses:Travel:Hotel  -40.00 CNY
-
 2030-08-10 * "电费充值50元"
     time: "08:00:01"
     order_id: "TX0000000005"
@@ -32,8 +18,20 @@
     Liabilities:CreditCard:CMB  -53.00 CNY
     Expenses:Housing:Utilities  53.00 CNY
 
+2030-08-15 ! "平台活动" "返现"
+    time: "10:00:02"
+    order_id: "TX0000000007"
+    source: "meituan"
+    Liabilities:CreditCard:CMB  53.00 CNY
+    Income:FIXME  -53.00 CNY
+
 ; --- Summary ---
-; Matched: 1, Missing: 4, Extra: 1
+; Matched: 1, Missing: 3, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-08-07 -> 2030-08-08  40.00 CNY  酒店丙  房费
 
 ; ============================================================
 ; Extra entries in ledger (1)

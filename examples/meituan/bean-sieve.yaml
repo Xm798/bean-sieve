@@ -18,6 +18,7 @@ providers:
   meituan:
     accounts:
       "美团月付": Liabilities:Meituan:YueFu
+    ignore_refund_pairs: true
 
 rules:
   - payee: "餐厅"

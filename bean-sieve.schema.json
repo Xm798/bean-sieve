@@ -137,6 +137,11 @@
           "enum": ["*", "!"],
           "default": "!",
           "description": "Default transaction flag: '*' for cleared, '!' for pending"
+        },
+        "ignore_refund_pairs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Omit a purchase and its matching full refund from Missing when neither is in the ledger, listing ignored pairs as comments instead"
         }
       },
       "additionalProperties": false
@@ -515,6 +520,10 @@
           "type": "boolean",
           "default": false,
           "description": "Generate balance directive after reconciliation using the last transaction's balance metadata. Date is the day after the statement end, or after the last booking when the statement has no period."
+        },
+        "ignore_refund_pairs": {
+          "type": "boolean",
+          "description": "Override defaults.ignore_refund_pairs for this provider"
         }
       },
       "additionalProperties": false

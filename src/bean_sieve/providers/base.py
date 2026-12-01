@@ -15,13 +15,13 @@ from datetime import date, timedelta
 from email.header import decode_header
 from email.message import Message
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from bs4 import BeautifulSoup
 
 from ..config import Config
 from ..core.coverage import Coverage
-from ..core.metadata_keys import STATEMENT_CYCLE
+from ..core.metadata_keys import ORIGINAL_DESCRIPTION, STATEMENT_CYCLE
 from ..core.types import ReconcileContext, ReconcileResult, Transaction
 from ._pdf import first_page_text
 from ._tabular import with_bom_encoding
@@ -116,6 +116,15 @@ class BaseProvider(ABC):
     # Source kinds of coverage() in descending precedence; an unlisted kind
     # ranks below every listed one.
     coverage_priority: tuple[str, ...] = ()
+
+    # Refund-pair identification for ignore_refund_pairs. A provider opts in by
+    # overriding is_refund(), enabling one of the two shared rules below, or
+    # declaring refunds_netted = True when refunds are already netted on parse.
+    refund_by_tag: bool = False
+    refund_by_description: bool = False
+    refunds_netted: bool = False
+
+    REFUND_DESCRIPTION_RE: ClassVar[re.Pattern[str]] = re.compile(r"^(?:退货|退款)")
 
     # Content keywords are searched in this many leading characters of a
     # text file (after decoding), so they must sit near the top.
@@ -512,6 +521,36 @@ class BaseProvider(ABC):
     def get_preset_rules(cls) -> list[PresetRule]:
         """Rules that identify this provider's transaction types and their accounts."""
         return []
+
+    @staticmethod
+    def original_description(tx: Transaction) -> str:
+        """Return the statement description before any user rule's target_description."""
+        return tx.metadata.get(ORIGINAL_DESCRIPTION, tx.description)
+
+    def is_refund(self, tx: Transaction) -> bool:
+        if self.refund_by_tag and tx.is_income and "refund" in tx.tags:
+            return True
+        if self.refund_by_description and tx.is_income:
+            return bool(self.REFUND_DESCRIPTION_RE.match(self.original_description(tx)))
+        return False
+
+    def refund_key(self, tx: Transaction) -> str | None:  # noqa: ARG002
+        """A key shared by a refund and its original purchase, or None."""
+        return None
+
+    def is_refunded(self, tx: Transaction) -> bool | None:  # noqa: ARG002
+        """Whether purchase ``tx`` is known to be fully refunded (True), known
+        not to be (False), or unknown (None)."""
+        return None
+
+    @classmethod
+    def supports_refund_pairing(cls) -> bool:
+        return (
+            cls.refunds_netted
+            or cls.refund_by_tag
+            or cls.refund_by_description
+            or cls.is_refund is not BaseProvider.is_refund
+        )
 
     def extract_html_from_eml(self, file_path: Path) -> str:
         with open(file_path, "rb") as f:

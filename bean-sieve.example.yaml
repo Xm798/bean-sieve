@@ -25,6 +25,8 @@ defaults:
   # 返利收入账户（含子账户）：红包抵扣的信用卡还款按「银行卡分录行 + 返利分录行」合计金额匹配
   # account_mappings 的 rebate_account 与 providers 的 rebate_income_account 会自动并入
   # rebate_account_prefixes: ["Income:Rebate:", "Income:Cashback:"]
+  # 忽略消费与全额退款均为 Missing 的净额为零交易对（按数据源可单独覆盖）
+  # ignore_refund_pairs: false
 
 # 输出格式化（beanfmt）
 # 简写形式：format: true（使用项目 .beanfmt.toml 配置或 beanfmt 默认值）

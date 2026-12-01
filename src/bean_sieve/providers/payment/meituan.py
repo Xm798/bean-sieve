@@ -68,6 +68,7 @@ class MeituanProvider(BaseProvider):
     supported_formats = [".csv"]
     filename_keywords = ["美团"]
     content_keywords = ["美团交易账单明细"]
+    refund_by_tag = True
 
     _extract_card_last4 = staticmethod(extract_card_last4)
 

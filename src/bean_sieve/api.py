@@ -35,6 +35,7 @@ from .core.metadata_keys import (
 )
 from .core.types import MatchSource
 from .providers import (
+    PROVIDERS,
     ProviderSet,
     auto_detect_provider,
     get_provider,
@@ -89,12 +90,13 @@ def reconcile(
     covered_accounts: list[str] | None = None,
     covered_ranges: dict[str, list[tuple[date, date]]] | None = None,
     covered_groups: list[set[str]] | None = None,
+    providers: dict[str, BaseProvider] | None = None,
 ) -> ReconcileResult:
     """
     Match the rows against the ledger, then run the rules over the missing
-    ones: ignored rows are dropped, and a row no rule gave a contra account
-    gets the default expense or income account. The ``covered_*`` arguments
-    go to ``Sieve.match``.
+    ones: ignored rows are dropped, full refund pairs are paired and dropped
+    when enabled, and a row no rule gave a contra account gets the default
+    expense or income account. The ``covered_*`` arguments go to ``Sieve.match``.
     """
     config = config or Config()
 
@@ -114,9 +116,183 @@ def reconcile(
 
     processed = [t for t in processed if not t.metadata.get(IGNORED)]
 
+    processed = _ignore_refund_pairs(processed, match_result, config, providers)
+
     processed = _apply_fixme_fallback(processed, config)
 
     return ReconcileResult(match_result=match_result, processed=processed)
+
+
+def _pick_refund_purchase(
+    candidates: list[Transaction], refund: Transaction
+) -> Transaction:
+    """Choose the nearest preceding purchase; on the same date, prefer rows
+    ordered before the refund in statement order, then the latest row."""
+    r_seq = refund.metadata.get(ROW_SEQ, ())
+    return max(
+        candidates,
+        key=lambda p: (
+            p.date,
+            p.metadata.get(ROW_SEQ, ()) < r_seq
+            if p.date == refund.date and r_seq
+            else True,
+            p.metadata.get(ROW_SEQ, ()),
+        ),
+    )
+
+
+def _refund_account_key(txn: Transaction) -> tuple[str | None, str, str | None]:
+    method = "" if txn.account is not None else str(txn.metadata.get("method") or "")
+    return (txn.account, method, txn.card_last4)
+
+
+def _same_refund_account(
+    purchase: Transaction, refund: Transaction, *, allow_unattributed_refund: bool
+) -> bool:
+    # Some statements (such as Alipay) leave the payment method blank on refund
+    # rows; when an exact refund_key links the order, an unattributed refund
+    # still pairs with its purchase, whereas two explicit accounts must match.
+    refund_account_key = _refund_account_key(refund)
+    if allow_unattributed_refund and refund_account_key == (None, "", None):
+        return True
+    return _refund_account_key(purchase) == refund_account_key
+
+
+def _pair_provider_refunds(
+    provider: BaseProvider, batch: list[Transaction]
+) -> list[tuple[Transaction, Transaction]]:
+    refunds = sorted(
+        (t for t in batch if t.is_income and provider.is_refund(t)),
+        key=lambda t: (t.date, t.metadata.get(ROW_SEQ, ())),
+    )
+    purchases = [t for t in batch if t.is_expense and not provider.is_refund(t)]
+    if not refunds or not purchases:
+        return []
+
+    used_purchases: set[int] = set()
+    pairs: list[tuple[Transaction, Transaction]] = []
+    refund_keys = {id(r): provider.refund_key(r) for r in refunds}
+
+    def match_one(
+        refund: Transaction,
+        candidates: list[Transaction],
+        *,
+        allow_unattributed: bool,
+    ) -> None:
+        eligible = [
+            p
+            for p in candidates
+            if id(p) not in used_purchases
+            and p.amount == -refund.amount
+            and p.date <= refund.date
+            and _same_refund_account(
+                p, refund, allow_unattributed_refund=allow_unattributed
+            )
+        ]
+        if eligible:
+            purchase = _pick_refund_purchase(eligible, refund)
+            used_purchases.add(id(purchase))
+            pairs.append((purchase, refund))
+
+    keyed_refunds = [r for r in refunds if refund_keys[id(r)] is not None]
+    if keyed_refunds:
+        purchases_by_key: dict[str, list[Transaction]] = defaultdict(list)
+        for p in purchases:
+            pkey = provider.refund_key(p)
+            if pkey is not None:
+                purchases_by_key[pkey].append(p)
+        for refund in keyed_refunds:
+            rkey = refund_keys[id(refund)]
+            assert rkey is not None
+            match_one(refund, purchases_by_key.get(rkey, []), allow_unattributed=True)
+
+    # A refund carrying an authoritative key only pairs with its own
+    # order, never by amount against an unrelated purchase.
+    unkeyed_refunds = [r for r in refunds if refund_keys[id(r)] is None]
+    if unkeyed_refunds:
+        fallback_by_key: dict[
+            tuple[Decimal, tuple[str | None, str, str | None]], list[Transaction]
+        ] = defaultdict(list)
+        for p in purchases:
+            if id(p) not in used_purchases and provider.is_refunded(p) is not False:
+                fallback_by_key[(p.amount, _refund_account_key(p))].append(p)
+        for refund in unkeyed_refunds:
+            candidates = fallback_by_key.get(
+                (-refund.amount, _refund_account_key(refund)), []
+            )
+            match_one(refund, candidates, allow_unattributed=False)
+
+    return pairs
+
+
+def _ignore_refund_pairs(
+    processed: list[Transaction],
+    match_result: MatchResult,
+    config: Config,
+    providers: dict[str, BaseProvider] | None = None,
+) -> list[Transaction]:
+    if not config.defaults.ignore_refund_pairs and not any(
+        p.ignore_refund_pairs for p in config.providers.values()
+    ):
+        return processed
+
+    provider_map: dict[str, BaseProvider | None] = dict(providers or {})
+    for txn in processed:
+        if txn.provider and txn.provider not in provider_map:
+            provider_map[txn.provider] = (
+                get_provider(txn.provider) if txn.provider in PROVIDERS else None
+            )
+
+    active_providers: dict[str, BaseProvider] = {}
+    for pid, provider in provider_map.items():
+        cfg = config.providers.get(pid)
+        if (
+            cfg is not None
+            and cfg.ignore_refund_pairs is True
+            and (provider is None or not provider.supports_refund_pairing())
+        ):
+            logger.warning(
+                "Provider '%s' does not support ignore_refund_pairs; "
+                "refund pairs will not be ignored.",
+                pid,
+            )
+        if (
+            config.should_ignore_refund_pairs(pid)
+            and provider is not None
+            and provider.supports_refund_pairing()
+            and not provider.refunds_netted
+        ):
+            active_providers[pid] = provider
+
+    if not active_providers:
+        return processed
+
+    groups: dict[tuple[str, str], list[Transaction]] = defaultdict(list)
+    for txn in processed:
+        if txn.provider in active_providers:
+            groups[(txn.provider, txn.currency)].append(txn)
+
+    pairs = [
+        pair
+        for (pid, _currency), batch in groups.items()
+        for pair in _pair_provider_refunds(active_providers[pid], batch)
+    ]
+
+    if not pairs:
+        return processed
+
+    pairs.sort(
+        key=lambda pair: (
+            pair[0].date,
+            pair[0].metadata.get(ROW_SEQ, ()),
+            pair[1].date,
+            pair[1].metadata.get(ROW_SEQ, ()),
+        )
+    )
+    dropped = {id(t) for pair in pairs for t in pair}
+    match_result.ignored_refund_pairs = pairs
+    match_result.missing = [t for t in match_result.missing if id(t) not in dropped]
+    return [t for t in processed if id(t) not in dropped]
 
 
 def _apply_fixme_fallback(
@@ -273,6 +449,7 @@ def full_reconcile(
         covered_accounts=covered_accounts,
         covered_ranges=covered_ranges,
         covered_groups=covered_groups,
+        providers={p.provider_id: p for p in pset.providers},
     )
     result.coverage = coverage
 

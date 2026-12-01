@@ -28,6 +28,7 @@ providers:
       "余额": Assets:Alipay:Balance
       "余额宝": Assets:Alipay:YuEBao
       "花呗": Liabilities:Alipay:Huabei
+    ignore_refund_pairs: true
 
 rules:
   - description: "拿铁"
