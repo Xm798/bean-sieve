@@ -623,12 +623,11 @@ class ABCCreditProvider(BaseProvider):
         was not read is kept.
         """
         provider_config = self._provider_config(context)
-        card_filter = provider_config.card_filter if provider_config else None
         card_number = self._extract_summary(file_path).card_number
         return (
-            card_filter is None
+            provider_config is None
             or not card_number
-            or card_filter.allows(card_number[-4:])
+            or provider_config.keeps_card(card_number[-4:])
         )
 
     def _provider_config(self, context: ReconcileContext) -> ProviderConfig | None:

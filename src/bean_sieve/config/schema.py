@@ -130,7 +130,6 @@ class CardFilter(BaseModel):
     exclude: list[str] | None = None
 
     def allows(self, card_last4: str | None) -> bool:
-        """Return whether a row or card key passes the filter."""
         if self.include is not None and card_last4 not in self.include:
             return False
         return not (self.exclude and card_last4 in self.exclude)
@@ -142,8 +141,6 @@ class ProviderConfig(BaseModel):
     # ("1234" -> Assets:Bank:PAB:1234). These accounts also bound the
     # accounts Extra is reported for.
     accounts: dict[str, str] = Field(default_factory=dict)
-    # Drop statement rows outside this card_last4 whitelist/blacklist before
-    # matching, so they produce no Missing/Extra and never constrain matching.
     card_filter: CardFilter | None = None
     # Transaction-level metadata fields, appended to the global output_metadata.
     output_metadata: list[str] = Field(default_factory=list)
@@ -156,19 +153,19 @@ class ProviderConfig(BaseModel):
     # Append a balance directive from the last row's metadata["balance"].
     balance: bool = False
 
-    def filtered_accounts(self) -> dict[str, str]:
-        """Return ``accounts`` with card keys rejected by ``card_filter`` dropped.
+    def keeps_card(self, card_last4: str | None) -> bool:
+        return self.card_filter is None or self.card_filter.allows(card_last4)
 
-        Non-card keys (wallet names, currency codes, labels) are kept so a
-        filter on card suffixes never strips an account-level mapping.
+    def keeps_key(self, key: str) -> bool:
+        """Whether ``card_filter`` keeps an ``accounts`` or coverage key.
+
+        Only a card suffix is filtered: a wallet name, currency code or label
+        names an account-level mapping, which no card filter strips.
         """
-        if self.card_filter is None:
-            return self.accounts
-        return {
-            key: account
-            for key, account in self.accounts.items()
-            if not is_card_key(key) or self.card_filter.allows(key)
-        }
+        return not is_card_key(key) or self.keeps_card(key)
+
+    def filtered_accounts(self) -> dict[str, str]:
+        return {key: acc for key, acc in self.accounts.items() if self.keeps_key(key)}
 
 
 class DiagnosticsConfig(BaseModel):
