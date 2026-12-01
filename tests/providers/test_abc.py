@@ -10,7 +10,7 @@ from beancount.core import data
 from beancount.parser import parser
 
 from bean_sieve.api import full_reconcile
-from bean_sieve.config.schema import Config, ProviderConfig
+from bean_sieve.config.schema import CardFilter, Config, ProviderConfig
 from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
 from bean_sieve.core.types import (
     MatchResult,
@@ -675,6 +675,41 @@ class TestABCPostOutput:
             -REBATE_USED,
             "1234",
         )
+
+    @pytest.mark.parametrize(
+        "card_filter",
+        [CardFilter(include=["5678"]), CardFilter(exclude=["1234"])],
+        ids=["include", "exclude"],
+    )
+    def test_post_output_skips_a_filtered_out_card(self, tmp_path, card_filter):
+        file_path = tmp_path / "农业银行金穗信用卡刷卡金.eml"
+        file_path.write_text(create_abc_eml(REBATE_HTML), encoding="utf-8")
+        directives, _, _ = parser.parse_string(
+            f"""
+2030-01-10 * "payee-a"
+  Liabilities:Credit:ABC:1234  -{REBATE_SPENDING:.2f} CNY
+  Expenses:Misc
+"""
+        )
+        context = ReconcileContext(
+            statement_paths=[file_path],
+            provider_ids={file_path: "abc_credit"},
+            config=Config(
+                providers={
+                    "abc_credit": ProviderConfig(
+                        accounts={"1234": "Liabilities:Credit:ABC:1234"},
+                        card_filter=card_filter,
+                    )
+                }
+            ),
+            ledger_directives=directives,
+        )
+
+        result = empty_result()
+        output = ABCCreditProvider().post_output("; base\n", result, context)
+
+        assert output == "; base\n"
+        assert result.match_result.missing == []
 
     def test_post_output_recorded_rebate_is_not_missing(self, tmp_path):
         file_path = tmp_path / "农业银行金穗信用卡刷卡金.eml"

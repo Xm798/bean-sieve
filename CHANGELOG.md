@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 规则条件 `metadata`：按交易的 metadata 字段做正则匹配，例如按 `counterparty_account` 区分借记卡转账的去向
 - 建设银行信用卡：解析网银导出的交易明细 CSV
 - 工商银行信用卡：解析网银下载的明细文件（`.csv`、`.txt`）
-- **按卡号筛选**：新增 `providers.<id>.card_filter.include` / `.exclude`，适用于单份账单含多张卡（如主附卡合并账单）但只想对账其中部分卡的场景；在解析后、账期选择与匹配前按 `card_last4` 丢弃账单行，同时把被过滤卡从 `Extra` 覆盖范围中排除。`include` 是白名单（无卡号的行也丢弃），`exclude` 是黑名单（无卡号的行保留），两者同时配置时 `exclude` 优先；`context.parsed` 仍保留整份账单的解析结果
+- **按卡号筛选**：新增 `providers.<id>.card_filter.include` / `.exclude`，适用于单份账单含多张卡（如主附卡合并账单）但只想对账其中部分卡的场景；在解析后、重叠账单选择与匹配前按 `card_last4` 丢弃账单行，同时把被过滤卡从 `Extra` 覆盖范围中排除。`include` 是白名单（无卡号的行也丢弃），`exclude` 是黑名单（无卡号的行保留），两者同时配置时 `exclude` 优先；`context.parsed` 仍保留整份账单的解析结果；农业银行信用卡的账单卡号被过滤时，不再输出该账单的核对报告和刷卡金抵扣分录
 
 ### 修复
 
