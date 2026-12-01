@@ -39,6 +39,7 @@ _POSTING_CURRENCY_COLUMN = re.compile(r"入账金额\s+入账货币")
 
 
 _ROW_HEAD = re.compile(rf"({_DATE})\s+({_DATE})\s+\(([^)]+)\)")
+_REFUND_TYPES = frozenset({"退款", "退货"})
 
 
 def _amounts_pattern(currency: str) -> re.Pattern[str]:
@@ -125,8 +126,10 @@ class CGBCreditProvider(BaseProvider):
       spending in a third currency (e.g. 港币) with the original amount
 
     Transaction types:
-    - (消费): spending, positive amount
-    - (还款): payment/refund, negative amount
+    - (消费), (还原): spending / clawback, positive amount
+    - (费用): fee, positive amount (negative when waived)
+    - (还款): repayment, negative amount
+    - (退款), (退货): refund / return, negative amount
     - (赠送): bonus/reward, negative amount
     """
 
@@ -140,9 +143,9 @@ class CGBCreditProvider(BaseProvider):
         True  # CGB sends combined statement but needs per-card tracking
     )
     coverage_priority = ("statement", "reissue")
-    # Repayment-side rows carry a (还款) type prefix; refunds among them follow it.
-    refund_by_description = True
-    REFUND_DESCRIPTION_RE = re.compile(r"^\(还款\)\s*(?:退货|退款)")
+
+    def is_refund(self, tx: Transaction) -> bool:
+        return tx.is_income and tx.metadata.get("trans_type") in _REFUND_TYPES
 
     def parse(self, file_path: Path) -> list[Transaction]:
         if file_path.suffix.lower() == ".pdf":

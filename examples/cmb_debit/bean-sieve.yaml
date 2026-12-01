@@ -13,6 +13,7 @@ providers:
   cmb_debit:
     accounts:
       "1234": Assets:Bank:CMB
+    ignore_refund_pairs: true
 
 # The CSV has no counterparty column, so rules match on 交易类型 | 交易备注.
 rules:

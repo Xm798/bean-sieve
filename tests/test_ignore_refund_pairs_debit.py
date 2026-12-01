@@ -13,7 +13,7 @@ from tests.helpers import (
     run_full_reconcile,
     run_full_reconcile_with_output,
 )
-from tests.providers.test_cmb_debit import create_cmb_debit_pdf
+from tests.providers.test_cmb_debit import create_cmb_debit_csv, create_cmb_debit_pdf
 from tests.providers.test_cmbc_debit import _CARD as CMBC_CARD
 from tests.providers.test_cmbc_debit import _build_statement as build_cmbc_pdf
 from tests.providers.test_spdb_debit import _build_statement as build_spdb_pdf
@@ -389,68 +389,110 @@ option "operating_currency" "CNY"
     ]
 
 
-def test_cmb_debit_pdf_leaves_rows_unpaired_and_warns_only_when_explicit(
+def test_cmb_debit_csv_and_pdf_pair_refund_types_and_keep_distractors(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     pdf_path = create_cmb_debit_pdf(
         tmp_path / "CMB_1234.pdf",
         [
             [
-                (
-                    "2030-01-05",
-                    "CNY",
-                    "-30.00",
-                    "970.00",
-                    "快捷支付",
-                    "shop-a 20880001",
-                ),
-                (
-                    "2030-01-06",
-                    "CNY",
-                    "30.00",
-                    "1,000.00",
-                    "快捷支付",
-                    "shop-a 20880001",
-                ),
+                ("2030-01-04", "CNY", "-60.00", "940.00", "快捷支付", "shop-a 20880001"),
+                ("2030-01-06", "CNY", "60.00", "1,000.00", "快捷退款", "shop-a 20880001"),
+                ("2030-01-08", "CNY", "-85.00", "915.00", "转账汇款", "shop-b 62220002"),
+                ("2030-01-10", "CNY", "85.00", "1,000.00", "转账退款", "shop-b 62220002"),
+                ("2030-01-12", "CNY", "-45.00", "955.00", "数币兑出", "wallet-c 00990003"),
+                ("2030-01-14", "CNY", "45.00", "1,000.00", "数币兑回退款", "wallet-c 00990003"),
+                ("2030-01-16", "CNY", "-30.00", "970.00", "银联快捷支付", "shop-d 20880004"),
+                ("2030-01-18", "CNY", "30.00", "1,000.00", "银联快捷支付", "shop-d 20880004"),
+                ("2030-01-20", "CNY", "-25.00", "975.00", "快捷支付", "shop-e 20880005"),
+                ("2030-01-22", "CNY", "25.00", "1,000.00", "冲补账处理", "shop-e 20880005"),
             ]
         ],
+    )  # fmt: skip
+    csv_path = create_cmb_debit_csv(
+        tmp_path,
+        [
+            {"date": "20300203", "expense": "70.00", "type": "快捷支付", "remark": "支付宝-shop-f"},
+            {"date": "20300205", "income": "70.00", "type": "快捷退款", "remark": "支付宝-shop-f"},
+            {"date": "20300207", "expense": "90.00", "type": "转账汇款", "remark": "merchant-g"},
+            {"date": "20300209", "income": "90.00", "type": "转账退款", "remark": "merchant-g"},
+            {"date": "20300211", "expense": "55.00", "type": "数币兑出", "remark": "wallet-h"},
+            {"date": "20300213", "income": "55.00", "type": "数币兑回退款", "remark": "wallet-h"},
+            {"date": "20300215", "expense": "35.00", "type": "快捷支付", "remark": "支付宝-shop-i"},
+            {"date": "20300217", "income": "35.00", "type": "汇入汇款", "remark": "亲友聚餐退款"},
+            {"date": "20300219", "expense": "20.00", "type": "银联快捷支付", "remark": "shop-j"},
+            {"date": "20300221", "income": "20.00", "type": "银联快捷支付", "remark": "shop-j"},
+            {"date": "20300222", "income": "20.00", "type": "冲补账处理", "remark": "账务调整"},
+        ],
+        card_suffix="5678",
+        filename="CMB_5678.csv",
+    )  # fmt: skip
+    ledger_text = """\
+option "operating_currency" "CNY"
+
+2020-01-01 open Assets:Bank:CMB:1234 CNY
+2020-01-01 open Assets:Bank:CMB:5678 CNY
+2020-01-01 open Expenses:Shopping CNY
+2020-01-01 open Expenses:FIXME CNY
+2020-01-01 open Income:FIXME CNY
+"""
+    base_config = """\
+providers:
+  cmb_debit:
+    accounts:
+      "1234": Assets:Bank:CMB:1234
+      "5678": Assets:Bank:CMB:5678
+
+rules:
+  - payee: "shop-a"
+    target_description: "normalized-cmb-pdf"
+    contra_account: Expenses:Shopping
+  - description: "shop-f"
+    target_description: "normalized-cmb-csv"
+    contra_account: Expenses:Shopping
+"""
+
+    off_result, off_content = run_full_reconcile_with_output(
+        tmp_path, [pdf_path, csv_path], base_config, ledger_text
     )
-    ledger_text = "2020-01-01 open Assets:Bank:CMB:1234 CNY\n"
+    assert off_result.ignored_refund_pairs == []
+    assert len(off_result.missing) == 21
+    assert "Ignored refund pairs" not in off_content
+    _, off_errors, _ = beancount_loader.load_string(ledger_text + "\n" + off_content)
+    assert off_errors == []
 
     with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
-        res_global = run_full_reconcile(
+        match_result, content = run_full_reconcile_with_output(
             tmp_path,
-            [pdf_path],
-            """\
-defaults:
-  ignore_refund_pairs: true
-providers:
-  cmb_debit:
-    accounts:
-      "1234": Assets:Bank:CMB:1234
-""",
+            [pdf_path, csv_path],
+            "defaults:\n  ignore_refund_pairs: true\n\n" + base_config,
             ledger_text,
         )
-    assert res_global.ignored_refund_pairs == []
-    assert len(res_global.missing) == 2
+
     assert not refund_pair_warnings(caplog)
-
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
-        res_explicit = run_full_reconcile(
-            tmp_path,
-            [pdf_path],
-            """\
-providers:
-  cmb_debit:
-    accounts:
-      "1234": Assets:Bank:CMB:1234
-    ignore_refund_pairs: true
-""",
-            ledger_text,
-        )
-    assert res_explicit.ignored_refund_pairs == []
-    assert len(res_explicit.missing) == 2
-    warnings = refund_pair_warnings(caplog)
-    assert len(warnings) == 1
-    assert "cmb_debit" in warnings[0].message
+    assert [
+        (p.card_last4, p.amount, r.metadata["type"])
+        for p, r in match_result.ignored_refund_pairs
+    ] == [
+        ("1234", 60, "快捷退款"),
+        ("1234", 85, "转账退款"),
+        ("1234", 45, "数币兑回退款"),
+        ("5678", 70, "快捷退款"),
+        ("5678", 90, "转账退款"),
+        ("5678", 55, "数币兑回退款"),
+    ]
+    assert [
+        (t.card_last4, t.metadata["type"], t.amount) for t in match_result.missing
+    ] == [
+        ("1234", "银联快捷支付", 30),
+        ("1234", "银联快捷支付", -30),
+        ("1234", "快捷支付", 25),
+        ("1234", "冲补账处理", -25),
+        ("5678", "快捷支付", 35),
+        ("5678", "汇入汇款", -35),
+        ("5678", "银联快捷支付", 20),
+        ("5678", "银联快捷支付", -20),
+        ("5678", "冲补账处理", -20),
+    ]
+    _, errors, _ = beancount_loader.load_string(ledger_text + "\n" + content)
+    assert errors == []

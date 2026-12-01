@@ -54,8 +54,16 @@
     matched_rule: "赠送"
     original_date: "2030/03/15"
     trans_type: "赠送"
-    Liabilities:CreditCard:CGB:4321  5.00 CNY
-    Income:Rebate:CGB  -5.00 CNY
+    Liabilities:CreditCard:CGB:4321  56.00 CNY
+    Income:Rebate:CGB  -56.00 CNY
+
+2030-03-16 ! "(还原)bonus-d"
+    card_last4: "4321"
+    source: "cgb_credit"
+    original_date: "2030/03/16"
+    trans_type: "还原"
+    Liabilities:CreditCard:CGB:4321  -5.00 CNY
+    Expenses:FIXME  5.00 CNY
 
 2030-03-18 * "(还款)网银还款"
     card_last4: "4321"
@@ -76,7 +84,7 @@
     Assets:Bank:Checking  -93.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 8, Extra: 1, Ignored refund pairs: 1
+; Matched: 1, Missing: 9, Extra: 1, Ignored refund pairs: 1
 
 ; ============================================================
 ; Ignored refund pairs (1)

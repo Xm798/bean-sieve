@@ -163,6 +163,10 @@ def _same_refund_account(
     return _refund_account_key(provider, purchase) == refund_account_key
 
 
+def _format_warning_tx(txn: Transaction) -> str:
+    return f"{txn.date} {txn.amount} {txn.currency} ({txn.payee_and_description()})"
+
+
 def _pair_provider_refunds(
     provider: BaseProvider, batch: list[Transaction]
 ) -> list[tuple[Transaction, Transaction]]:
@@ -184,16 +188,20 @@ def _pair_provider_refunds(
         else:
             unkeyed_refunds.append(r)
 
-    def match_one(refund: Transaction, candidates: list[Transaction]) -> None:
+    def match_one(
+        refund: Transaction, candidates: list[Transaction]
+    ) -> tuple[Transaction | None, int]:
         eligible = [
             p
             for p in candidates
             if id(p) not in used_purchases and p.date <= refund.date
         ]
-        if eligible:
-            purchase = _pick_refund_purchase(eligible, refund)
-            used_purchases.add(id(purchase))
-            pairs.append((purchase, refund))
+        if not eligible:
+            return None, 0
+        purchase = _pick_refund_purchase(eligible, refund)
+        used_purchases.add(id(purchase))
+        pairs.append((purchase, refund))
+        return purchase, len(eligible)
 
     if keyed_refunds:
         purchases_by_key: dict[str, list[Transaction]] = defaultdict(list)
@@ -223,7 +231,15 @@ def _pair_provider_refunds(
             candidates = fallback_by_key.get(
                 (-refund.amount, _refund_account_key(provider, refund)), []
             )
-            match_one(refund, candidates)
+            purchase, count = match_one(refund, candidates)
+            if purchase is not None and count > 1:
+                logger.warning(
+                    "Ambiguous ignore_refund_pairs match (%d candidates) for "
+                    "refund %s; paired with purchase %s.",
+                    count,
+                    _format_warning_tx(refund),
+                    _format_warning_tx(purchase),
+                )
 
     return pairs
 

@@ -344,15 +344,9 @@ class BeancountWriter:
 
     @staticmethod
     def _format_ignored_refund_pair(purchase: Transaction, refund: Transaction) -> str:
-        payee = purchase.payee or purchase.metadata.get(ORIGINAL_PAYEE)
-        if payee and purchase.description and payee != purchase.description:
-            label = f"{payee}  {purchase.description}"
-        else:
-            label = payee or purchase.description
-        label = label.replace("\n", " ")
         return (
             f"{purchase.date} -> {refund.date}  "
-            f"{purchase.amount} {purchase.currency}  {label}"
+            f"{purchase.amount} {purchase.currency}  {purchase.payee_and_description()}"
         )
 
     @staticmethod

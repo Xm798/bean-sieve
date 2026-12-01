@@ -358,7 +358,7 @@ rules:
     assert "; Ignored refund pairs (2)" in out_content
 
 
-def test_cgb_credit_strips_type_prefix_for_refunds_and_keeps_repayments(
+def test_cgb_credit_pairs_refund_types_and_keeps_distractors(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     statement = write_cgb_eml(
@@ -366,36 +366,52 @@ def test_cgb_credit_strips_type_prefix_for_refunds_and_keeps_repayments(
         {
             "4321": [
                 ("2030/05/02", "2030/05/03", "(消费)item-a", "80.00", "人民币", "80.00", "人民币"),
-                ("2030/05/04", "2030/05/05", "(还款)退货-item-a", "-80.00", "人民币", "-80.00", "人民币"),
+                ("2030/05/04", "2030/05/05", "(退货)item-a", "-80.00", "人民币", "-80.00", "人民币"),
                 ("2030/05/06", "2030/05/07", "(消费)item-b", "65.00", "人民币", "65.00", "人民币"),
-                ("2030/05/08", "2030/05/09", "(还款)退款-item-b", "-65.00", "人民币", "-65.00", "人民币"),
+                ("2030/05/08", "2030/05/09", "(退款)item-b", "-65.00", "人民币", "-65.00", "人民币"),
                 ("2030/05/10", "2030/05/11", "(消费)item-c", "95.00", "人民币", "95.00", "人民币"),
                 ("2030/05/12", "2030/05/12", "(还款)网银还款", "-95.00", "人民币", "-95.00", "人民币"),
                 ("2030/05/14", "2030/05/15", "(消费)item-d", "15.00", "人民币", "15.00", "人民币"),
                 ("2030/05/16", "2030/05/16", "(赠送)活动返还", "-15.00", "人民币", "-15.00", "人民币"),
+                ("2030/05/17", "2030/05/17", "(还原)活动扣回", "30.00", "人民币", "30.00", "人民币"),
                 ("2030/05/18", "2030/05/19", "(消费)item-e", "25.00", "人民币", "25.00", "人民币"),
                 ("2030/05/20", "2030/05/20", "(赠送)退款补贴", "-25.00", "人民币", "-25.00", "人民币"),
+                ("2030/05/22", "2030/05/22", "(费用)分期手续费", "45.00", "人民币", "45.00", "人民币"),
+                ("2030/05/24", "2030/05/24", "(费用)手续费减免", "-45.00", "人民币", "-45.00", "人民币"),
             ]
         },
         cycle=("2030/05/01", "2030/05/31"),
     )  # fmt: skip
+    ledger_text = (
+        'option "operating_currency" "CNY"\n'
+        "2020-01-01 open Liabilities:CreditCard:CGB:4321 CNY\n"
+    )
+    base_config = """\
+providers:
+  cgb_credit:
+    accounts:
+      "4321": Liabilities:CreditCard:CGB:4321
+"""
+
+    off_result = run_full_reconcile(tmp_path, [statement], base_config, ledger_text)
+    assert off_result.ignored_refund_pairs == []
+    assert len(off_result.missing) == 13
 
     with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
         match_result = run_full_reconcile(
             tmp_path,
             [statement],
-            """\
-providers:
-  cgb_credit:
-    accounts:
-      "4321": Liabilities:CreditCard:CGB:4321
+            base_config
+            + """\
     ignore_refund_pairs: true
 rules:
-  - description: "退货-item-a"
+  - description: "\\\\(退货\\\\)item-a"
     target_description: "normalized-cgb-return"
+  - description: "退款补贴"
+    target_description: "(退货)item-e"
+    tags: ["refund"]
 """,
-            'option "operating_currency" "CNY"\n'
-            "2020-01-01 open Liabilities:CreditCard:CGB:4321 CNY\n",
+            ledger_text,
         )
 
     assert not refund_pair_warnings(caplog)
@@ -411,8 +427,11 @@ rules:
         ("(还款)网银还款", Decimal("-95.00")),
         ("(消费)item-d", Decimal("15.00")),
         ("(赠送)活动返还", Decimal("-15.00")),
+        ("(还原)活动扣回", Decimal("30.00")),
         ("(消费)item-e", Decimal("25.00")),
-        ("(赠送)退款补贴", Decimal("-25.00")),
+        ("(退货)item-e", Decimal("-25.00")),
+        ("(费用)分期手续费", Decimal("45.00")),
+        ("(费用)手续费减免", Decimal("-45.00")),
     ]
 
 

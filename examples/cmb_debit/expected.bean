@@ -40,6 +40,12 @@
     Assets:Bank:CMB  -2000.00 CNY
     Assets:Invest:CMB:ZhaoZhaoBao  2000.00 CNY
 
+2030-08-20 ! "银联快捷支付 | 商户入账-f"
+    time: "16:00:00"
+    source: "cmb_debit"
+    Assets:Bank:CMB  34.00 CNY
+    Income:FIXME  -34.00 CNY
+
 2030-08-21 * "账户结息 | 结息"
     time: "02:00:00"
     source: "cmb_debit"
@@ -47,7 +53,12 @@
     Income:Bank:Interest  -1.60 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 7, Extra: 1
+; Matched: 1, Missing: 8, Extra: 1, Ignored refund pairs: 1
+
+; ============================================================
+; Ignored refund pairs (1)
+; ============================================================
+; 2030-08-16 -> 2030-08-17  150.00 CNY  快捷支付 | 支付宝-store-e
 
 ; ============================================================
 ; Extra entries in ledger (1)

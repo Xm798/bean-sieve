@@ -14,7 +14,7 @@ from beancount.core.data import Directive, TxnPosting
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf, computed_field
 
 from .coverage import CoverageSelection
-from .metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY
+from .metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY, ORIGINAL_PAYEE
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -114,6 +114,14 @@ class Transaction(BaseModel):
     @property
     def original_currency(self) -> str | None:
         return self.metadata.get(ORIGINAL_CURRENCY) or None
+
+    def payee_and_description(self) -> str:
+        payee = self.payee or self.metadata.get(ORIGINAL_PAYEE)
+        if payee and self.description and payee != self.description:
+            label = f"{payee}  {self.description}"
+        else:
+            label = payee or self.description
+        return str(label).replace("\n", " ")
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready fields; metadata values such as Decimal become strings."""

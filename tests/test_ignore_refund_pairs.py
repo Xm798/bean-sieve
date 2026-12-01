@@ -21,7 +21,7 @@ from tests.helpers import (
     run_full_reconcile_with_output,
     write_alipay_csv,
 )
-from tests.providers.test_cmb_debit import create_cmb_debit_csv
+from tests.providers.test_hsbchk_debit import write_csv as write_hsbchk_debit_csv
 
 ALIPAY_LEDGER = """\
 option "operating_currency" "CNY"
@@ -405,7 +405,9 @@ def test_one_side_booked_in_ledger_matches_without_extra(
     assert [t.order_id for t in match_result.missing] == [expected_missing_id]
 
 
-def test_meituan_fallback_pairing_and_distractor(tmp_path: Path) -> None:
+def test_meituan_fallback_pairing_and_distractor(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     statement = _write_meituan_csv(
         tmp_path,
         [
@@ -447,13 +449,15 @@ def test_meituan_fallback_pairing_and_distractor(tmp_path: Path) -> None:
             ),
         ],
     )
-    match_result = run_full_reconcile(
-        tmp_path,
-        [statement],
-        MEITUAN_BASE_CONFIG + "    ignore_refund_pairs: true\n",
-        MEITUAN_LEDGER,
-    )
+    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
+        match_result = run_full_reconcile(
+            tmp_path,
+            [statement],
+            MEITUAN_BASE_CONFIG + "    ignore_refund_pairs: true\n",
+            MEITUAN_LEDGER,
+        )
 
+    assert not refund_pair_warnings(caplog)
     assert len(match_result.ignored_refund_pairs) == 1
     purchase, refund = match_result.ignored_refund_pairs[0]
     assert (purchase.order_id, refund.order_id) == ("TX01", "TX02")
@@ -568,6 +572,133 @@ def test_nearest_preceding_candidate_and_row_seq_tiebreaker(tmp_path: Path) -> N
         "S_FIRST",
         "B_AFTER",
     }
+
+
+def test_ambiguous_fallback_candidates_warn_once_with_refund_and_chosen_purchase(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    statement = _write_meituan_csv(
+        tmp_path,
+        [
+            (
+                "2030-08-01 10:00:00",
+                "支付",
+                "店甲-早购",
+                "支出",
+                "美团月付",
+                "50.00",
+                "D_EARLY",
+            ),
+            (
+                "2030-08-04 10:00:00",
+                "支付",
+                "店乙-近购",
+                "支出",
+                "美团月付",
+                "50.00",
+                "D_NEAR",
+            ),
+            (
+                "2030-08-06 10:00:00",
+                "退款",
+                "退货方乙-退近购",
+                "收入",
+                "美团月付",
+                "50.00",
+                "D_REF",
+            ),
+            (
+                "2030-08-10 09:00:00",
+                "支付",
+                "店丙-唯一候选",
+                "支出",
+                "美团月付",
+                "30.00",
+                "U_BEFORE",
+            ),
+            (
+                "2030-08-11 09:00:00",
+                "退款",
+                "店丙-唯一候选",
+                "收入",
+                "美团月付",
+                "30.00",
+                "U_REF",
+            ),
+            (
+                "2030-08-15 09:00:00",
+                "支付",
+                "店丁-晚于退款",
+                "支出",
+                "美团月付",
+                "30.00",
+                "U_AFTER",
+            ),
+        ],
+    )
+
+    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
+        match_result = run_full_reconcile(
+            tmp_path,
+            [statement],
+            MEITUAN_BASE_CONFIG
+            + """\
+    ignore_refund_pairs: true
+rules:
+  - payee: "店乙"
+    target_payee: ""
+    contra_account: Expenses:Shopping
+""",
+            MEITUAN_LEDGER + "2020-01-01 open Expenses:Shopping CNY\n",
+        )
+
+    assert {(p.order_id, r.order_id) for p, r in match_result.ignored_refund_pairs} == {
+        ("D_NEAR", "D_REF"),
+        ("U_BEFORE", "U_REF"),
+    }
+    assert {t.order_id for t in match_result.missing} == {"D_EARLY", "U_AFTER"}
+
+    warnings = refund_pair_warnings(caplog)
+    assert len(warnings) == 1
+    msg = warnings[0].message
+    for expected in (
+        "2030-08-06",
+        "-50.00 CNY",
+        "退货方乙",
+        "2030-08-04",
+        "50.00 CNY",
+        "店乙",
+    ):
+        assert expected in msg
+    assert "2030-08-01" not in msg
+    assert "店甲" not in msg
+    assert "None" not in msg
+
+
+def test_keyed_refund_and_status_filtered_purchase_do_not_warn(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    alipay_csv = write_alipay_csv(
+        tmp_path,
+        [
+            "2030-03-02 10:00:00,日用百货,store-other,o@example.com,item-other,支出,80.00,余额,交易成功,ORD000,M000,",
+            "2030-03-05 10:00:00,日用百货,store-a,a@example.com,item-a,支出,80.00,余额,交易成功,ORD001,M001,",
+            "2030-03-07 10:00:00,退款,store-a,a@example.com,退款-item-a,不计收支,80.00,余额,退款成功,ORD001_R001,M001,",
+        ],
+    )
+    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
+        match_result = run_full_reconcile(
+            tmp_path,
+            [alipay_csv],
+            ALIPAY_BASE_CONFIG + "    ignore_refund_pairs: true\n",
+            ALIPAY_LEDGER,
+        )
+
+    assert [(p.order_id, r.order_id) for p, r in match_result.ignored_refund_pairs] == [
+        ("ORD001", "ORD001_R001")
+    ]
+    assert [t.order_id for t in match_result.missing] == ["ORD000"]
+    assert not refund_pair_warnings(caplog)
 
 
 def test_each_row_pairs_at_most_once(tmp_path: Path) -> None:
@@ -785,7 +916,7 @@ providers:
 
 
 def test_is_refunded_false_blocks_fallback_pairing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     class _StatusProvider(BaseProvider):
         provider_id = "fake_status"
@@ -832,20 +963,22 @@ def test_is_refunded_false_blocks_fallback_pairing(
                 ),
             ]
 
-    result = _reconcile_stub_provider(
-        tmp_path,
-        monkeypatch,
-        _StatusProvider,
-        """\
+    with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
+        result = _reconcile_stub_provider(
+            tmp_path,
+            monkeypatch,
+            _StatusProvider,
+            """\
 providers:
   fake_status:
     accounts:
       "wallet": Assets:Wallet:Fake
     ignore_refund_pairs: true
 """,
-        "2020-01-01 open Assets:Wallet:Fake CNY\n",
-    )
+            "2020-01-01 open Assets:Wallet:Fake CNY\n",
+        )
 
+    assert not refund_pair_warnings(caplog)
     assert [
         (p.order_id, r.order_id) for p, r in result.match_result.ignored_refund_pairs
     ] == [("P_OK", "R1")]
@@ -915,51 +1048,35 @@ providers:
 def test_unsupported_provider_warns_only_when_explicitly_enabled(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    cmb_a = create_cmb_debit_csv(
+    hsbc_a = write_hsbchk_debit_csv(
         tmp_path,
         [
-            {
-                "date": "20300802",
-                "expense": "50.00",
-                "type": "快捷支付",
-                "remark": "shop-a",
-            },
-            {
-                "date": "20300803",
-                "income": "50.00",
-                "type": "快捷支付",
-                "remark": "退款-shop-a",
-            },
+            '02/08/2030,SHOP-A,"-50.00"\t,HKD,"950.00"\t,HKD',
+            '03/08/2030,REFUND SHOP-A,"50.00"\t,HKD,"1,000.00"\t,HKD',
         ],
-        card_suffix="1111",
-        filename="CMB_a.csv",
+        filename="TransactionHistory_a.csv",
     )
-    cmb_b = create_cmb_debit_csv(
+    hsbc_b = write_hsbchk_debit_csv(
         tmp_path,
         [
-            {
-                "date": "20300810",
-                "expense": "20.00",
-                "type": "快捷支付",
-                "remark": "shop-b",
-            }
+            '10/08/2030,SHOP-B,"-20.00"\t,HKD,"980.00"\t,HKD',
         ],
-        card_suffix="1111",
-        filename="CMB_b.csv",
+        filename="TransactionHistory_b.csv",
     )
-    ledger_text = "2020-01-01 open Assets:Bank:CMB:1111 CNY\n"
+    ledger_text = "2020-01-01 open Assets:Bank:HSBCHK HKD\n"
 
     with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
         res_global = run_full_reconcile(
             tmp_path,
-            [cmb_a, cmb_b],
+            [hsbc_a, hsbc_b],
             """\
 defaults:
+  currency: HKD
   ignore_refund_pairs: true
 providers:
-  cmb_debit:
+  hsbchk_debit:
     accounts:
-      "1111": Assets:Bank:CMB:1111
+      default: Assets:Bank:HSBCHK
 """,
             ledger_text,
         )
@@ -971,12 +1088,14 @@ providers:
     with caplog.at_level(logging.WARNING, logger="bean_sieve.api"):
         res_explicit = run_full_reconcile(
             tmp_path,
-            [cmb_a, cmb_b],
+            [hsbc_a, hsbc_b],
             """\
+defaults:
+  currency: HKD
 providers:
-  cmb_debit:
+  hsbchk_debit:
     accounts:
-      "1111": Assets:Bank:CMB:1111
+      default: Assets:Bank:HSBCHK
     ignore_refund_pairs: true
 """,
             ledger_text,
@@ -985,7 +1104,7 @@ providers:
     assert len(res_explicit.missing) == 3
     warnings = refund_pair_warnings(caplog)
     assert len(warnings) == 1
-    assert "cmb_debit" in warnings[0].message
+    assert "hsbchk_debit" in warnings[0].message
 
 
 def test_jd_nets_refunds_without_warning(

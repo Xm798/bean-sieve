@@ -58,6 +58,12 @@ class CMBDebitProvider(BaseProvider):
     COL_TYPE = 5  # 交易类型
     COL_REMARK = 6  # 交易备注
 
+    def is_refund(self, tx: Transaction) -> bool:
+        # Both CSV (交易类型) and PDF (交易摘要) store the bank's type in metadata["type"];
+        # CSV descriptions also append 交易备注, where user-written "退款" remarks can appear.
+        tx_type = tx.metadata.get("type")
+        return tx.is_income and isinstance(tx_type, str) and tx_type.endswith("退款")
+
     def parse(self, file_path: Path) -> list[Transaction]:
         if file_path.suffix.lower() == ".pdf":
             return self._parse_pdf(file_path)
