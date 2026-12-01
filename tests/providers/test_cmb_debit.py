@@ -2,9 +2,10 @@ from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 
+import fitz
 import pytest
 
-from bean_sieve.providers import get_provider
+from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.cmb import CMBDebitProvider
 
 BOM = "\ufeff"
@@ -234,3 +235,170 @@ class TestCMBDebitEdgeCases:
         transactions = provider.parse(file_path)
         assert len(transactions) == 1
         assert transactions[0].amount == Decimal("100.00")
+
+
+_PDF_COLUMN_X = (36.0, 99.0, 156.0, 235.0, 308.0, 418.0)
+_PDF_LINE = 12.0
+
+
+def create_cmb_debit_pdf(
+    path: Path,
+    pages: list[list[tuple[str, ...]]],
+    period: str | None = "2030-01-01 -- 2030-01-31",
+) -> Path:
+    """Write a synthetic 招商银行交易流水 PDF, one row list per page.
+
+    A row is (date, currency, amount, balance, type, counterparty); a newline
+    in a cell wraps it onto lines centred on the row, as the bank prints them.
+    """
+    doc = fitz.open()
+    for number, rows in enumerate(pages, start=1):
+        page = doc.new_page(width=595, height=842)
+
+        def put(x: float, y: float, text: str, page=page) -> None:
+            page.insert_text((x, y), text, fontsize=6, fontname="china-s")
+
+        y = 60.0
+        if number == 1:
+            put(258, 60, "招商银行交易流水")
+            put(188, 78, "Transaction Statement of China Merchants Bank")
+            if period:
+                put(239, 96, period)
+            put(36, 134, "户  名：测试用户")
+            put(261, 134, "账号：6214000000001234")
+            y = 250.0
+        for x, label in zip(
+            _PDF_COLUMN_X,
+            ("记账日期", "货币", "交易金额", "联机余额", "交易摘要", "对手信息"),
+            strict=True,
+        ):
+            put(x, y, label)
+        for x, label in zip(
+            _PDF_COLUMN_X,
+            ("Date", "Currency", "Transaction", "Balance", "Transaction Type"),
+            strict=False,
+        ):
+            put(x, y + 23, label)
+        put(_PDF_COLUMN_X[2], y + 35, "Amount")
+        put(_PDF_COLUMN_X[5], y + 23, "Counter Party")
+
+        y += 60
+        for row in rows:
+            for x, cell in zip(_PDF_COLUMN_X, row, strict=True):
+                lines = cell.split("\n")
+                top = y - (len(lines) - 1) * _PDF_LINE / 2
+                for i, line in enumerate(lines):
+                    put(x, top + i * _PDF_LINE, line)
+            y += 33
+        put(540, 806, f"{number}/{len(pages)}")
+    doc.save(path)
+    doc.close()
+    return path
+
+
+_PDF_INCOME = (
+    "2030-01-02",
+    "CNY",
+    "1,000.00",
+    "1,000.00",
+    "汇入汇款",
+    "payer-a 6222000000000001",
+)
+_PDF_WRAPPED = (
+    "2030-01-03",
+    "CNY",
+    "-20.00",
+    "980.00",
+    "长摘要-第一行内容\n第二行（测试）",
+    "merchant-b-网络技术有限公\n司 2088000000000001",
+)
+_PDF_SPACE_WRAP = (
+    "2030-01-05",
+    "CNY",
+    "-30.00",
+    "950.00",
+    "快捷支付",
+    "payee-c-测试专户（对私） \n910000000000000001",
+)
+_PDF_HKD = ("2030-01-20", "HKD", "50.00", "50.00", "汇入汇款", "PAYER C 600000000001")
+_PDF_NO_COUNTERPARTY = ("2030-01-21", "CNY", "0.40", "950.40", "账户结息", "")
+
+
+class TestCMBDebitPdf:
+    def test_detects_by_content(self, tmp_path: Path) -> None:
+        path = create_cmb_debit_pdf(tmp_path / "statement.pdf", [[_PDF_INCOME]])
+        detected = auto_detect_provider(path)
+        assert detected is not None
+        assert detected.provider_id == "cmb_debit"
+
+    def test_parses_rows_across_pages(self, tmp_path: Path) -> None:
+        path = create_cmb_debit_pdf(
+            tmp_path / "CMB_1234.pdf",
+            [
+                [_PDF_INCOME, _PDF_WRAPPED, _PDF_SPACE_WRAP],
+                [_PDF_HKD, _PDF_NO_COUNTERPARTY],
+            ],
+        )
+        transactions = CMBDebitProvider().parse(path)
+
+        assert [t.date for t in transactions] == [
+            date(2030, 1, 2),
+            date(2030, 1, 3),
+            date(2030, 1, 5),
+            date(2030, 1, 20),
+            date(2030, 1, 21),
+        ]
+        assert [t.amount for t in transactions] == [
+            Decimal("-1000.00"),
+            Decimal("20.00"),
+            Decimal("30.00"),
+            Decimal("-50.00"),
+            Decimal("-0.40"),
+        ]
+        assert [t.currency for t in transactions] == ["CNY", "CNY", "CNY", "HKD", "CNY"]
+        assert [t.source_line for t in transactions] == [1, 1, 1, 2, 2]
+        assert {t.card_last4 for t in transactions} == {"1234"}
+        assert all(t.time is None for t in transactions)
+
+    def test_reads_counterparty_and_type(self, tmp_path: Path) -> None:
+        path = create_cmb_debit_pdf(
+            tmp_path / "CMB_1234.pdf",
+            [
+                [
+                    _PDF_INCOME,
+                    _PDF_WRAPPED,
+                    _PDF_SPACE_WRAP,
+                    _PDF_HKD,
+                    _PDF_NO_COUNTERPARTY,
+                ]
+            ],
+        )
+        income, wrapped, space_wrap, hkd, interest = CMBDebitProvider().parse(path)
+
+        assert income.payee == "payer-a"
+        assert income.metadata == {
+            "type": "汇入汇款",
+            "balance": "1000.00",
+            "counterparty_account": "6222000000000001",
+        }
+        assert wrapped.description == "长摘要-第一行内容第二行（测试）"
+        assert wrapped.payee == "merchant-b-网络技术有限公司"
+        assert wrapped.metadata["counterparty_account"] == "2088000000000001"
+        assert space_wrap.payee == "payee-c-测试专户（对私）"
+        assert space_wrap.metadata["counterparty_account"] == "910000000000000001"
+        assert hkd.payee == "PAYER C"
+        assert hkd.metadata["balance"] == "50.00"
+        assert interest.payee is None
+        assert interest.metadata == {"type": "账户结息", "balance": "950.40"}
+
+    def test_statement_period_is_printed_period(self, tmp_path: Path) -> None:
+        path = create_cmb_debit_pdf(tmp_path / "CMB_1234.pdf", [[_PDF_WRAPPED]])
+        (txn,) = CMBDebitProvider().parse(path)
+        assert txn.statement_period == (date(2030, 1, 1), date(2030, 1, 31))
+
+    def test_missing_period_raises(self, tmp_path: Path) -> None:
+        path = create_cmb_debit_pdf(
+            tmp_path / "CMB_1234.pdf", [[_PDF_INCOME]], period=None
+        )
+        with pytest.raises(ValueError, match="statement period"):
+            CMBDebitProvider().parse(path)
