@@ -2,6 +2,7 @@
 
 import logging
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import date, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -48,6 +49,28 @@ from .providers import (
 from .providers.base import BaseProvider
 
 
+class StrictDropError(Exception):
+    def __init__(
+        self,
+        dropped_rows: Sequence[DroppedRow],
+        unreported_providers: Sequence[str] = (),
+    ) -> None:
+        self.dropped_rows = list(dropped_rows)
+        self.unreported_providers = list(unreported_providers)
+        super().__init__(
+            f"Strict mode failed: {len(self.dropped_rows)} dropped row(s) with errors"
+        )
+
+
+def _raise_on_error_drops(
+    dropped_rows: Sequence[DroppedRow],
+    unreported_providers: Sequence[str] = (),
+) -> None:
+    error_drops = [row for row in dropped_rows if row.reason.is_error]
+    if error_drops:
+        raise StrictDropError(error_drops, unreported_providers)
+
+
 def parse_statement(
     file_path: Path,
     provider_id: str | None = None,
@@ -68,9 +91,12 @@ def parse_statements(
 def parse_with_report(
     file_paths: list[Path],
     provider_id: str | None = None,
+    strict: bool = False,
 ) -> ParseResult:
     pset = resolve_providers(file_paths, provider_id)
     parsed, dropped_rows, unreported = _parse_files(pset)
+    if strict:
+        _raise_on_error_drops(dropped_rows, unreported)
     transactions = [txn for path, _ in pset.files for txn in parsed[path]]
     return ParseResult(
         transactions=transactions,
@@ -399,6 +425,7 @@ def full_reconcile(
     date_range: tuple[date, date] | None = None,
     account_filter: str | None = None,
     keep_overlap: bool = False,
+    strict: bool = False,
 ) -> ReconcileResult:
     """
     The ``reconcile`` command: parse, select statements, match, apply rules
@@ -406,7 +433,9 @@ def full_reconcile(
     matching and ``post_output`` on the generated text.
 
     ``keep_overlap`` keeps every row of overlapping statement files instead of
-    adopting one file per account and period. Without ``date_range``, the
+    adopting one file per account and period. ``strict`` raises
+    ``StrictDropError`` without writing ``output_path`` when any error-class
+    dropped row (``DropReason.is_error``) occurs. Without ``date_range``, the
     ledger loads over every row date and statement period, widened by
     ``date_tolerance``.
     """
@@ -446,6 +475,10 @@ def full_reconcile(
             parse_drops = [
                 d for d in parse_drops if d.source_file not in discarded_paths
             ]
+
+    # Error-class drops come only from parsing; fail before loading the ledger.
+    if strict:
+        _raise_on_error_drops(parse_drops, unreported_providers)
 
     # An explicit date_range drops the rows outside it, so a statement lying
     # wholly outside speaks for none of the run.
@@ -1124,6 +1157,7 @@ __all__ = [
     "Transaction",
     "DropReason",
     "DroppedRow",
+    "StrictDropError",
     "ParseResult",
     "MatchResult",
     "ReconcileResult",

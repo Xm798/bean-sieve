@@ -19,6 +19,7 @@ Usage:
 __version__ = "0.1.0"
 
 from . import api
+from .api import StrictDropError
 from .config import Config, load_config
 from .core.types import (
     DroppedRow,
@@ -39,6 +40,7 @@ __all__ = [
     "Transaction",
     "DropReason",
     "DroppedRow",
+    "StrictDropError",
     "ParseResult",
     "MatchResult",
     "ReconcileResult",

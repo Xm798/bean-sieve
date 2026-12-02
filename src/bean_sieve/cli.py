@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -120,6 +120,18 @@ def main():
     pass
 
 
+def _strict_option(fn):
+    return click.option(
+        "--strict",
+        is_flag=True,
+        help=(
+            "Exit non-zero without writing output if unknown transaction types or "
+            "parse errors occur across whole files, independent of --date-range "
+            "(only covers providers with drop reporting)"
+        ),
+    )(fn)
+
+
 @main.command()
 @click.argument("shell", type=click.Choice(["bash", "zsh", "fish"]))
 def completion(shell: str):
@@ -180,6 +192,7 @@ def completion(shell: str):
     is_flag=True,
     help="Keep every row of overlapping statements of the same account (debug)",
 )
+@_strict_option
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output")
 @click.option("-q", "--quiet", is_flag=True, help="Quiet mode")
 def reconcile(
@@ -192,6 +205,7 @@ def reconcile(
     account_filter,
     dry_run,
     keep_overlap,
+    strict,
     verbose,
     quiet,
 ):
@@ -221,6 +235,7 @@ def reconcile(
             date_range=dr,
             account_filter=account_filter,
             keep_overlap=keep_overlap,
+            strict=strict,
         )
 
         if not quiet:
@@ -229,6 +244,8 @@ def reconcile(
             if output_path and not dry_run:
                 console.print(f"\n[green]Output written to:[/green] {output_path}")
 
+    except api.StrictDropError as e:
+        _fail_strict(e)
     except Exception as e:
         console.print(f"[red]Error:[/red] {escape(str(e))}")
         raise click.Abort() from None
@@ -246,8 +263,9 @@ def reconcile(
     help="Output format",
 )
 @click.option("-o", "--output", type=click.Path(), help="Output file (default: stdout)")
+@_strict_option
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output")
-def parse(files, provider, output_format, output, verbose):
+def parse(files, provider, output_format, output, strict, verbose):
     """
     Parse statement files without reconciliation.
 
@@ -257,7 +275,7 @@ def parse(files, provider, output_format, output, verbose):
 
     try:
         file_paths = [Path(f) for f in files]
-        parse_result = api.parse_with_report(file_paths, provider)
+        parse_result = api.parse_with_report(file_paths, provider, strict=strict)
         transactions = parse_result.transactions
 
         if output_format == "table":
@@ -285,6 +303,8 @@ def parse(files, provider, output_format, output, verbose):
             target_console=summary_console,
         )
 
+    except api.StrictDropError as e:
+        _fail_strict(e)
     except Exception as e:
         console.print(f"[red]Error:[/red] {escape(str(e))}")
         raise click.Abort() from None
@@ -358,8 +378,9 @@ def export(files, provider, output, output_format):
 )
 @click.option("-p", "--provider", help="Provider ID")
 @click.option("--date-range", help="Date range filter (YYYY-MM-DD:YYYY-MM-DD)")
+@_strict_option
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output")
-def check(files, ledger, config_path, provider, date_range, verbose):
+def check(files, ledger, config_path, provider, date_range, strict, verbose):
     """
     Check reconciliation status without generating output.
 
@@ -371,7 +392,7 @@ def check(files, ledger, config_path, provider, date_range, verbose):
         config = load_config(config_file) if config_file else None
         ledger_path = resolve_ledger_path(ledger, config, config_file)
         dr = parse_date_range(date_range)
-        parse_result = api.parse_with_report(file_paths, provider)
+        parse_result = api.parse_with_report(file_paths, provider, strict=strict)
         transactions = parse_result.transactions
 
         if dr:
@@ -394,6 +415,8 @@ def check(files, ledger, config_path, provider, date_range, verbose):
             verbose=verbose,
         )
 
+    except api.StrictDropError as e:
+        _fail_strict(e)
     except Exception as e:
         console.print(f"[red]Error:[/red] {escape(str(e))}")
         raise click.Abort() from None
@@ -831,6 +854,14 @@ def _print_unreported_note(
     out.print(
         f"{prefix}[dim]Note: parse-stage drop reporting not implemented for: {names}[/dim]"
     )
+
+
+def _fail_strict(error: api.StrictDropError) -> NoReturn:
+    err_console = Console(stderr=True)
+    err_console.print(f"[red]Error:[/red] {escape(str(error))}:")
+    _print_dropped_row_details(error.dropped_rows, err_console, indent="  ")
+    _print_unreported_note(error.unreported_providers, err_console, prefix="  ")
+    raise SystemExit(1)
 
 
 def _display_dropped_rows(

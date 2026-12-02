@@ -5,6 +5,7 @@ from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner, Result
 from openpyxl import Workbook
 
@@ -225,7 +226,9 @@ class TestAlipayDrops:
         assert len(txns) == 1
         assert provider.dropped_rows == []
 
-    def test_empty_tx_type_uses_non_error_reasons(self, tmp_path: Path):
+    def test_empty_tx_type_uses_non_error_reasons_while_unknown_fails_strict(
+        self, tmp_path: Path
+    ):
         clean_empty_csv = write_alipay_csv(
             tmp_path,
             [
@@ -236,12 +239,25 @@ class TestAlipayDrops:
             ],
             filename="alipay_empty_type.csv",
         )
-        res = api.parse_with_report([clean_empty_csv])
+        res = api.parse_with_report([clean_empty_csv], strict=True)
         assert len(res.transactions) == 1
         assert [(d.reason, d.detail) for d in res.dropped_rows] == [
             (DropReason.STATUS_FILTER, "交易关闭"),
             (DropReason.STATUS_FILTER, "已关闭"),
             (DropReason.TYPE_FILTER, "收/支为空"),
+        ]
+
+        unknown_csv = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-02 10:20:00,其他,payee-e,e@example.com,unknown-type,新类型,30.00,余额,交易关闭,ORD005,M005,",
+            ],
+            filename="alipay_unknown_type.csv",
+        )
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.parse_with_report([unknown_csv], strict=True)
+        assert [(d.reason, d.detail) for d in exc_info.value.dropped_rows] == [
+            (DropReason.UNKNOWN_TX_TYPE, "收/支: 新类型"),
         ]
 
     def test_skips_trailer_note_and_total_rows_but_records_broken_data_rows(
@@ -258,7 +274,7 @@ class TestAlipayDrops:
             ],
             filename="alipay_trailers.csv",
         )
-        res = api.parse_with_report([clean_csv])
+        res = api.parse_with_report([clean_csv], strict=True)
         assert len(res.transactions) == 1
         assert res.dropped_rows == []
 
@@ -270,8 +286,9 @@ class TestAlipayDrops:
             ],
             filename="alipay_broken.csv",
         )
-        res = api.parse_with_report([broken_csv])
-        assert [d.reason for d in res.dropped_rows] == [
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.parse_with_report([broken_csv], strict=True)
+        assert [d.reason for d in exc_info.value.dropped_rows] == [
             DropReason.PARSE_ERROR,
             DropReason.PARSE_ERROR,
         ]
@@ -464,7 +481,7 @@ class TestJDDrops:
             ],
             name="京东交易流水_clean.csv",
         )
-        res = api.parse_with_report([clean_path])
+        res = api.parse_with_report([clean_path], strict=True)
         assert len(res.transactions) == 1
         assert res.dropped_rows == []
 
@@ -475,8 +492,11 @@ class TestJDDrops:
             ],
             name="京东交易流水_broken.csv",
         )
-        res = api.parse_with_report([broken_path])
-        assert [d.reason for d in res.dropped_rows] == [DropReason.PARSE_ERROR]
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.parse_with_report([broken_path], strict=True)
+        assert [d.reason for d in exc_info.value.dropped_rows] == [
+            DropReason.PARSE_ERROR
+        ]
 
 
 class TestABCDebitDrops:
@@ -629,7 +649,7 @@ class TestABCDebitDrops:
             ],
             "detail20300131.xlsx",
         )
-        res = api.parse_with_report([clean_path])
+        res = api.parse_with_report([clean_path], strict=True)
         assert len(res.transactions) == 1
         assert res.dropped_rows == []
 
@@ -639,8 +659,11 @@ class TestABCDebitDrops:
             ],
             "detail20300130.xlsx",
         )
-        res = api.parse_with_report([broken_path])
-        assert [d.reason for d in res.dropped_rows] == [DropReason.PARSE_ERROR]
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.parse_with_report([broken_path], strict=True)
+        assert [d.reason for d in exc_info.value.dropped_rows] == [
+            DropReason.PARSE_ERROR
+        ]
 
 
 class TestApiDroppedRows:
@@ -972,6 +995,120 @@ class TestApiDroppedRows:
         )
         assert [d.source_file for d in kept_all.dropped_rows] == [orig, reissue]
 
+    def test_full_reconcile_strict_raises_without_writing_output_on_error_drops(
+        self, tmp_path: Path
+    ):
+        statement, ledger, config = _setup_alipay_reconcile(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,bad-type-item,未知收支,15.00,余额,交易成功,ORD002,M002,",
+                "2030-01-04 10:00:00,其他,payee-c,c@example.com,bad-amt-item,支出,not-a-num,余额,交易成功,ORD003,M003,",
+                "2030-01-05 10:00:00,其他,payee-d,d@example.com,closed-item,支出,20.00,余额,交易关闭,ORD004,M004,",
+            ],
+        )
+        out_bean = tmp_path / "pending.bean"
+
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.full_reconcile(
+                statement_paths=[statement],
+                ledger_path=ledger,
+                config_path=config,
+                output_path=out_bean,
+                strict=True,
+            )
+
+        exc = exc_info.value
+        assert [d.reason for d in exc.dropped_rows] == [
+            DropReason.UNKNOWN_TX_TYPE,
+            DropReason.PARSE_ERROR,
+        ]
+        assert "bad-type-item" in exc.dropped_rows[0].raw
+        assert "bad-amt-item" in exc.dropped_rows[1].raw
+        assert exc.unreported_providers == []
+        assert not out_bean.exists()
+
+    def test_full_reconcile_strict_allows_non_error_and_ignore_rule_drops(
+        self, tmp_path: Path
+    ):
+        statement, ledger, config = _setup_alipay_mixed_drops(tmp_path)
+        out_bean = tmp_path / "pending.bean"
+
+        result = api.full_reconcile(
+            statement_paths=[statement],
+            ledger_path=ledger,
+            config_path=config,
+            output_path=out_bean,
+            strict=True,
+        )
+        assert [t.description for t in result.processed] == ["keep-item"]
+        assert out_bean.exists()
+        assert "keep-item" in out_bean.read_text(encoding="utf-8")
+
+    def test_parse_with_report_strict_raises_on_error_drops_and_returns_on_deliberate(
+        self, tmp_path: Path
+    ):
+        bad_alipay = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,unknown-item,未知收支,20.00,余额,交易成功,ORD002,M002,",
+                "2030-01-04 10:00:00,其他,payee-c,c@example.com,closed-item,支出,25.00,余额,交易关闭,ORD003,M003,",
+            ],
+            filename="alipay_bad.csv",
+        )
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.parse_with_report([bad_alipay, _UNREPORTED_STATEMENT], strict=True)
+
+        exc = exc_info.value
+        assert [d.reason for d in exc.dropped_rows] == [DropReason.UNKNOWN_TX_TYPE]
+        assert "unknown-item" in exc.dropped_rows[0].raw
+        assert exc.unreported_providers == ["cmb_credit"]
+
+        ok_alipay = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,closed-item,支出,20.00,余额,交易关闭,ORD002,M002,",
+            ],
+            filename="alipay_ok.csv",
+        )
+        ok_result = api.parse_with_report([ok_alipay], strict=True)
+        assert len(ok_result.transactions) == 1
+        assert [d.reason for d in ok_result.dropped_rows] == [DropReason.STATUS_FILTER]
+        assert ok_result.unreported_providers == []
+
+    def test_full_reconcile_strict_ignores_error_drops_in_coverage_discarded_file(
+        self, tmp_path: Path, monkeypatch
+    ):
+        orig, reissue, ledger = self._setup_coverage_drop_provider(
+            tmp_path, monkeypatch, "fake_cov_strict", drop_orig=False
+        )
+        out_bean = tmp_path / "pending.bean"
+
+        result = api.full_reconcile(
+            statement_paths=[orig, reissue],
+            ledger_path=ledger,
+            output_path=out_bean,
+            provider_id="fake_cov_strict",
+            strict=True,
+        )
+        assert result.dropped_rows == []
+        assert out_bean.exists()
+
+        kept_out = tmp_path / "kept.bean"
+        with pytest.raises(api.StrictDropError) as exc_info:
+            api.full_reconcile(
+                statement_paths=[orig, reissue],
+                ledger_path=ledger,
+                output_path=kept_out,
+                provider_id="fake_cov_strict",
+                keep_overlap=True,
+                strict=True,
+            )
+        assert [d.source_file for d in exc_info.value.dropped_rows] == [reissue]
+        assert not kept_out.exists()
+
 
 class TestCliDroppedRows:
     @staticmethod
@@ -1162,3 +1299,265 @@ class TestCliDroppedRows:
         )
         res = self._invoke(["check", str(statement), "-l", str(ledger)])
         assert "Dropped rows" not in res.output
+
+
+class TestCliStrictMode:
+    def test_reconcile_strict_fails_on_error_drops_without_writing_output(
+        self, tmp_path: Path
+    ):
+        statement, ledger, config = _setup_alipay_reconcile(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,unknown-item,未知收支,15.00,余额,交易成功,ORD002,M002,",
+                "2030-01-04 10:00:00,其他,payee-c,c@example.com,bad-amt-item,支出,bad-amt,余额,交易成功,ORD003,M003,",
+                "2030-01-05 10:00:00,其他,payee-d,d@example.com,closed-item,支出,20.00,余额,交易关闭,ORD004,M004,",
+            ],
+        )
+        new_out = tmp_path / "new.bean"
+        existing_out = tmp_path / "existing.bean"
+        existing_out.write_text("; untouched\n", encoding="utf-8")
+
+        res = _run_cli(
+            [
+                "reconcile",
+                str(statement),
+                "-l",
+                str(ledger),
+                "-c",
+                str(config),
+                "-o",
+                str(new_out),
+                "--strict",
+            ]
+        )
+        assert res.exit_code != 0
+        assert not new_out.exists()
+        assert "[unknown_tx_type]" in res.stderr
+        assert "unknown-item" in res.stderr
+        assert "[parse_error]" in res.stderr
+        assert "bad-amt-item" in res.stderr
+        assert "closed-item" not in res.stderr
+        assert "Output written to:" not in res.output
+
+        existing_res = _run_cli(
+            [
+                "reconcile",
+                str(statement),
+                "-l",
+                str(ledger),
+                "-c",
+                str(config),
+                "-o",
+                str(existing_out),
+                "--strict",
+                "--quiet",
+            ]
+        )
+        assert existing_res.exit_code != 0
+        assert existing_out.read_text(encoding="utf-8") == "; untouched\n"
+        assert "unknown-item" in existing_res.stderr
+
+        default_res = _run_cli(
+            [
+                "reconcile",
+                str(statement),
+                "-l",
+                str(ledger),
+                "-c",
+                str(config),
+                "-o",
+                str(new_out),
+            ]
+        )
+        assert default_res.exit_code == 0, default_res.output
+        assert new_out.exists()
+        assert "keep-item" in new_out.read_text(encoding="utf-8")
+        assert "unknown_tx_type: 1" in default_res.output
+
+    def test_reconcile_strict_succeeds_with_only_ignore_rule_and_deliberate_drops(
+        self, tmp_path: Path
+    ):
+        statement, ledger, config = _setup_alipay_mixed_drops(tmp_path)
+        out_bean = tmp_path / "pending.bean"
+
+        res = _run_cli(
+            [
+                "reconcile",
+                str(statement),
+                "-l",
+                str(ledger),
+                "-c",
+                str(config),
+                "-o",
+                str(out_bean),
+                "--strict",
+            ]
+        )
+        assert res.exit_code == 0, res.output
+        assert out_bean.exists()
+        assert "keep-item" in out_bean.read_text(encoding="utf-8")
+        assert "ignore_rule: 1" in res.output
+
+    def test_parse_strict_fails_without_writing_output_and_allows_deliberate_drops(
+        self, tmp_path: Path
+    ):
+        bad_statement = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,unknown-item,未知收支,20.00,余额,交易成功,ORD002,M002,",
+                "2030-01-04 10:00:00,其他,payee-c,c@example.com,bad-amt-item,支出,bad-amt,余额,交易成功,ORD003,M003,",
+            ],
+            filename="alipay_bad.csv",
+        )
+        out_json = tmp_path / "parsed.json"
+        existing_csv = tmp_path / "existing.csv"
+        existing_csv.write_text("keep\n", encoding="utf-8")
+
+        file_res = _run_cli(
+            [
+                "parse",
+                str(bad_statement),
+                "-f",
+                "json",
+                "-o",
+                str(out_json),
+                "--strict",
+            ]
+        )
+        assert file_res.exit_code != 0
+        assert not out_json.exists()
+        assert "[unknown_tx_type]" in file_res.stderr
+        assert "unknown-item" in file_res.stderr
+        assert "[parse_error]" in file_res.stderr
+        assert "bad-amt-item" in file_res.stderr
+
+        csv_res = _run_cli(
+            [
+                "parse",
+                str(bad_statement),
+                "-f",
+                "csv",
+                "-o",
+                str(existing_csv),
+                "--strict",
+            ]
+        )
+        assert csv_res.exit_code != 0
+        assert existing_csv.read_text(encoding="utf-8") == "keep\n"
+
+        stdout_res = _run_cli(["parse", str(bad_statement), "-f", "json", "--strict"])
+        assert stdout_res.exit_code != 0
+        assert stdout_res.stdout == ""
+        assert "unknown-item" in stdout_res.stderr
+
+        default_res = _run_cli(
+            ["parse", str(bad_statement), "-f", "json", "-o", str(out_json)]
+        )
+        assert default_res.exit_code == 0, default_res.output
+        assert out_json.exists()
+
+        ok_statement = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,closed-item,支出,20.00,余额,交易关闭,ORD002,M002,",
+            ],
+            filename="alipay_ok.csv",
+        )
+        ok_res = _run_cli(["parse", str(ok_statement), "--strict"])
+        assert ok_res.exit_code == 0, ok_res.output
+        assert "status_filter: 1" in ok_res.output
+
+    def test_check_strict_fails_on_error_drops_and_allows_deliberate_drops(
+        self, tmp_path: Path
+    ):
+        bad_statement, ledger, _config = _setup_alipay_reconcile(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,unknown-item,未知收支,20.00,余额,交易成功,ORD002,M002,",
+                "2030-01-04 10:00:00,其他,payee-c,c@example.com,bad-amt-item,支出,bad-amt,余额,交易成功,ORD003,M003,",
+            ],
+        )
+
+        strict_res = _run_cli(
+            ["check", str(bad_statement), "-l", str(ledger), "--strict"]
+        )
+        assert strict_res.exit_code != 0
+        assert "[unknown_tx_type]" in strict_res.stderr
+        assert "unknown-item" in strict_res.stderr
+        assert "[parse_error]" in strict_res.stderr
+        assert "bad-amt-item" in strict_res.stderr
+
+        default_res = _run_cli(["check", str(bad_statement), "-l", str(ledger)])
+        assert default_res.exit_code == 0, default_res.output
+        assert "unknown_tx_type: 1" in default_res.output
+
+        ok_statement = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-02 10:00:00,餐饮美食,payee-a,a@example.com,keep-item,支出,10.00,余额,交易成功,ORD001,M001,",
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,closed-item,支出,20.00,余额,交易关闭,ORD002,M002,",
+            ],
+            filename="alipay_ok.csv",
+        )
+        ok_res = _run_cli(["check", str(ok_statement), "-l", str(ledger), "--strict"])
+        assert ok_res.exit_code == 0, ok_res.output
+        assert "status_filter: 1" in ok_res.output
+
+    def test_strict_notes_unreported_providers_on_pass_and_fail(self, tmp_path: Path):
+        bad_alipay = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-01-03 10:00:00,其他,payee-b,b@example.com,unknown-item,未知收支,20.00,余额,交易成功,ORD002,M002,",
+            ],
+        )
+        ledger = tmp_path / "main.bean"
+        ledger.write_text(
+            "1900-01-01 open Liabilities:CreditCard:CMB\n1900-01-01 open Assets:Alipay\n",
+            encoding="utf-8",
+        )
+
+        pass_res = _run_cli(
+            [
+                "reconcile",
+                str(_UNREPORTED_STATEMENT),
+                "-l",
+                str(ledger),
+                "--dry-run",
+                "--strict",
+            ]
+        )
+        assert pass_res.exit_code == 0, pass_res.output
+        assert "parse-stage drop reporting not implemented for: cmb_credit" in (
+            pass_res.output
+        )
+
+        fail_res = _run_cli(
+            [
+                "reconcile",
+                str(bad_alipay),
+                str(_UNREPORTED_STATEMENT),
+                "-l",
+                str(ledger),
+                "--dry-run",
+                "--strict",
+            ]
+        )
+        assert fail_res.exit_code != 0
+        assert "unknown-item" in fail_res.stderr
+        assert "parse-stage drop reporting not implemented for: cmb_credit" in (
+            fail_res.stderr
+        )
+
+    def test_help_documents_strict_and_provider_coverage_limit(self):
+        for cmd in ("reconcile", "parse", "check"):
+            res = _run_cli([cmd, "--help"])
+            assert res.exit_code == 0, res.output
+            normalized = " ".join(res.output.split())
+            assert "--strict" in normalized
+            assert "whole files" in normalized
+            assert "--date-range" in normalized
+            assert "providers with drop reporting" in normalized

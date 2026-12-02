@@ -124,8 +124,8 @@ class BaseProvider(ABC):
     # ranks below every listed one.
     coverage_priority: tuple[str, ...] = ()
 
-    # Providers left False are listed as unreported in drop summaries, since
-    # their silent drops cannot be counted.
+    # Providers left False are listed as unreported in drop summaries and
+    # cannot be vouched for by --strict.
     reports_drops: bool = False
 
     # Refund-pair identification for ignore_refund_pairs. A provider opts in by
