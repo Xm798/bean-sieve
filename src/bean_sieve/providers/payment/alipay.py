@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import logging
 import re
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -14,7 +16,12 @@ from ...core.metadata_keys import REBATE_TOPUP_MATCH
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
 from ...core.types import DropReason, ReconcileContext, Transaction
 from .. import register_provider
-from .._tabular import find_csv_header_line, looks_like_date
+from .._tabular import (
+    find_csv_header_line,
+    header_columns,
+    looks_like_date,
+    read_text_lines,
+)
 from ..base import BaseProvider
 from ._utils import extract_card_last4
 
@@ -32,7 +39,23 @@ class AlipayTxType(StrEnum):
 
 # The column header row; the preamble above it varies in length across exports.
 ALIPAY_HEADER_CELL = "交易时间"
+# The web export (支付宝网页版 交易记录下载) starts with its header row.
+WEB_HEADER_CELL = "交易号"
+WEB_CREATED, WEB_PAID = "交易创建时间", "付款时间"
+WEB_REQUIRED_COLUMNS = (
+    WEB_HEADER_CELL,
+    WEB_CREATED,
+    WEB_PAID,
+    "交易对方",
+    "商品名称",
+    "金额（元）",
+    "收/支",
+    "交易状态",
+)
+APP_COLUMN_COUNT = 10
 _CLOSED_STATUSES = ("交易关闭", "已关闭")
+# An attempt that moved no money, such as a 花呗自动还款 the card could not fund.
+_FAILED_STATUSES = ("还款失败",)
 
 
 def _refund_original_order_id(order_id: str) -> str | None:
@@ -46,6 +69,107 @@ def _refund_original_order_id(order_id: str) -> str | None:
     """
     original = re.split(r"[*_]", order_id, maxsplit=1)[0]
     return original if original and original != order_id else None
+
+
+@dataclass(frozen=True)
+class _Row:
+    """One statement row with the fields of the app export's columns."""
+
+    time: str
+    category: str
+    peer: str
+    peer_account: str
+    item: str
+    tx_type: str
+    amount: str
+    method: str
+    status: str
+    order_id: str
+    merchant_id: str
+    remarks: str
+    fee: str = ""
+    extra: dict[str, str] = field(default_factory=dict)
+
+
+# (line number, row or None when it has too few columns, raw line)
+_RawRows = Iterator[tuple[int, _Row | None, str]]
+
+
+def _app_rows(lines: Sequence[str], header_idx: int) -> _RawRows:
+    reader = csv.reader(lines[header_idx + 1 :])
+    for line_num, row in enumerate(reader, start=header_idx + 2):
+        if not row or not looks_like_date(row[0]):
+            continue
+        if len(row) < APP_COLUMN_COUNT:
+            yield line_num, None, ",".join(row)
+            continue
+        cells = [cell.strip() for cell in row] + [""] * 2
+        time, category, peer, peer_account, item, tx_type, amount, method = cells[:8]
+        status, order_id, merchant_id, remarks = cells[8:12]
+        yield (
+            line_num,
+            _Row(
+                time=time,
+                category=category,
+                peer=peer,
+                peer_account=peer_account,
+                item=item,
+                tx_type=tx_type,
+                amount=amount,
+                method=method,
+                status=status,
+                order_id=order_id,
+                merchant_id=merchant_id,
+                remarks=remarks,
+            ),
+            ",".join(row),
+        )
+
+
+def _web_rows(lines: Sequence[str], header_idx: int) -> _RawRows:
+    """Read the web export, which lacks the category, counterparty account
+    and payment method columns and adds a service fee and fund status."""
+    header = next(csv.reader([lines[header_idx].lstrip("\ufeff")]))
+    cols = header_columns(header, WEB_REQUIRED_COLUMNS)
+    if cols is None:
+        raise ValueError(f"Web export header lacks one of {WEB_REQUIRED_COLUMNS}")
+    reader = csv.reader(lines[header_idx + 1 :])
+    for line_num, row in enumerate(reader, start=header_idx + 2):
+        if not any(cell.strip() for cell in row):
+            continue
+        if len(row) < len(header):
+            yield line_num, None, ",".join(row)
+            continue
+
+        def cell(name: str, row: list[str] = row) -> str:
+            idx = cols.get(name)
+            return row[idx].strip() if idx is not None else ""
+
+        yield (
+            line_num,
+            _Row(
+                # Booked when paid; an unpaid order only has its creation time.
+                time=cell(WEB_PAID) or cell(WEB_CREATED),
+                category="",
+                peer=cell("交易对方"),
+                peer_account="",
+                item=cell("商品名称"),
+                tx_type=cell("收/支"),
+                amount=cell("金额（元）"),
+                method="",
+                status=cell("交易状态"),
+                order_id=cell(WEB_HEADER_CELL),
+                merchant_id=cell("商家订单号"),
+                remarks=cell("备注"),
+                fee=cell("服务费（元）"),
+                extra={
+                    "trade_type": cell("类型"),
+                    "trade_source": cell("交易来源地"),
+                    "fund_status": cell("资金状态"),
+                },
+            ),
+            ",".join(row),
+        )
 
 
 # 起始时间：[2025-01-01 00:00:00]    终止时间：[2025-01-31 23:59:59]
@@ -78,13 +202,20 @@ class AlipayProvider(BaseProvider):
       9: 交易订单号 (Order ID)
       10: 商家订单号 (Merchant order ID)
       11: 备注 (Remarks)
+
+    The older web export is a UTF-8 CSV whose first row is its header, read
+    by column name (see ``_web_rows``).
     """
 
     provider_id = "alipay"
     provider_name = "支付宝"
     supported_formats = [".csv"]
     filename_keywords = ["支付宝", "alipay"]
-    content_keywords = ["支付宝交易记录明细", "支付宝（中国）"]
+    content_keywords = [
+        "支付宝交易记录明细",
+        "支付宝（中国）",
+        "交易号,商家订单号,交易创建时间",
+    ]
     reports_drops = True
 
     def is_refund(self, tx: Transaction) -> bool:
@@ -110,48 +241,48 @@ class AlipayProvider(BaseProvider):
         self._reset_drops()
         parsed_rows: list[tuple[Transaction, str]] = []
 
-        with open(file_path, encoding="gbk", newline="") as f:
-            content = f.read()
+        lines = "".join(read_text_lines(file_path)).splitlines()
+        if (header_idx := find_csv_header_line(lines, ALIPAY_HEADER_CELL)) is not None:
+            statement_period = self._extract_statement_period(
+                "\n".join(lines[:header_idx])
+            )
+            rows = _app_rows(lines, header_idx)
+        elif (header_idx := find_csv_header_line(lines, WEB_HEADER_CELL)) is not None:
+            # The web export prints no period; rows give each card its span.
+            statement_period = None
+            rows = _web_rows(lines, header_idx)
+        else:
+            raise ValueError(
+                f"No {ALIPAY_HEADER_CELL} or {WEB_HEADER_CELL} header row in {file_path}"
+            )
 
-        lines = content.splitlines()
-        header_idx = find_csv_header_line(lines, ALIPAY_HEADER_CELL)
-        if header_idx is None:
-            raise ValueError(f"No {ALIPAY_HEADER_CELL} header row in {file_path}")
-
-        statement_period = self._extract_statement_period("\n".join(lines[:header_idx]))
-
-        reader = csv.reader(lines[header_idx + 1 :])
-
-        for line_num, row in enumerate(reader, start=header_idx + 2):
-            if not row or not looks_like_date(row[0]):
-                continue
-
-            if len(row) < 10:
+        for line_num, row, raw in rows:
+            if row is None:
                 self._record_drop(
                     DropReason.PARSE_ERROR,
-                    raw=",".join(row),
+                    raw=raw,
                     source_file=file_path,
                     source_line=line_num,
-                    detail=f"too few columns ({len(row)})",
+                    detail=f"too few columns ({raw.count(',') + 1})",
                 )
                 continue
 
             try:
-                txn = self._parse_row(row, file_path, line_num, statement_period)
+                txn = self._parse_row(row, raw, file_path, line_num, statement_period)
                 if txn:
-                    raw = (
-                        ",".join(row)
+                    kept_raw = (
+                        raw
                         if txn.metadata.get("status", "") in _CLOSED_STATUSES
                         else ""
                     )
-                    parsed_rows.append((txn, raw))
+                    parsed_rows.append((txn, kept_raw))
             except Exception as e:
                 logger.warning(
                     "Failed to parse line %s in %s: %s", line_num, file_path, e
                 )
                 self._record_drop(
                     DropReason.PARSE_ERROR,
-                    raw=",".join(row),
+                    raw=raw,
                     source_file=file_path,
                     source_line=line_num,
                     detail=str(e),
@@ -162,34 +293,23 @@ class AlipayProvider(BaseProvider):
 
     def _parse_row(
         self,
-        row: list[str],
+        row: _Row,
+        raw: str,
         file_path: Path,
         line_num: int,
         statement_period: tuple[date, date] | None = None,
     ) -> Transaction | None:
-        cells = [field.strip() for field in row]
+        method, *method_extras = (part.strip() for part in row.method.split("&"))
+        status = row.status
 
-        tx_time_str = cells[0]
-        category = cells[1]
-        peer = cells[2]
-        peer_account = cells[3]
-        item_name = cells[4]
-        tx_type_str = cells[5]
-        amount_str = cells[6]
-        method, *method_extras = (part.strip() for part in cells[7].split("&"))
-        status = cells[8]
-        order_id = cells[9] if len(cells) > 9 else ""
-        merchant_id = cells[10] if len(cells) > 10 else ""
-        remarks = cells[11] if len(cells) > 11 else ""
-
-        tx_type = self._get_tx_type(tx_type_str)
+        tx_type = self._get_tx_type(row.tx_type)
         if tx_type is None:
             self._record_drop(
                 DropReason.UNKNOWN_TX_TYPE,
-                raw=",".join(row),
+                raw=raw,
                 source_file=file_path,
                 source_line=line_num,
-                detail=f"收/支: {tx_type_str}",
+                detail=f"收/支: {row.tx_type}",
             )
             return None
         if tx_type == AlipayTxType.EMPTY:
@@ -199,45 +319,61 @@ class AlipayProvider(BaseProvider):
                 reason, detail = DropReason.TYPE_FILTER, "收/支为空"
             self._record_drop(
                 reason,
-                raw=",".join(row),
+                raw=raw,
                 source_file=file_path,
                 source_line=line_num,
                 detail=detail,
             )
             return None
 
-        tx_datetime = datetime.strptime(tx_time_str, "%Y-%m-%d %H:%M:%S")
+        if status in _FAILED_STATUSES:
+            self._record_drop(
+                DropReason.STATUS_FILTER,
+                raw=raw,
+                source_file=file_path,
+                source_line=line_num,
+                detail=status,
+            )
+            return None
 
-        amount = Decimal(amount_str)
+        tx_datetime = datetime.strptime(row.time, "%Y-%m-%d %H:%M:%S")
+
+        amount = Decimal(row.amount)
         if amount == 0:
             self._record_drop(
                 DropReason.ZERO_AMOUNT,
-                raw=",".join(row),
+                raw=raw,
                 source_file=file_path,
                 source_line=line_num,
                 detail="amount is 0",
             )
             return None
 
-        # Expenses are positive, income negative.
-        if tx_type == AlipayTxType.INCOME and amount > 0:
-            amount = -amount
+        fee = Decimal(row.fee) if row.fee else Decimal(0)
+        if tx_type == AlipayTxType.INCOME:
+            # Expenses are positive, income negative.
+            amount = -abs(amount)
+        elif fee:
+            # The fee is charged on top: the payee gets the printed amount and
+            # the balance pays both, so the gross outflow is amount + fee.
+            amount += fee
 
-        description = item_name if item_name else category
+        description = row.item if row.item else row.category
 
         metadata: dict[str, object] = {
-            "category": category,
-            "peer_account": peer_account,
+            "category": row.category,
+            "peer_account": row.peer_account,
             "method": method,
             "status": status,
-            "merchant_id": merchant_id,
-            "tx_type": tx_type_str,
-            "remarks": remarks,
+            "merchant_id": row.merchant_id,
+            "tx_type": row.tx_type,
+            "remarks": row.remarks,
+            **row.extra,
         }
         # A purchase paid with "card&红包" reports the net card charge, but a
         # credit repayment reports the gross amount the card was credited with,
         # which the ledger splits into the funding posting and an Income:Rebate posting.
-        if category == "信用借还" and any(
+        if row.category == "信用借还" and any(
             REBATE_METHOD_REGEX.search(extra) for extra in method_extras
         ):
             metadata[REBATE_TOPUP_MATCH] = True
@@ -248,13 +384,14 @@ class AlipayProvider(BaseProvider):
             amount=amount,
             currency="CNY",
             description=description,
-            payee=peer,
-            order_id=order_id,
+            payee=row.peer,
+            order_id=row.order_id,
             card_last4=self._extract_card_last4(method),
             provider=self.provider_id,
             source_file=file_path,
             source_line=line_num,
             statement_period=statement_period,
+            fee=fee if fee and tx_type != AlipayTxType.INCOME else None,
             metadata=metadata,
         )
 

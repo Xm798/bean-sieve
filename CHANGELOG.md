@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### 新增
 
+- 支付宝：解析网页版导出的 UTF-8 交易记录 CSV
 - CLI 与 API：`reconcile`/`parse`/`check` 新增 `--strict`，出现未知交易类型或解析失败的行时报错退出
 - CLI：汇总中按原因显示被丢弃的行，`--verbose` 逐行列出
 - 民生银行借记卡 Provider（`cmbc_debit`）：解析个人账户对账单 PDF

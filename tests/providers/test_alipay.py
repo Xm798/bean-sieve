@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bean_sieve.core.metadata_keys import REBATE_TOPUP_MATCH
-from bean_sieve.providers import get_provider
+from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.payment.alipay import AlipayProvider
 from tests.helpers import alipay_preamble, write_alipay_csv
 
@@ -577,3 +577,133 @@ class TestPreReconcileMerge:
         t1 = _same_second(source_file=Path("a.csv"))
         t2 = _same_second(source_file=Path("b.csv"))
         assert len(self._run([t1, t2])) == 2
+
+
+WEB_HEADER = (
+    "交易号,商家订单号,交易创建时间,付款时间,最近修改时间,交易来源地,类型,"
+    "交易对方,商品名称,金额（元）,收/支,交易状态,服务费（元）,成功退款（元）,"
+    "备注,资金状态"
+)
+
+
+def _write_web_csv(tmp_path: Path, rows: list[str], name: str = "web.csv") -> Path:
+    path = tmp_path / name
+    path.write_text("\n".join([WEB_HEADER, *rows]) + "\n", encoding="utf-8-sig")
+    return path
+
+
+class TestAlipayWebExport:
+    def test_parses_web_row(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0001,M0001,2030-01-02 08:00:00,2030-01-02 08:01:00,"
+                "2030-01-03 09:00:00,淘宝,支付宝担保交易,shop-a,item-a,"
+                "20.00,支出,交易成功,0.00,0.00,note-a,已支出",
+            ],
+        )
+
+        (txn,) = AlipayProvider().parse(path)
+
+        assert txn.date == date(2030, 1, 2)
+        assert txn.time == time(8, 1)
+        assert txn.amount == Decimal("20.00")
+        assert txn.fee is None
+        assert txn.payee == "shop-a"
+        assert txn.description == "item-a"
+        assert txn.order_id == "W0001"
+        assert txn.card_last4 is None
+        assert txn.statement_period is None
+        assert txn.metadata["merchant_id"] == "M0001"
+        assert txn.metadata["remarks"] == "note-a"
+        assert txn.metadata["trade_type"] == "支付宝担保交易"
+        assert txn.metadata["trade_source"] == "淘宝"
+        assert txn.metadata["fund_status"] == "已支出"
+
+    def test_unpaid_row_uses_creation_time(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0002,,2030-01-04 10:00:00,,2030-01-04 11:00:00,支付宝网站,"
+                "即时到账交易,peer-b,item-b,30.00,收入,交易成功,0.00,0.00,,已收入",
+            ],
+        )
+
+        (txn,) = AlipayProvider().parse(path)
+
+        assert (txn.date, txn.time) == (date(2030, 1, 4), time(10, 0))
+        assert txn.amount == Decimal("-30.00")
+
+    def test_service_fee_adds_to_outflow(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0003,,2030-01-05 10:00:00,2030-01-05 10:00:00,"
+                "2030-01-05 10:00:00,支付宝网站,即时到账交易,bank-c,提现-快速提现,"
+                "100.00,不计收支,交易成功,1.00,0.00,,资金转移",
+            ],
+        )
+
+        (txn,) = AlipayProvider().parse(path)
+
+        assert txn.amount == Decimal("101.00")
+        assert txn.fee == Decimal("1.00")
+
+    def test_closed_order_without_refund_is_dropped(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0004,,2030-01-06 10:00:00,,2030-01-06 12:00:00,淘宝,"
+                "支付宝担保交易,shop-d,item-d,40.00,不计收支,交易关闭,0.00,0.00,,",
+            ],
+        )
+
+        provider = AlipayProvider()
+
+        assert provider.parse(path) == []
+        assert [d.reason.value for d in provider.dropped_rows] == ["status_filter"]
+
+    def test_refund_links_original_order(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0005,,2030-01-07 10:00:00,2030-01-07 10:00:00,2030-01-08 10:00:00,"
+                "淘宝,支付宝担保交易,shop-e,item-e,50.00,支出,交易关闭,0.00,50.00,,已支出",
+                "W0005_R1,,2030-01-08 10:00:00,2030-01-08 10:00:00,"
+                "2030-01-08 10:00:00,淘宝,支付宝担保交易,shop-e,退款-item-e,"
+                "50.00,不计收支,退款成功,0.00,0.00,,已收入",
+            ],
+        )
+
+        purchase, refund = AlipayProvider().parse(path)
+
+        assert purchase.links == ["W0005"]
+        assert refund.links == ["W0005"]
+
+    def test_detected_by_content(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0006,,2030-01-09 10:00:00,2030-01-09 10:00:00,2030-01-09 10:00:00,"
+                "淘宝,即时到账交易,shop-f,item-f,10.00,支出,交易成功,0.00,0.00,,已支出",
+            ],
+            name="records.csv",
+        )
+
+        detected = auto_detect_provider(path)
+        assert detected is not None
+        assert detected.provider_id == "alipay"
+
+    def test_failed_repayment_is_dropped(self, tmp_path):
+        path = _write_web_csv(
+            tmp_path,
+            [
+                "W0007,,2030-01-10 10:00:00,,2030-01-10 10:00:00,支付宝网站,"
+                "即时到账交易,花呗,花呗自动还款,60.00,不计收支,还款失败,0.00,0.00,,",
+            ],
+        )
+
+        provider = AlipayProvider()
+
+        assert provider.parse(path) == []
+        assert [d.detail for d in provider.dropped_rows] == ["还款失败"]
