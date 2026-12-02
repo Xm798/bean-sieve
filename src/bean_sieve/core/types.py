@@ -25,6 +25,32 @@ class MatchSource(StrEnum):
     FIXME = "fixme"
 
 
+class DropReason(StrEnum):
+    UNKNOWN_TX_TYPE = "unknown_tx_type"
+    PARSE_ERROR = "parse_error"
+    STATUS_FILTER = "status_filter"
+    ZERO_AMOUNT = "zero_amount"
+    TYPE_FILTER = "type_filter"
+    IGNORE_RULE = "ignore_rule"
+
+    @property
+    def is_error(self) -> bool:
+        """True for unexpected parse or type drops rather than deliberate filters."""
+        return self in (DropReason.UNKNOWN_TX_TYPE, DropReason.PARSE_ERROR)
+
+
+class DroppedRow(BaseModel):
+    reason: DropReason
+    raw: str
+    provider: str = ""
+    source_file: Path | None = None
+    source_line: int | None = None
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return self.model_dump(mode="json")
+
+
 class Transaction(BaseModel):
     """One statement row; `amount` is positive for an outflow (expense) and
     negative for an inflow (income)."""
@@ -134,6 +160,12 @@ class Transaction(BaseModel):
         return cls.model_validate(data)
 
 
+class ParseResult(BaseModel):
+    transactions: list[Transaction] = Field(default_factory=list)
+    dropped_rows: list[DroppedRow] = Field(default_factory=list)
+    unreported_providers: list[str] = Field(default_factory=list)
+
+
 class MetaDiagnostic(BaseModel):
     """Posting metadata diagnostic emitted during reconciliation."""
 
@@ -207,6 +239,8 @@ class ReconcileResult(BaseModel):
     # every file (--keep-overlap). Checked by type only: a schema built from
     # the dataclass fields would need the Transaction forward reference there.
     coverage: InstanceOf[CoverageSelection] | None = None
+    dropped_rows: list[DroppedRow] = Field(default_factory=list)
+    unreported_providers: list[str] = Field(default_factory=list)
 
     @computed_field
     @property

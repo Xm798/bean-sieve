@@ -42,6 +42,14 @@ def parse_stamp(value: str, fmt: str) -> datetime | None:
         return None
 
 
+_DATE_LIKE_RE = re.compile(r"^\d{4}(?:[-/.年]|\d{4}(?:\D|$))")
+
+
+def looks_like_date(value: str) -> bool:
+    """Whether a leading cell begins with a year-first date prefix."""
+    return bool(_DATE_LIKE_RE.match(value.strip()))
+
+
 def normalize_cell_str(value: object) -> str:
     """Convert an xlrd cell value to text.
 

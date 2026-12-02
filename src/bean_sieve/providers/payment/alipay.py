@@ -12,9 +12,9 @@ from pathlib import Path
 
 from ...core.metadata_keys import REBATE_TOPUP_MATCH
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
-from ...core.types import ReconcileContext, Transaction
+from ...core.types import DropReason, ReconcileContext, Transaction
 from .. import register_provider
-from .._tabular import find_csv_header_line
+from .._tabular import find_csv_header_line, looks_like_date
 from ..base import BaseProvider
 from ._utils import extract_card_last4
 
@@ -85,6 +85,7 @@ class AlipayProvider(BaseProvider):
     supported_formats = [".csv"]
     filename_keywords = ["支付宝", "alipay"]
     content_keywords = ["支付宝交易记录明细", "支付宝（中国）"]
+    reports_drops = True
 
     def is_refund(self, tx: Transaction) -> bool:
         return tx.is_income and tx.metadata.get("status") == "退款成功"
@@ -106,7 +107,8 @@ class AlipayProvider(BaseProvider):
         return None
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        transactions = []
+        self._reset_drops()
+        parsed_rows: list[tuple[Transaction, str]] = []
 
         with open(file_path, encoding="gbk", newline="") as f:
             content = f.read()
@@ -121,20 +123,42 @@ class AlipayProvider(BaseProvider):
         reader = csv.reader(lines[header_idx + 1 :])
 
         for line_num, row in enumerate(reader, start=header_idx + 2):
-            if not row or len(row) < 10:
+            if not row or not looks_like_date(row[0]):
+                continue
+
+            if len(row) < 10:
+                self._record_drop(
+                    DropReason.PARSE_ERROR,
+                    raw=",".join(row),
+                    source_file=file_path,
+                    source_line=line_num,
+                    detail=f"too few columns ({len(row)})",
+                )
                 continue
 
             try:
                 txn = self._parse_row(row, file_path, line_num, statement_period)
                 if txn:
-                    transactions.append(txn)
+                    raw = (
+                        ",".join(row)
+                        if txn.metadata.get("status", "") in _CLOSED_STATUSES
+                        else ""
+                    )
+                    parsed_rows.append((txn, raw))
             except Exception as e:
                 logger.warning(
                     "Failed to parse line %s in %s: %s", line_num, file_path, e
                 )
+                self._record_drop(
+                    DropReason.PARSE_ERROR,
+                    raw=",".join(row),
+                    source_file=file_path,
+                    source_line=line_num,
+                    detail=str(e),
+                )
                 continue
 
-        return self._post_process(transactions)
+        return self._post_process(parsed_rows)
 
     def _parse_row(
         self,
@@ -143,28 +167,57 @@ class AlipayProvider(BaseProvider):
         line_num: int,
         statement_period: tuple[date, date] | None = None,
     ) -> Transaction | None:
-        row = [field.strip() for field in row]
+        cells = [field.strip() for field in row]
 
-        tx_time_str = row[0]
-        category = row[1]
-        peer = row[2]
-        peer_account = row[3]
-        item_name = row[4]
-        tx_type_str = row[5]
-        amount_str = row[6]
-        method, *method_extras = (part.strip() for part in row[7].split("&"))
-        status = row[8]
-        order_id = row[9].strip() if len(row) > 9 else ""
-        merchant_id = row[10].strip() if len(row) > 10 else ""
-        remarks = row[11].strip() if len(row) > 11 else ""
+        tx_time_str = cells[0]
+        category = cells[1]
+        peer = cells[2]
+        peer_account = cells[3]
+        item_name = cells[4]
+        tx_type_str = cells[5]
+        amount_str = cells[6]
+        method, *method_extras = (part.strip() for part in cells[7].split("&"))
+        status = cells[8]
+        order_id = cells[9] if len(cells) > 9 else ""
+        merchant_id = cells[10] if len(cells) > 10 else ""
+        remarks = cells[11] if len(cells) > 11 else ""
 
         tx_type = self._get_tx_type(tx_type_str)
+        if tx_type is None:
+            self._record_drop(
+                DropReason.UNKNOWN_TX_TYPE,
+                raw=",".join(row),
+                source_file=file_path,
+                source_line=line_num,
+                detail=f"收/支: {tx_type_str}",
+            )
+            return None
         if tx_type == AlipayTxType.EMPTY:
+            if status in _CLOSED_STATUSES:
+                reason, detail = DropReason.STATUS_FILTER, status
+            else:
+                reason, detail = DropReason.TYPE_FILTER, "收/支为空"
+            self._record_drop(
+                reason,
+                raw=",".join(row),
+                source_file=file_path,
+                source_line=line_num,
+                detail=detail,
+            )
             return None
 
         tx_datetime = datetime.strptime(tx_time_str, "%Y-%m-%d %H:%M:%S")
 
         amount = Decimal(amount_str)
+        if amount == 0:
+            self._record_drop(
+                DropReason.ZERO_AMOUNT,
+                raw=",".join(row),
+                source_file=file_path,
+                source_line=line_num,
+                detail="amount is 0",
+            )
+            return None
 
         # Expenses are positive, income negative.
         if tx_type == AlipayTxType.INCOME and amount > 0:
@@ -207,12 +260,11 @@ class AlipayProvider(BaseProvider):
 
     _extract_card_last4 = staticmethod(extract_card_last4)
 
-    def _get_tx_type(self, tx_type_str: str) -> AlipayTxType:
-        tx_type_str = tx_type_str.strip()
+    def _get_tx_type(self, tx_type_str: str) -> AlipayTxType | None:
         try:
-            return AlipayTxType(tx_type_str)
+            return AlipayTxType(tx_type_str.strip())
         except ValueError:
-            return AlipayTxType.EMPTY
+            return None
 
     def _extract_statement_period(self, header_text: str) -> tuple[date, date] | None:
         match = STATEMENT_PERIOD_REGEX.search(header_text)
@@ -222,15 +274,16 @@ class AlipayProvider(BaseProvider):
             return (start_date, end_date)
         return None
 
-    def _post_process(self, transactions: list[Transaction]) -> list[Transaction]:
+    def _post_process(
+        self,
+        parsed_rows: list[tuple[Transaction, str]],
+    ) -> list[Transaction]:
         """
-        Drop zero-amount rows (e.g. 碰一下立减) and closed orders without a refund,
-        and link each refund and its original order with ^<original order ID>.
+        Drop closed orders without a refund and link each refund and its
+        original order with ^<original order ID>.
         """
-        filtered = [txn for txn in transactions if txn.amount != 0]
-
         refunded_order_ids: set[str] = set()
-        for txn in filtered:
+        for txn, _ in parsed_rows:
             status = txn.metadata.get("status", "")
             if status == "退款成功" and txn.order_id:
                 original_id = _refund_original_order_id(txn.order_id)
@@ -238,13 +291,20 @@ class AlipayProvider(BaseProvider):
                     refunded_order_ids.add(original_id)
 
         result = []
-        for txn in filtered:
+        for txn, raw in parsed_rows:
             status = txn.metadata.get("status", "")
 
             # A closed order without a refund row never settled, whatever its
             # 收/支 (e.g. a 闲鱼 收入 order cancelled before completion); one with a
             # refund moved money and is kept so the linked pair nets to zero.
             if status in _CLOSED_STATUSES and txn.order_id not in refunded_order_ids:
+                self._record_drop(
+                    DropReason.STATUS_FILTER,
+                    raw=raw,
+                    source_file=txn.source_file,
+                    source_line=txn.source_line,
+                    detail=str(status),
+                )
                 continue
 
             if txn.order_id:

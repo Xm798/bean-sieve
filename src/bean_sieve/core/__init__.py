@@ -6,8 +6,11 @@ from .rules import RulesEngine, apply_rules
 from .sieve import Sieve, SieveConfig, create_sieve
 from .suggest import SuggestedRule, suggest_rules
 from .types import (
+    DroppedRow,
+    DropReason,
     MatchResult,
     MatchSource,
+    ParseResult,
     ReconcileContext,
     ReconcileResult,
     Transaction,
@@ -15,6 +18,9 @@ from .types import (
 
 __all__ = [
     "Transaction",
+    "DropReason",
+    "DroppedRow",
+    "ParseResult",
     "MatchResult",
     "ReconcileResult",
     "ReconcileContext",

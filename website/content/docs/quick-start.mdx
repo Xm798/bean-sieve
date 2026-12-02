@@ -56,6 +56,8 @@ bean-sieve reconcile data/statement/*.csv -l books/ -o pending.bean
   `bean-sieve check data/statement/*.csv -l books/` 只显示对账结果，不生成文件。
 </Callout>
 
+`reconcile` 会在统计汇总里按原因计数展示解析阶段和 `ignore` 规则丢弃的行（例如未知交易类型、解析失败、状态过滤、零金额、被 `ignore` 规则命中）；`parse` 和 `check` 不运行规则，只展示解析阶段的丢弃行。丢弃行统计覆盖整份账单文件，不受 `--date-range` 限制。没有丢弃行时不显示该段；加上 `--verbose` 会逐行列出原始行内容与原因。目前支付宝、微信、京东和农业银行借记卡已接入解析阶段丢弃记录，其他数据源会在汇总中标注未接入，避免把没有该段误解为没有丢弃；重叠账单选择淘汰的文件仍由 `Statement selection` 单独展示，不计入丢弃行。
+
 </Step>
 <Step>
 

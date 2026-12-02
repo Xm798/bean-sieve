@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 
 from ...core.metadata_keys import WITHDRAWAL_TARGET
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
-from ...core.types import Transaction
+from ...core.types import DropReason, Transaction
 from .. import register_provider
 from .._tabular import amount_cell_str, find_csv_header_line
 from ..base import BaseProvider
@@ -105,6 +105,7 @@ class WechatProvider(BaseProvider):
     supported_formats = [".csv", ".xlsx"]
     filename_keywords = ["微信", "wechat", "weixin"]
     content_keywords = ["微信支付账单明细", "微信支付账单"]
+    reports_drops = True
 
     _extract_card_last4 = staticmethod(extract_card_last4)
 
@@ -141,6 +142,7 @@ class WechatProvider(BaseProvider):
         return _non_empty_cell(tx.metadata.get("method"))
 
     def parse(self, file_path: Path) -> list[Transaction]:
+        self._reset_drops()
         suffix = file_path.suffix.lower()
 
         if suffix == ".xlsx":
@@ -184,20 +186,14 @@ class WechatProvider(BaseProvider):
                 for col, cell in enumerate(row)
             ]
 
-            if not row_data or all(not cell for cell in row_data):
+            if not row_data or all(not cell.strip() for cell in row_data):
                 continue
 
-            try:
-                txn = self._parse_row(
-                    row_data, file_path, line_num + 1, statement_period
-                )
-                if txn:
-                    transactions.append(txn)
-            except Exception as e:
-                logger.warning(
-                    "Failed to parse line %s in %s: %s", line_num + 1, file_path, e
-                )
-                continue
+            txn = self._parse_row_or_drop(
+                row_data, file_path, line_num + 1, statement_period
+            )
+            if txn:
+                transactions.append(txn)
 
         return transactions
 
@@ -227,20 +223,45 @@ class WechatProvider(BaseProvider):
             if line_num <= header_idx:
                 continue
 
-            if not row or len(row) < 10:
+            if not row or all(not cell.strip() for cell in row):
                 continue
 
-            try:
-                txn = self._parse_row(row, file_path, line_num + 1, statement_period)
-                if txn:
-                    transactions.append(txn)
-            except Exception as e:
-                logger.warning(
-                    "Failed to parse line %s in %s: %s", line_num + 1, file_path, e
-                )
-                continue
+            txn = self._parse_row_or_drop(
+                row, file_path, line_num + 1, statement_period
+            )
+            if txn:
+                transactions.append(txn)
 
         return transactions
+
+    def _parse_row_or_drop(
+        self,
+        row: list[str],
+        file_path: Path,
+        line_num: int,
+        statement_period: tuple[date, date] | None,
+    ) -> Transaction | None:
+        if len(row) < 10:
+            self._record_drop(
+                DropReason.PARSE_ERROR,
+                raw=",".join(row),
+                source_file=file_path,
+                source_line=line_num,
+                detail=f"too few columns ({len(row)})",
+            )
+            return None
+        try:
+            return self._parse_row(row, file_path, line_num, statement_period)
+        except Exception as e:
+            logger.warning("Failed to parse line %s in %s: %s", line_num, file_path, e)
+            self._record_drop(
+                DropReason.PARSE_ERROR,
+                raw=",".join(row),
+                source_file=file_path,
+                source_line=line_num,
+                detail=str(e),
+            )
+            return None
 
     def _parse_row(
         self,
@@ -311,6 +332,15 @@ class WechatProvider(BaseProvider):
                     line_num,
                     file_path,
                     tx_type_str,
+                )
+                self._record_drop(
+                    DropReason.UNKNOWN_TX_TYPE,
+                    raw=",".join(row),
+                    source_file=file_path,
+                    source_line=line_num,
+                    detail=f"交易类型: {tx_type_str}"
+                    if tx_type_str
+                    else "交易类型为空",
                 )
                 return None
 

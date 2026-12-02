@@ -10,7 +10,10 @@ from .config import Config, load_config
 from .config.schema import is_card_key
 from .core import (
     BeancountWriter,
+    DroppedRow,
+    DropReason,
     MatchResult,
+    ParseResult,
     PresetRule,
     ReconcileContext,
     ReconcileResult,
@@ -51,7 +54,7 @@ def parse_statement(
 ) -> list[Transaction]:
     """``provider_id=None`` auto-detects the provider; ValueError when none
     recognises the file."""
-    return _parse(resolve_providers([file_path], provider_id))
+    return parse_statements([file_path], provider_id)
 
 
 def parse_statements(
@@ -59,11 +62,37 @@ def parse_statements(
     provider_id: str | None = None,
 ) -> list[Transaction]:
     """A given ``provider_id`` parses every file; None detects each file's."""
-    return _parse(resolve_providers(file_paths, provider_id))
+    return parse_with_report(file_paths, provider_id).transactions
 
 
-def _parse(pset: ProviderSet) -> list[Transaction]:
-    return [txn for path, provider in pset.files for txn in provider.parse(path)]
+def parse_with_report(
+    file_paths: list[Path],
+    provider_id: str | None = None,
+) -> ParseResult:
+    pset = resolve_providers(file_paths, provider_id)
+    parsed, dropped_rows, unreported = _parse_files(pset)
+    transactions = [txn for path, _ in pset.files for txn in parsed[path]]
+    return ParseResult(
+        transactions=transactions,
+        dropped_rows=dropped_rows,
+        unreported_providers=unreported,
+    )
+
+
+def _parse_files(
+    pset: ProviderSet,
+) -> tuple[dict[Path, list[Transaction]], list[DroppedRow], list[str]]:
+    parsed: dict[Path, list[Transaction]] = {}
+    dropped_rows: list[DroppedRow] = []
+    for path, provider in pset.files:
+        parsed[path] = provider.parse(path)
+        dropped_rows.extend(provider.dropped_rows)
+    unreported = [
+        provider.provider_id
+        for provider in pset.providers
+        if not provider.reports_drops
+    ]
+    return parsed, dropped_rows, unreported
 
 
 def load_ledger(
@@ -112,15 +141,24 @@ def reconcile(
     missing = list(match_result.missing)
 
     rules_engine = RulesEngine(config, preset_rules=preset_rules)
-    processed = [rules_engine.apply(txn) for txn in missing]
-
-    processed = [t for t in processed if not t.metadata.get(IGNORED)]
+    processed: list[Transaction] = []
+    dropped_rows: list[DroppedRow] = []
+    for txn in missing:
+        txn = rules_engine.apply(txn)
+        if txn.metadata.get(IGNORED):
+            dropped_rows.append(_ignored_row_to_dropped(txn))
+        else:
+            processed.append(txn)
 
     processed = _ignore_refund_pairs(processed, match_result, config, providers)
 
     processed = _apply_fixme_fallback(processed, config)
 
-    return ReconcileResult(match_result=match_result, processed=processed)
+    return ReconcileResult(
+        match_result=match_result,
+        processed=processed,
+        dropped_rows=dropped_rows,
+    )
 
 
 def _row_seq(txn: Transaction) -> tuple[int, ...]:
@@ -165,6 +203,19 @@ def _same_refund_account(
 
 def _format_warning_tx(txn: Transaction) -> str:
     return f"{txn.date} {txn.amount} {txn.currency} ({txn.payee_and_description()})"
+
+
+def _ignored_row_to_dropped(txn: Transaction) -> DroppedRow:
+    ignored_by = txn.metadata.get(IGNORED)
+    detail = ignored_by if isinstance(ignored_by, str) else ""
+    return DroppedRow(
+        reason=DropReason.IGNORE_RULE,
+        raw=_format_warning_tx(txn),
+        provider=txn.provider,
+        source_file=txn.source_file,
+        source_line=txn.source_line,
+        detail=detail,
+    )
 
 
 def _pair_provider_refunds(
@@ -363,6 +414,8 @@ def full_reconcile(
 
     pset = resolve_providers(statement_paths, provider_id)
 
+    parsed, parse_drops, unreported_providers = _parse_files(pset)
+
     context = ReconcileContext(
         statement_paths=statement_paths,
         ledger_path=ledger_path,
@@ -370,7 +423,7 @@ def full_reconcile(
         date_range=date_range,
         account_filter=account_filter,
         output_path=output_path,
-        parsed={path: provider.parse(path) for path, provider in pset.files},
+        parsed=parsed,
         provider_ids={path: provider.provider_id for path, provider in pset.files},
     )
 
@@ -386,6 +439,13 @@ def full_reconcile(
     coverage = None if keep_overlap else _select_coverage(pset, kept_rows, config)
     if coverage is not None:
         transactions = coverage.keep(transactions)
+        discarded_paths = {d.entry.path for d in coverage.drops} - {
+            e.path for e in coverage.adopted
+        }
+        if discarded_paths:
+            parse_drops = [
+                d for d in parse_drops if d.source_file not in discarded_paths
+            ]
 
     # An explicit date_range drops the rows outside it, so a statement lying
     # wholly outside speaks for none of the run.
@@ -464,6 +524,8 @@ def full_reconcile(
         providers={p.provider_id: p for p in pset.providers},
     )
     result.coverage = coverage
+    result.dropped_rows = [*parse_drops, *result.dropped_rows]
+    result.unreported_providers = unreported_providers
 
     if output_path:
         source_info = ", ".join(p.name for p in statement_paths)
@@ -1050,6 +1112,7 @@ def _generate_balance_directives(
 __all__ = [
     "parse_statement",
     "parse_statements",
+    "parse_with_report",
     "load_ledger",
     "reconcile",
     "generate_output",
@@ -1059,6 +1122,9 @@ __all__ = [
     "get_provider",
     "auto_detect_provider",
     "Transaction",
+    "DropReason",
+    "DroppedRow",
+    "ParseResult",
     "MatchResult",
     "ReconcileResult",
     "ReconcileContext",

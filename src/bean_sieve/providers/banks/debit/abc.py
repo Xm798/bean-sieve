@@ -8,12 +8,13 @@ from datetime import date, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from ....core.types import Transaction
+from ....core.types import DropReason, Transaction
 from ... import register_provider
 from ..._tabular import (
     amount_cell_str,
     join_description,
     load_openpyxl_workbook,
+    looks_like_date,
     masked_card_last4,
     sheet_head_contains,
 )
@@ -46,6 +47,7 @@ class ABCDebitProvider(BaseProvider):
     supported_formats = [".xlsx", ".xls"]
     filename_pattern = re.compile(r"detail\d{8}")
     per_card_statement = True  # ABC exports one statement per card
+    reports_drops = True
 
     COL_TX_DATE = 0  # 交易日期
     COL_TX_TIME = 1  # 交易时间
@@ -65,6 +67,7 @@ class ABCDebitProvider(BaseProvider):
     CONTENT_MARKERS = (TITLE_MARKER, "本次余额", "交易用途")
 
     def parse(self, file_path: Path) -> list[Transaction]:
+        self._reset_drops()
         wb = load_openpyxl_workbook(file_path)
         sheet = wb.active
         if sheet is None:
@@ -119,18 +122,49 @@ class ABCDebitProvider(BaseProvider):
         card_last4: str | None,
         file_path: Path,
     ) -> Transaction | None:
+        if not row:
+            return None
+
         date_str = str(row[self.COL_TX_DATE] or "").strip()
-        if not date_str or not date_str[0].isdigit():
+        if not looks_like_date(date_str):
             return None
 
         tx_date = self._parse_date(date_str)
         if tx_date is None:
+            self._record_drop(
+                DropReason.PARSE_ERROR,
+                raw=self._format_raw(row),
+                source_file=file_path,
+                source_line=row_idx,
+                detail=f"invalid date: {date_str}",
+            )
             return None
 
         tx_time = self._parse_time(row[self.COL_TX_TIME])
 
         amount = self._parse_amount(row[self.COL_AMOUNT])
         if amount is None:
+            raw_amount = amount_cell_str(
+                "" if row[self.COL_AMOUNT] is None else row[self.COL_AMOUNT]
+            )
+            self._record_drop(
+                DropReason.PARSE_ERROR,
+                raw=self._format_raw(row),
+                source_file=file_path,
+                source_line=row_idx,
+                detail=f"invalid amount: {raw_amount}"
+                if raw_amount
+                else "missing amount",
+            )
+            return None
+        if amount == 0:
+            self._record_drop(
+                DropReason.ZERO_AMOUNT,
+                raw=self._format_raw(row),
+                source_file=file_path,
+                source_line=row_idx,
+                detail="amount is 0",
+            )
             return None
 
         counterparty = str(row[self.COL_COUNTERPARTY_NAME] or "").strip()
@@ -171,6 +205,10 @@ class ABCDebitProvider(BaseProvider):
         )
 
     @staticmethod
+    def _format_raw(row: tuple) -> str:
+        return ",".join("" if cell is None else str(cell).strip() for cell in row)
+
+    @staticmethod
     def _parse_date(value: str) -> date | None:
         try:
             parts = value.split("-")
@@ -191,12 +229,10 @@ class ABCDebitProvider(BaseProvider):
 
     def _parse_amount(self, value) -> Decimal | None:
         try:
-            cleaned = amount_cell_str(value or "").replace(",", "")
+            cleaned = amount_cell_str("" if value is None else value).replace(",", "")
             if not cleaned:
                 return None
             d = Decimal(cleaned)
-            if d == 0:
-                return None
             return -d  # the export signs expenses negative
         except (ValueError, InvalidOperation):
             return None

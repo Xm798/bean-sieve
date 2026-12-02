@@ -22,7 +22,13 @@ from bs4 import BeautifulSoup
 from ..config import Config
 from ..core.coverage import Coverage
 from ..core.metadata_keys import ORIGINAL_DESCRIPTION, SECTION, STATEMENT_CYCLE
-from ..core.types import ReconcileContext, ReconcileResult, Transaction
+from ..core.types import (
+    DroppedRow,
+    DropReason,
+    ReconcileContext,
+    ReconcileResult,
+    Transaction,
+)
 from ._pdf import first_page_text
 from ._tabular import with_bom_encoding
 
@@ -84,6 +90,7 @@ class BaseProvider(ABC):
         # Statements of this run passed to stamp_closing_cycle; an instance
         # belongs to one run, as resolve_providers creates it.
         self._closing_statements: list[ClosingStatement] = []
+        self._dropped_rows: list[DroppedRow] = []
 
     @abstractmethod
     def parse(self, file_path: Path) -> list[Transaction]:
@@ -116,6 +123,10 @@ class BaseProvider(ABC):
     # Source kinds of coverage() in descending precedence; an unlisted kind
     # ranks below every listed one.
     coverage_priority: tuple[str, ...] = ()
+
+    # Providers left False are listed as unreported in drop summaries, since
+    # their silent drops cannot be counted.
+    reports_drops: bool = False
 
     # Refund-pair identification for ignore_refund_pairs. A provider opts in by
     # overriding is_refund(), enabling one of the shared rules below, or
@@ -216,6 +227,33 @@ class BaseProvider(ABC):
             for path in context.statement_paths
             if context.provider_ids.get(path) == self.provider_id
         ]
+
+    @property
+    def dropped_rows(self) -> list[DroppedRow]:
+        """Rows dropped during the most recent parse() call."""
+        return list(self._dropped_rows)
+
+    def _reset_drops(self) -> None:
+        self._dropped_rows = []
+
+    def _record_drop(
+        self,
+        reason: DropReason,
+        raw: str,
+        source_file: Path | None = None,
+        source_line: int | None = None,
+        detail: str = "",
+    ) -> None:
+        self._dropped_rows.append(
+            DroppedRow(
+                reason=reason,
+                raw=raw,
+                provider=self.provider_id,
+                source_file=source_file,
+                source_line=source_line,
+                detail=detail,
+            )
+        )
 
     def pre_reconcile(
         self,

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from .core.coverage import CoverageEntry, CoverageSelection
     from .core.suggest import SuggestedRule
+    from .core.types import DroppedRow
 import platform
 import subprocess
 from datetime import date, datetime
@@ -27,6 +31,7 @@ from .config.wizard import (
     load_accounts_from_ledger,
     smart_sort_accounts,
 )
+from .core.types import DropReason
 from .providers import list_providers
 
 console = Console()
@@ -241,7 +246,8 @@ def reconcile(
     help="Output format",
 )
 @click.option("-o", "--output", type=click.Path(), help="Output file (default: stdout)")
-def parse(files, provider, output_format, output):
+@click.option("-v", "--verbose", is_flag=True, help="Verbose output")
+def parse(files, provider, output_format, output, verbose):
     """
     Parse statement files without reconciliation.
 
@@ -251,7 +257,8 @@ def parse(files, provider, output_format, output):
 
     try:
         file_paths = [Path(f) for f in files]
-        transactions = api.parse_statements(file_paths, provider)
+        parse_result = api.parse_with_report(file_paths, provider)
+        transactions = parse_result.transactions
 
         if output_format == "table":
             _display_transactions_table(transactions)
@@ -271,6 +278,12 @@ def parse(files, provider, output_format, output):
             console if output_format == "table" or output else Console(stderr=True)
         )
         summary_console.print(f"\n[bold]Total:[/bold] {len(transactions)} transactions")
+        _display_dropped_rows(
+            parse_result.dropped_rows,
+            parse_result.unreported_providers,
+            verbose=verbose,
+            target_console=summary_console,
+        )
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {escape(str(e))}")
@@ -345,7 +358,8 @@ def export(files, provider, output, output_format):
 )
 @click.option("-p", "--provider", help="Provider ID")
 @click.option("--date-range", help="Date range filter (YYYY-MM-DD:YYYY-MM-DD)")
-def check(files, ledger, config_path, provider, date_range):
+@click.option("-v", "--verbose", is_flag=True, help="Verbose output")
+def check(files, ledger, config_path, provider, date_range, verbose):
     """
     Check reconciliation status without generating output.
 
@@ -357,7 +371,8 @@ def check(files, ledger, config_path, provider, date_range):
         config = load_config(config_file) if config_file else None
         ledger_path = resolve_ledger_path(ledger, config, config_file)
         dr = parse_date_range(date_range)
-        transactions = api.parse_statements(file_paths, provider)
+        parse_result = api.parse_with_report(file_paths, provider)
+        transactions = parse_result.transactions
 
         if dr:
             transactions = [t for t in transactions if dr[0] <= t.date <= dr[1]]
@@ -372,7 +387,12 @@ def check(files, ledger, config_path, provider, date_range):
         )
         match_result = sieve.match(transactions)
 
-        _display_check_result(match_result)
+        _display_check_result(
+            match_result,
+            dropped_rows=parse_result.dropped_rows,
+            unreported_providers=parse_result.unreported_providers,
+            verbose=verbose,
+        )
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {escape(str(e))}")
@@ -778,6 +798,64 @@ def _display_coverage(selection: CoverageSelection, verbose: bool = False):
         )
 
 
+def _format_drop_location(row: DroppedRow) -> str:
+    if row.source_file and row.source_line is not None:
+        return f"{row.source_file.name}:{row.source_line}"
+    if row.source_file:
+        return row.source_file.name
+    if row.source_line is not None:
+        return f"line {row.source_line}"
+    return ""
+
+
+def _print_dropped_row_details(
+    rows: Sequence[DroppedRow], out: Console, indent: str = "    "
+) -> None:
+    for row in rows:
+        loc = _format_drop_location(row)
+        loc_part = f" {escape(loc)}" if loc else ""
+        detail_part = f" ({escape(row.detail)})" if row.detail else ""
+        tag = escape(f"[{row.reason.value}]")
+        out.print(
+            f"{indent}[dim]{tag}{loc_part}{detail_part}[/dim]  {escape(row.raw)}",
+            highlight=False,
+        )
+
+
+def _print_unreported_note(
+    unreported_providers: Sequence[str], out: Console, prefix: str = "  "
+) -> None:
+    if not unreported_providers:
+        return
+    names = escape(", ".join(unreported_providers))
+    out.print(
+        f"{prefix}[dim]Note: parse-stage drop reporting not implemented for: {names}[/dim]"
+    )
+
+
+def _display_dropped_rows(
+    dropped_rows: Sequence[DroppedRow],
+    unreported_providers: Sequence[str] = (),
+    verbose: bool = False,
+    target_console: Console | None = None,
+) -> None:
+    out = target_console or console
+    if dropped_rows:
+        counts = Counter(row.reason for row in dropped_rows)
+        out.print(f"\n[bold]Dropped rows ({len(dropped_rows)}):[/bold]")
+        for reason in DropReason:
+            count = counts.get(reason, 0)
+            if not count:
+                continue
+            marker = "[red]⚠️ [/red]" if reason.is_error else "[dim]•[/dim]"
+            out.print(f"  {marker} {reason.value}: {count}")
+        if verbose:
+            _print_dropped_row_details(dropped_rows, out)
+    _print_unreported_note(
+        unreported_providers, out, prefix="  " if dropped_rows else "\n"
+    )
+
+
 def _display_result(result, verbose: bool = False):
     mr = result.match_result
 
@@ -786,6 +864,10 @@ def _display_result(result, verbose: bool = False):
 
     console.print("\n[bold]Summary:[/bold]")
     _print_match_counts(mr)
+
+    _display_dropped_rows(
+        result.dropped_rows, result.unreported_providers, verbose=verbose
+    )
 
     if result.processed:
         by_source = {}
@@ -808,9 +890,16 @@ def _display_result(result, verbose: bool = False):
             console.print(f"  ... and {len(mr.missing) - 20} more")
 
 
-def _display_check_result(match_result):
+def _display_check_result(
+    match_result,
+    dropped_rows: Sequence[DroppedRow] = (),
+    unreported_providers: Sequence[str] = (),
+    verbose: bool = False,
+):
     console.print("\n[bold]Reconciliation Check:[/bold]")
     _print_match_counts(match_result)
+
+    _display_dropped_rows(dropped_rows, unreported_providers, verbose=verbose)
 
     if match_result.missing:
         console.print("\n[bold]Missing transactions:[/bold]")

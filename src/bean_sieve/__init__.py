@@ -20,7 +20,15 @@ __version__ = "0.1.0"
 
 from . import api
 from .config import Config, load_config
-from .core.types import MatchResult, MatchSource, ReconcileResult, Transaction
+from .core.types import (
+    DroppedRow,
+    DropReason,
+    MatchResult,
+    MatchSource,
+    ParseResult,
+    ReconcileResult,
+    Transaction,
+)
 from .providers import BaseProvider, get_provider, list_providers
 
 __all__ = [
@@ -29,6 +37,9 @@ __all__ = [
     "Config",
     "load_config",
     "Transaction",
+    "DropReason",
+    "DroppedRow",
+    "ParseResult",
     "MatchResult",
     "ReconcileResult",
     "MatchSource",

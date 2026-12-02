@@ -73,6 +73,8 @@ class RulesEngine:
         3. The first matching user rule.
         """
         txn = self._apply_preset_rules(txn)
+        if txn.metadata.get(IGNORED):
+            return txn
         txn = self._apply_account_mapping(txn)
 
         for i, rule in enumerate(self._rules):
@@ -93,7 +95,7 @@ class RulesEngine:
         action = preset.action
 
         if action.ignore:
-            txn.metadata[IGNORED] = True
+            txn.metadata[IGNORED] = preset.rule_id or preset.name or "preset rule"
             return txn
 
         if action.account_keyword:
@@ -221,7 +223,7 @@ class RulesEngine:
         action = rule.action
 
         if action.ignore:
-            txn.metadata[IGNORED] = True
+            txn.metadata[IGNORED] = _describe_rule_condition(rule)
             return txn
 
         if action.contra_account:
@@ -250,6 +252,16 @@ class RulesEngine:
             txn.flag = action.flag
 
         return txn
+
+
+def _describe_rule_condition(rule: Rule) -> str:
+    parts: list[str] = []
+    for field, value in rule.condition.model_dump(exclude_none=True).items():
+        if field == "metadata":
+            parts.extend(f"{key}={pattern}" for key, pattern in value.items())
+        elif value != "":
+            parts.append(f"{field}={value}")
+    return ", ".join(parts) or "ignore rule"
 
 
 def apply_rules(

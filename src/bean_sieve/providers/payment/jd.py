@@ -8,8 +8,9 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from ...core.types import Transaction
+from ...core.types import DropReason, Transaction
 from .. import register_provider
+from .._tabular import looks_like_date
 from ..base import BaseProvider
 
 
@@ -32,8 +33,10 @@ class JDProvider(BaseProvider):
     filename_keywords = ["京东交易流水"]
     content_keywords = ["京东账号名", "交易订单号", "商家订单号"]
     refunds_netted = True
+    reports_drops = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
+        self._reset_drops()
         transactions = []
 
         with open(file_path, encoding="utf-8-sig") as f:
@@ -49,11 +52,14 @@ class JDProvider(BaseProvider):
             columns = [col.strip() for col in header_line.strip().split(",")]
 
             for line_num, line in enumerate(f, start=23):
+                # "datetime\t,field,...,field\t,field\t,field,"
+                normalized = line.strip().replace("\t", "")
+                if not normalized:
+                    continue
                 try:
-                    # "datetime\t,field,...,field\t,field\t,field,"
-                    normalized = line.strip().replace("\t", "")
-
                     row_data = [field.strip() for field in normalized.split(",")]
+                    if not looks_like_date(row_data[0]):
+                        continue
 
                     while row_data and row_data[-1] == "":
                         row_data.pop()
@@ -64,30 +70,62 @@ class JDProvider(BaseProvider):
                             f"Line {line_num}: too few columns "
                             f"(expected at least {len(columns) - 1}, got {len(row_data)})"
                         )
+                        self._record_drop(
+                            DropReason.PARSE_ERROR,
+                            raw=normalized,
+                            source_file=file_path,
+                            source_line=line_num,
+                            detail=f"too few columns ({len(row_data)})",
+                        )
                         continue
 
                     while len(row_data) < len(columns):
                         row_data.append("")
 
                     row = dict(zip(columns, row_data))
-                    tx = self._parse_row(row, file_path, line_num)
+                    tx = self._parse_row(row, file_path, line_num, normalized)
                     if tx:
                         transactions.append(tx)
                 except Exception as e:
                     logging.warning(f"Failed to parse line {line_num}: {e}")
+                    self._record_drop(
+                        DropReason.PARSE_ERROR,
+                        raw=normalized,
+                        source_file=file_path,
+                        source_line=line_num,
+                        detail=str(e),
+                    )
                     continue
 
         return transactions
 
     def _parse_row(
-        self, row: dict[str, str], file_path: Path, line_num: int
+        self,
+        row: dict[str, str],
+        file_path: Path,
+        line_num: int,
+        raw_line: str,
     ) -> Transaction | None:
         if not row.get("交易时间") or not row.get("金额"):
+            self._record_drop(
+                DropReason.PARSE_ERROR,
+                raw=raw_line,
+                source_file=file_path,
+                source_line=line_num,
+                detail="missing 交易时间 or 金额",
+            )
             return None
 
         tx_type = row.get("收/支", "").strip()
         # 不计收支 rows are refunds and internal transfers.
         if tx_type == "不计收支":
+            self._record_drop(
+                DropReason.TYPE_FILTER,
+                raw=raw_line,
+                source_file=file_path,
+                source_line=line_num,
+                detail="不计收支",
+            )
             return None
 
         # 金额 may carry a refund note; the row books the net amount:
@@ -108,6 +146,13 @@ class JDProvider(BaseProvider):
         amount -= refund_amount
 
         if amount == 0:
+            self._record_drop(
+                DropReason.ZERO_AMOUNT,
+                raw=raw_line,
+                source_file=file_path,
+                source_line=line_num,
+                detail="已全额退款" if full_refund else "amount is 0",
+            )
             return None
 
         # 金额 is unsigned; 收入 becomes negative.
