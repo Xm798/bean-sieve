@@ -1,7 +1,10 @@
 import base64
 import logging
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
+
+from openpyxl import Workbook
 
 from bean_sieve.api import full_reconcile
 from bean_sieve.core.coverage import CoverageEntry, CoverageSelection, select
@@ -12,6 +15,20 @@ from bean_sieve.providers.base import BaseProvider
 ALIPAY_DATA_HEADER = (
     "交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,"
     "交易状态,交易订单号,商家订单号,备注,"
+)
+
+WECHAT_COLUMNS = (
+    "交易时间",
+    "交易类型",
+    "交易对方",
+    "商品",
+    "收/支",
+    "金额(元)",
+    "支付方式",
+    "当前状态",
+    "交易单号",
+    "商户单号",
+    "备注",
 )
 
 
@@ -39,20 +56,18 @@ def select_coverage(
     return selection, kept
 
 
-def write_alipay_csv(
-    tmp_path: Path,
-    rows: list[str],
+def alipay_preamble(
+    row_count: int = 0,
     *,
-    filename: str = "alipay.csv",
     period: tuple[date, date] | None = None,
-) -> Path:
-    """Write a GBK Alipay export: 24 header lines, the column header, then rows."""
+    tip_count: int = 9,
+) -> list[str]:
     period_line = (
         f"起始时间：[{period[0]} 00:00:00]    终止时间：[{period[1]} 23:59:59]"
         if period
         else ""
     )
-    header = [
+    return [
         "-" * 84,
         "导出信息：",
         "姓名：测试用户",
@@ -60,21 +75,79 @@ def write_alipay_csv(
         period_line,
         "导出交易类型：[全部]",
         "导出时间：[2030-02-01 10:00:00]",
-        f"共{len(rows)}笔记录",
+        f"共{row_count}笔记录",
         "收入：0笔 0.00元",
         "支出：0笔 0.00元",
         "不计收支：0笔 0.00元",
         "",
         "特别提示：",
-        *(f"{i}.提示{i}" for i in range(1, 10)),
+        *(f"{i}.提示{i}" for i in range(1, tip_count + 1)),
         "",
         "-" * 24 + "支付宝支付科技有限公司  电子客户回单" + "-" * 24,
     ]
+
+
+def write_alipay_csv(
+    tmp_path: Path,
+    rows: Sequence[str],
+    *,
+    filename: str = "alipay.csv",
+    period: tuple[date, date] | None = None,
+    preamble: Sequence[str] | None = None,
+) -> Path:
+    if preamble is not None and period is not None:
+        raise ValueError("Pass either preamble or period, not both")
+    if preamble is None:
+        preamble = alipay_preamble(len(rows), period=period)
     path = tmp_path / filename
     path.write_text(
-        "\n".join([*header, ALIPAY_DATA_HEADER, *rows]) + "\n", encoding="gbk"
+        "\n".join([*preamble, ALIPAY_DATA_HEADER, *rows]) + "\n", encoding="gbk"
     )
     return path
+
+
+def write_wechat_xlsx(
+    tmp_path: Path,
+    rows: Sequence[Sequence[object]],
+    preamble: int | Sequence[str] = 16,
+    *,
+    filename: str = "wechat.xlsx",
+) -> Path:
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    if isinstance(preamble, int):
+        for _ in range(preamble):
+            ws.append((None,))
+    else:
+        for line in preamble:
+            ws.append((line or None,))
+    ws.append(WECHAT_COLUMNS)
+    for row in rows:
+        ws.append(tuple(row))
+    file_path = tmp_path / filename
+    wb.save(file_path)
+    return file_path
+
+
+def write_wechat_csv(
+    tmp_path: Path,
+    rows: Sequence[str | Sequence[str]],
+    preamble: Sequence[str] = (
+        "微信支付账单明细",
+        "起始时间：[2030-01-01 00:00:00] 终止时间：[2030-01-31 23:59:59]",
+    ),
+    *,
+    filename: str = "wechat.csv",
+) -> Path:
+    lines = [
+        *preamble,
+        ",".join(WECHAT_COLUMNS),
+        *(row if isinstance(row, str) else ",".join(row) for row in rows),
+    ]
+    file_path = tmp_path / filename
+    file_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return file_path
 
 
 def run_full_reconcile(

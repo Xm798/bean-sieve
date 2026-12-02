@@ -7,6 +7,7 @@ from openpyxl import Workbook, load_workbook
 
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.payment.wechat import WechatProvider
+from tests.helpers import write_wechat_csv, write_wechat_xlsx
 
 
 @pytest.fixture
@@ -233,6 +234,95 @@ class TestWechatProvider:
         assert len(transactions) == 1
         assert transactions[0].order_id == "TX001"
 
+    @pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+    @pytest.mark.parametrize("delta", [-1, 0, 1])
+    def test_header_line_count_variants(self, tmp_path, fmt, delta):
+        preamble = [
+            "微信支付账单明细",
+            "微信昵称：[测试用户]",
+            "起始时间：[2030-05-01 00:00:00] 终止时间：[2030-05-31 23:59:59]",
+            "导出类型：[全部]",
+            "导出时间：[2030-06-01 09:00:00]",
+            "",
+            "共3笔记录",
+            "收入：1笔 30.00元",
+            "支出：2笔 30.00元",
+            "中性交易：0笔 0.00元",
+            "注：",
+            *(f"{i}. 提示{i}" for i in range(1, 4 + delta)),
+            "",
+            "----------------------微信支付账单明细列表--------------------",
+        ]
+        rows = [
+            (
+                "2030-05-02 09:00:00",
+                "商户消费",
+                "shop-a",
+                "item-a",
+                "支出",
+                "¥10.00",
+                "零钱",
+                "支付成功",
+                "TX001",
+                "M001",
+                "/",
+            ),
+            (
+                "2030-05-03 12:00:00",
+                "商户消费",
+                "shop-b",
+                "item-b",
+                "支出",
+                "¥20.00",
+                "零钱",
+                "支付成功",
+                "TX002",
+                "M002",
+                "/",
+            ),
+            (
+                "2030-05-04 15:00:00",
+                "转账",
+                "friend-c",
+                "/",
+                "收入",
+                "¥30.00",
+                "/",
+                "已收钱",
+                "TX003",
+                "/",
+                "/",
+            ),
+        ]
+        if fmt == "csv":
+            file_path = write_wechat_csv(
+                tmp_path,
+                rows,
+                preamble=[f"{line},,,,,,,,,," for line in preamble],
+                filename=f"wechat_delta_{delta}.csv",
+            )
+        else:
+            file_path = write_wechat_xlsx(
+                tmp_path,
+                rows,
+                preamble=preamble,
+                filename=f"wechat_delta_{delta}.xlsx",
+            )
+
+        transactions = WechatProvider().parse(file_path)
+
+        assert [t.order_id for t in transactions] == ["TX001", "TX002", "TX003"]
+        assert [t.amount for t in transactions] == [
+            Decimal("10.00"),
+            Decimal("20.00"),
+            Decimal("-30.00"),
+        ]
+        assert all(
+            t.statement_period == (date(2030, 5, 1), date(2030, 5, 31))
+            for t in transactions
+        )
+        assert transactions[0].source_line == len(preamble) + 2
+
 
 class TestWechatCommissionHandling:
     def test_commission_extracted(self, tmp_path):
@@ -289,7 +379,7 @@ class TestWechatCommissionHandling:
         assert txn.metadata["commission"] == "0.10"
 
     def test_withdraw_fee_leaves_the_wallet_on_top_of_the_amount(self, tmp_path):
-        file_path = _wechat_workbook(
+        file_path = write_wechat_xlsx(
             tmp_path,
             [
                 [
@@ -470,35 +560,6 @@ class TestWechatCashWithdraw:
         assert txn.amount == Decimal("500.00")
 
 
-def _wechat_workbook(tmp_path: Path, rows: list[list[str]], preamble: int = 16) -> Path:
-    """Write a WeChat export: blank preamble rows, the 11-column header, then rows."""
-    wb = Workbook()
-    ws = wb.active
-    assert ws is not None
-    for _ in range(preamble):
-        ws.append((None,))
-    ws.append(
-        (
-            "交易时间",
-            "交易类型",
-            "交易对方",
-            "商品",
-            "收/支",
-            "金额(元)",
-            "支付方式",
-            "当前状态",
-            "交易单号",
-            "商户单号",
-            "备注",
-        )
-    )
-    for row in rows:
-        ws.append(tuple(row))
-    file_path = tmp_path / "wechat.xlsx"
-    wb.save(file_path)
-    return file_path
-
-
 class TestWechatWalletTransfers:
     """Neutral rows that move money between WeChat wallets or out to a bank."""
 
@@ -609,7 +670,7 @@ class TestWechatWalletTransfers:
 
     @pytest.mark.parametrize("preamble", [15, 16, 17])
     def test_header_row_located_by_content(self, tmp_path, caplog, preamble):
-        file_path = _wechat_workbook(
+        file_path = write_wechat_xlsx(
             tmp_path,
             [self._row("零钱充值", "15.00", "某银行储蓄卡(1111)", "充值完成")],
             preamble=preamble,
@@ -621,7 +682,7 @@ class TestWechatWalletTransfers:
         assert caplog.text == ""
 
     def test_parsed_from_xlsx(self, tmp_path):
-        file_path = _wechat_workbook(
+        file_path = write_wechat_xlsx(
             tmp_path,
             [
                 self._row("经营账户充值", "10.00", "零钱", "已转入"),

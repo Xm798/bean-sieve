@@ -14,6 +14,7 @@ from ...core.metadata_keys import REBATE_TOPUP_MATCH
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
 from ...core.types import ReconcileContext, Transaction
 from .. import register_provider
+from .._tabular import find_csv_header_line
 from ..base import BaseProvider
 from ._utils import extract_card_last4
 
@@ -29,7 +30,8 @@ class AlipayTxType(StrEnum):
     EMPTY = ""
 
 
-ALIPAY_HEADER_LINES = 24
+# The column header row; the preamble above it varies in length across exports.
+ALIPAY_HEADER_CELL = "交易时间"
 _CLOSED_STATUSES = ("交易关闭", "已关闭")
 
 
@@ -62,7 +64,7 @@ class AlipayProvider(BaseProvider):
     Provider for Alipay (支付宝) statement CSV files.
 
     Alipay exports statements as GBK-encoded CSV files with:
-    - 24 header lines before the column header row
+    - A metadata preamble followed by a column header row starting with 交易时间
     - Data columns:
       0: 交易时间 (Transaction time)
       1: 交易分类 (Category)
@@ -110,29 +112,25 @@ class AlipayProvider(BaseProvider):
             content = f.read()
 
         lines = content.splitlines()
+        header_idx = find_csv_header_line(lines, ALIPAY_HEADER_CELL)
+        if header_idx is None:
+            raise ValueError(f"No {ALIPAY_HEADER_CELL} header row in {file_path}")
 
-        header_text = "\n".join(lines[:ALIPAY_HEADER_LINES])
-        statement_period = self._extract_statement_period(header_text)
+        statement_period = self._extract_statement_period("\n".join(lines[:header_idx]))
 
-        reader = csv.reader(lines)
+        reader = csv.reader(lines[header_idx + 1 :])
 
-        for line_num, row in enumerate(reader):
-            if line_num < ALIPAY_HEADER_LINES:
-                continue
-
+        for line_num, row in enumerate(reader, start=header_idx + 2):
             if not row or len(row) < 10:
                 continue
 
-            if row[0] == "交易时间":
-                continue
-
             try:
-                txn = self._parse_row(row, file_path, line_num + 1, statement_period)
+                txn = self._parse_row(row, file_path, line_num, statement_period)
                 if txn:
                     transactions.append(txn)
             except Exception as e:
                 logger.warning(
-                    "Failed to parse line %s in %s: %s", line_num + 1, file_path, e
+                    "Failed to parse line %s in %s: %s", line_num, file_path, e
                 )
                 continue
 

@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### 修复
 
+- 支付宝：按列名行定位交易表，表头行数变动时不再丢弃交易，找不到列名行时报错
 - 支付宝：`收入` 类型的退款、收益发放等流入行能与账本的流入分录匹配，不再重复生成分录并列为 Extra
 - 支付宝：同一秒的交易只在同一文件、同一张卡内合并，合并后保留退款关联
 - `parse -f json` 不再因金额类元数据报错，并输出 `links` 和换汇价格；输出到 stdout 时是合法 JSON，`Total` 行改到 stderr（`-f csv` 同理）

@@ -7,7 +7,7 @@ import pytest
 from bean_sieve.core.metadata_keys import REBATE_TOPUP_MATCH
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.payment.alipay import AlipayProvider
-from tests.helpers import write_alipay_csv
+from tests.helpers import alipay_preamble, write_alipay_csv
 
 
 @pytest.fixture
@@ -115,13 +115,102 @@ class TestAlipayProvider:
             assert txn.statement_period == (date(2025, 1, 1), date(2025, 1, 31))
 
     def test_empty_file(self, tmp_path):
-        header = "\n".join(["---"] * 24)  # 24 header lines
-        file_path = tmp_path / "empty.csv"
-        file_path.write_text(header, encoding="gbk")
+        file_path = write_alipay_csv(tmp_path, [], filename="empty.csv")
 
         provider = AlipayProvider()
         transactions = provider.parse(file_path)
         assert transactions == []
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "",
+            "\n".join(["---"] * 24),
+            "导出信息：\n说明：按交易时间倒序排列\n",
+            "导出信息：\n说明：包含交易时间,金额等字段\n",
+        ],
+    )
+    def test_missing_header_raises_value_error(self, tmp_path, content):
+        file_path = tmp_path / "no_header.csv"
+        file_path.write_text(content, encoding="gbk")
+
+        with pytest.raises(ValueError, match="no_header.csv") as exc_info:
+            AlipayProvider().parse(file_path)
+        assert "交易时间" in str(exc_info.value)
+
+    @pytest.mark.parametrize("delta", [-2, -1, 0, 1])
+    def test_header_line_count_variants(self, tmp_path, delta):
+        rows = [
+            "2030-01-02 09:00:00,餐饮美食,shop-a,shop-a@example.com,item-a,支出,10.00,余额,交易成功,ORD001,M001,",
+            "2030-01-03 12:00:00,日用百货,shop-b,shop-b@example.com,item-b,支出,20.00,余额,交易成功,ORD002,M002,",
+            "2030-01-04 15:00:00,转账,friend-c,friend-c@example.com,转账,收入,30.00,余额,交易成功,ORD003,,",
+        ]
+        preamble = alipay_preamble(
+            len(rows),
+            period=(date(2030, 1, 1), date(2030, 1, 31)),
+            tip_count=9 + delta,
+        )
+        file_path = write_alipay_csv(
+            tmp_path,
+            rows,
+            filename=f"alipay_delta_{delta}.csv",
+            preamble=preamble,
+        )
+
+        transactions = AlipayProvider().parse(file_path)
+
+        assert [t.order_id for t in transactions] == ["ORD001", "ORD002", "ORD003"]
+        assert [t.amount for t in transactions] == [
+            Decimal("10.00"),
+            Decimal("20.00"),
+            Decimal("-30.00"),
+        ]
+        assert all(
+            t.statement_period == (date(2030, 1, 1), date(2030, 1, 31))
+            for t in transactions
+        )
+        assert transactions[0].source_line == len(preamble) + 2
+
+    def test_preamble_midline_header_mention_is_skipped(self, tmp_path):
+        preamble = [
+            "说明：导出含交易时间,金额等字段",
+            "起始时间：[2030-07-01 00:00:00]    终止时间：[2030-07-31 23:59:59]",
+        ]
+        rows = [
+            "2030-07-05 10:00:00,餐饮美食,shop-a,shop-a@example.com,item-a,支出,10.00,余额,交易成功,ORD001,M001,",
+        ]
+        file_path = write_alipay_csv(
+            tmp_path,
+            rows,
+            filename="alipay_midline_mention.csv",
+            preamble=preamble,
+        )
+
+        (txn,) = AlipayProvider().parse(file_path)
+
+        assert txn.order_id == "ORD001"
+        assert txn.statement_period == (date(2030, 7, 1), date(2030, 7, 31))
+        assert txn.source_line == len(preamble) + 2
+
+    def test_statement_period_extracted_above_shifted_header(self, tmp_path):
+        preamble = [
+            *(f"说明{i}" for i in range(25)),
+            "起始时间：[2030-06-01 00:00:00]    终止时间：[2030-06-30 23:59:59]",
+        ]
+        rows = [
+            "2030-06-05 10:00:00,餐饮美食,shop-a,shop-a@example.com,item-a,支出,10.00,余额,交易成功,ORD001,M001,",
+        ]
+        file_path = write_alipay_csv(
+            tmp_path,
+            rows,
+            filename="alipay_shifted_period.csv",
+            preamble=preamble,
+        )
+
+        (txn,) = AlipayProvider().parse(file_path)
+
+        assert txn.order_id == "ORD001"
+        assert txn.statement_period == (date(2030, 6, 1), date(2030, 6, 30))
 
 
 class TestAlipayRefundHandling:

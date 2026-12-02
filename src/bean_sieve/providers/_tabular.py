@@ -132,6 +132,17 @@ def find_header_line(
     return None
 
 
+def find_csv_header_line(lines: Sequence[str], first_cell: str) -> int | None:
+    """Return the index of the first multi-column CSV row whose first cell is ``first_cell``."""
+    for i, line in enumerate(lines):
+        if first_cell not in line:
+            continue
+        row = next(csv.reader([line.lstrip("\ufeff")]), [])
+        if len(row) > 1 and row[0].strip() == first_cell:
+            return i
+    return None
+
+
 CJK_HK_ENCODINGS: tuple[str, ...] = CJK_ENCODINGS + ("big5",)
 
 

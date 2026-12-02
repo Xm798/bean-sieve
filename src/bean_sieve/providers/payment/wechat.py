@@ -16,7 +16,7 @@ from ...core.metadata_keys import WITHDRAWAL_TARGET
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
 from ...core.types import Transaction
 from .. import register_provider
-from .._tabular import amount_cell_str, find_header_line
+from .._tabular import amount_cell_str, find_csv_header_line
 from ..base import BaseProvider
 from ._utils import extract_card_last4
 
@@ -218,7 +218,7 @@ class WechatProvider(BaseProvider):
         content = content.replace("\t", "")
 
         lines = content.splitlines()
-        header_idx = find_header_line(lines, [WECHAT_HEADER_CELL + ","])
+        header_idx = find_csv_header_line(lines, WECHAT_HEADER_CELL)
         if header_idx is None:
             raise ValueError(f"No {WECHAT_HEADER_CELL} header row in {file_path}")
         statement_period = self._extract_statement_period("\n".join(lines[:header_idx]))
