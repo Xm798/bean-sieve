@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
 ### 新增
 
+- 可用 Homebrew 安装：`brew install xm798/tap/bean-sieve`
 - 支付宝：解析网页版导出的 UTF-8 交易记录 CSV
 - CLI 与 API：`reconcile`/`parse`/`check` 新增 `--strict`，出现未知交易类型或解析失败的行时报错退出
 - CLI：汇总中按原因显示被丢弃的行，`--verbose` 逐行列出
@@ -263,6 +266,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Extra 条目附源文件链接
 - Provider 生命周期钩子（`pre_reconcile`、`post_output`）
 
+[0.9.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.6.0
