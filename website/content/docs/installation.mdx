@@ -21,6 +21,18 @@ uv tool install git+https://github.com/Xm798/bean-sieve.git
 
 以上命令会把 `bean-sieve` 安装到 `~/.local/bin`（Linux/macOS）或用户 PATH（Windows），请确认该目录在 PATH 中。
 
+## 使用 Homebrew 安装
+
+macOS 和 Linux 可以从 tap 安装：
+
+```bash
+brew tap xm798/tap
+brew trust xm798/tap   # Homebrew 只加载已信任的第三方 tap
+brew install bean-sieve
+```
+
+Apple Silicon Mac 和 x86_64 Linux 直接安装预编译的 bottle，Intel Mac 从源码构建。bash、zsh、fish 的自动补全随包安装，不需要再按下文配置。新版本发布到 PyPI 后，tap 每天检查一次更新，`brew upgrade bean-sieve` 即可升级。
+
 ## 开发安装
 
 ```bash

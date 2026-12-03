@@ -11,9 +11,9 @@ icon: Rocket
 
 ### 安装
 
-需要 Python 3.11 或更高版本。
+uv 和 pipx 方式需要 Python 3.11 或更高版本，Homebrew 会自带所需的 Python。
 
-<Tabs items={['uv', 'pipx']}>
+<Tabs items={['uv', 'pipx', 'Homebrew']}>
 <Tab value="uv">
 
 ```bash
@@ -25,6 +25,15 @@ uv tool install beancount-sieve
 
 ```bash
 pipx install beancount-sieve
+```
+
+</Tab>
+<Tab value="Homebrew">
+
+```bash
+brew tap xm798/tap
+brew trust xm798/tap
+brew install bean-sieve
 ```
 
 </Tab>
