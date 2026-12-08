@@ -1,34 +1,40 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
-import { ArrowRight, FileSearch, FileSpreadsheet, GitCompareArrows, ListPlus } from 'lucide-react';
+import { ArrowRight, FileSearch, GitCompareArrows, Layers, ListPlus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Logo } from '@/components/logo';
+import siteData from '@/generated/providers.json';
 import { repoUrl } from '@/lib/shared';
 
 export const metadata: Metadata = {
-  title: { absolute: 'Bean-Sieve：Beancount 账单导入与对账' },
+  title: { absolute: 'Bean-Sieve：账单解析与 Beancount 双向对账' },
 };
+
+const providerCount = siteData.providers.length;
+
+const highlightClass =
+  'box-decoration-clone bg-transparent bg-[linear-gradient(to_top,color-mix(in_oklab,var(--color-fd-primary)_20%,transparent)_42%,transparent_42%)] px-0.5 text-fd-foreground dark:bg-[linear-gradient(to_top,color-mix(in_oklab,var(--color-fd-primary)_25%,transparent)_42%,transparent_42%)]';
 
 const features: { icon: ReactNode; title: string; body: string }[] = [
   {
     icon: <FileSearch />,
-    title: '解析',
-    body: '支付宝、微信支付、银行信用卡/借记卡等账单，统一成同一种交易格式。',
+    title: '账单解析',
+    body: `支持 ${providerCount} 个数据源，自动识别 CSV、XLSX、EML、PDF 账单，可单独导出表格或在 Python 中调用。`,
+  },
+  {
+    icon: <Layers />,
+    title: '多源去重',
+    body: '同时处理多份账单，自动去掉绑卡消费的跨账单重复与重叠账单的重复交易。',
   },
   {
     icon: <GitCompareArrows />,
-    title: '对账',
-    body: '与已有 Beancount 账本比对，识别已经手动记过的交易。',
+    title: '双向对账',
+    body: '与已有账本比对，跳过已记交易，同时查出账本漏记、多余分录与卡号差异。',
   },
   {
     icon: <ListPlus />,
-    title: '生成',
-    body: '只输出缺失的待录入分录，用规则把交易映射到账户。',
-  },
-  {
-    icon: <FileSpreadsheet />,
-    title: '导出',
-    body: '不对账也能用：把各类账单统一导出为 CSV/XLSX。',
+    title: '规则补录',
+    body: '只为缺失交易生成待审分录，按规则映射对方账户，自动拆分手续费与返利。',
   },
 ];
 
@@ -43,11 +49,14 @@ export default function HomePage() {
       <section className="relative mx-auto flex w-full max-w-5xl flex-col items-center px-6 pt-20 pb-14 text-center md:pt-28">
         <Logo className="mb-6 size-14 text-fd-primary" />
         <h1 className="text-4xl font-semibold tracking-tight md:text-6xl">
-          对账之后，
-          <span className="text-fd-primary">只补缺的</span>
+          账单解析与双向对账
         </h1>
-        <p className="mt-5 max-w-2xl text-base text-fd-muted-foreground md:text-lg">
-          Bean-Sieve 是基于规则的 Beancount 账单导入与对账工具。它把账单与已有账本核对，只为账本里缺失的交易生成分录，避免重复入账。
+        <p className="mt-5 max-w-2xl text-base leading-relaxed text-fd-muted-foreground md:text-lg">
+          解析各家支付与银行账单，可单独导出 CSV/XLSX；也能
+          <mark className={highlightClass}>多账单自动去重</mark>
+          、与已有 Beancount 账本双向核对，让对账
+          <mark className={highlightClass}>不再靠肉眼逐笔比对</mark>
+          。
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
@@ -83,9 +92,13 @@ export default function HomePage() {
               {'\n'}
               <span className="text-fd-primary">$</span> uv tool install beancount-sieve
               {'\n\n'}
-              <span className="text-fd-muted-foreground"># 对账，生成缺失分录</span>
+              <span className="text-fd-muted-foreground"># 多份账单与已有账本一起对账</span>
               {'\n'}
-              <span className="text-fd-primary">$</span> bean-sieve reconcile data/statement/*.csv -l books/ -o pending.bean
+              <span className="text-fd-primary">$</span> bean-sieve reconcile alipay.csv wechat.xlsx cmb.pdf -l books/ -o pending.bean
+              {'\n\n'}
+              <span className="text-fd-muted-foreground"># 或单独解析账单，导出为统一表格</span>
+              {'\n'}
+              <span className="text-fd-primary">$</span> bean-sieve export alipay.csv wechat.xlsx cmb.pdf -f xlsx
             </code>
           </pre>
         </div>
@@ -98,7 +111,7 @@ export default function HomePage() {
               {f.icon}
             </div>
             <h2 className="mb-1.5 font-semibold">{f.title}</h2>
-            <p className="text-sm text-fd-muted-foreground">{f.body}</p>
+            <p className="text-sm leading-relaxed text-fd-muted-foreground">{f.body}</p>
           </div>
         ))}
       </section>
