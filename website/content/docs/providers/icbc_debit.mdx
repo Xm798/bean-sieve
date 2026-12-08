@@ -5,7 +5,11 @@ description: 解析工商银行借记卡导出的 CSV 交易明细，与账本�
 
 ## 账单下载方式
 
-登录[工商银行个人网上银行](https://mybank.icbc.com.cn/icbc/newperbank/perbank3/frame/frame_index.jsp)，查询借记卡明细后下载 CSV 文件。网银需要安装安全控件，macOS 上要用 Safari。
+登录[工商银行个人网上银行](https://mybank.icbc.com.cn/icbc/newperbank/perbank3/frame/frame_index.jsp)。扫码登录不需要安装证书，macOS 上可用 Chrome，Windows 上可用 Chrome 或 Edge。
+
+1. 点击「我的账户」，在要查询的卡上点击「明细」。
+2. 选择时间范围，把明细的下载格式改为「Excel」。
+3. 点击「下载」，得到 CSV 文件。
 
 导出的文件名形如 `hisdetail20301130.csv`。信用卡在网银下载的明细同名，也以 `hisdetail` 开头，由 [`icbc_credit`](/docs/providers/icbc_credit) 解析。
 

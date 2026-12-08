@@ -55,6 +55,18 @@ def test_nav_groups_follow_category_order(exporter) -> None:
     assert sorted(listed) == sorted(PROVIDERS)
 
 
+def test_bank_groups_list_state_banks_first(exporter) -> None:
+    pages = exporter.nav_meta(exporter.sorted_providers())["pages"]
+    debit = [p for p in pages if p.endswith("_debit")]
+    assert debit[:5] == [
+        "boc_debit",
+        "abc_debit",
+        "icbc_debit",
+        "ccb_debit",
+        "bocom_debit",
+    ]
+
+
 def test_check_examples_reports_missing_and_orphaned(exporter, tmp_path: Path) -> None:
     (tmp_path / "alipay").mkdir()
     (tmp_path / "retired").mkdir()

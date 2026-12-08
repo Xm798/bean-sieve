@@ -47,6 +47,31 @@ CATEGORIES: tuple[Category, ...] = (
     Category("debit", "bean_sieve.providers.banks.debit.", "借记卡", "Landmark"),
 )
 
+# Bank providers list in this order within a nav group: the five large state
+# banks, Postal Savings, the joint-stock banks in regulatory listing order, then
+# city and Hong Kong banks. Providers of other banks follow, sorted by id.
+BANK_ORDER: tuple[str, ...] = (
+    "boc",
+    "abc",
+    "icbc",
+    "ccb",
+    "bocom",
+    "psbc",
+    "cncb",
+    "hxb",
+    "cgb",
+    "pab",
+    "cmb",
+    "spdb",
+    "cib",
+    "cmbc",
+    "bosc",
+    "cncbi",
+    "hsbchk",
+    "welab",
+    "zabank",
+)
+
 CONFIG_NAME = "bean-sieve.yaml"
 LEDGER_NAME = "ledger.bean"
 EXPECTED_NAME = "expected.bean"
@@ -148,9 +173,14 @@ def site_data(providers: list[type[BaseProvider]]) -> dict[str, object]:
 
 def sorted_providers() -> list[type[BaseProvider]]:
     order = {c.key: i for i, c in enumerate(CATEGORIES)}
-    return sorted(
-        PROVIDERS.values(), key=lambda c: (order[category_of(c)], c.provider_id)
-    )
+    bank_rank = {bank: i for i, bank in enumerate(BANK_ORDER)}
+
+    def key(cls: type[BaseProvider]) -> tuple[int, int, str]:
+        bank = cls.provider_id.removesuffix("_credit").removesuffix("_debit")
+        rank = bank_rank.get(bank, len(BANK_ORDER))
+        return (order[category_of(cls)], rank, cls.provider_id)
+
+    return sorted(PROVIDERS.values(), key=key)
 
 
 def check_pages(provider_ids: list[str], pages_dir: Path) -> Coverage:
