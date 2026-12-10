@@ -461,6 +461,10 @@
         "mybank_debit": {
           "description": "网商银行借记卡",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["balance", "counterparty_account", "counterparty_bank"] } } } }]
+        },
+        "webank_debit": {
+          "description": "微众银行借记卡",
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["summary", "remark", "balance", "counterparty_account", "counterparty_bank"] } } } }]
         }
       },
       "additionalProperties": { "$ref": "#/$defs/providerConfig" }

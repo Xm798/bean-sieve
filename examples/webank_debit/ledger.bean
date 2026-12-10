@@ -1,0 +1,19 @@
+option "operating_currency" "CNY"
+
+2031-01-01 open Assets:Bank:WeBank CNY
+2031-01-01 open Assets:Bank:CMB CNY
+2031-01-01 open Assets:Invest:WeBank CNY
+2031-01-01 open Expenses:Shopping CNY
+2031-01-01 open Income:Bank:Interest CNY
+
+2031-03-28 * "示例商户乙" "财付通扣款"
+  Assets:Bank:WeBank  -78.94 CNY
+  Expenses:Shopping
+
+2031-03-14 * "store-h" "recorded in the ledger, absent from the export"
+  Assets:Bank:WeBank  -47.15 CNY
+  Expenses:Shopping
+
+2031-04-02 * "store-i" "after the export's range"
+  Assets:Bank:WeBank  -53.82 CNY
+  Expenses:Shopping

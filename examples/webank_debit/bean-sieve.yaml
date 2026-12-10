@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: CNY
+  date_tolerance: 1
+  flag: "!"
+  output_metadata:
+    - source
+
+providers:
+  webank_debit:
+    accounts:
+      "8521": Assets:Bank:WeBank
+    # Appends a balance directive dated the day after the export's range ends.
+    balance: true
+
+rules:
+  - description: "入息"
+    contra_account: Income:Bank:Interest
+  - description: "(基金申购|理财子转出)"
+    contra_account: Assets:Invest:WeBank
+  - description: "(账户扣划|转账汇款)"
+    contra_account: Assets:Bank:CMB

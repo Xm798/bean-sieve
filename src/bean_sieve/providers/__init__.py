@@ -161,6 +161,7 @@ from .banks.debit import (  # noqa: E402, F401
     lemfi,
     mybank,
     pab,
+    webank,
     welab,
     wise,
     zabank,

@@ -1527,3 +1527,187 @@ def bochk_debit(out_dir: Path) -> None:
     put(57, 365.0, "重要事項", 13.5)
     put(57, 390.0, "placeholder notice text")
     pdf.save(out_dir / "bochk_203003.pdf")
+
+
+# Left edge of each 微众银行 column's text; amounts and balances are
+# right-aligned at the x1 of their column.
+_WEBANK_X = {
+    "date": 37.2,
+    "counterparty": 82.04,
+    "counterparty_account": 140.06,
+    "counterparty_bank": 224.46,
+    "summary": 282.49,
+    "remark": 340.51,
+    "card": 385.35,
+}
+_WEBANK_X1 = {"amount": 494.8, "balance": 560.7}
+_WEBANK_LABELS = ("交易日期", "对方户名", "对方账号", "对方行名", "摘要", "备注", "交易卡号", "交易金额", "账户余额")  # fmt: skip
+_WEBANK_ENGLISH = ("Date", "Name", "Account", "Bank", "Description", "Remark", "Card No.", "Amount(CNY)", "Balance(CNY)")  # fmt: skip
+_WEBANK_SINGLE = ("date", "summary", "amount", "balance")
+
+
+class _WeBankDetails:
+    """A 微众银行 客户交易明细表: cells placed by their top, as the parser reads them.
+
+    Digits and Latin text use Helvetica, as ``china-s`` gives them a full em.
+    A header value sits more than 10pt right of its label, so the two stay
+    separate cells.
+    """
+
+    def __init__(self, account: str, start: date, end: date, pages: int) -> None:
+        self.pdf = PdfPage(font_size=8.0)
+        self.account = account
+        self.start = start
+        self.end = end
+        self.pages = pages
+        self.number = 1
+
+    def put(self, x: float, top: float, text: str, size: float = 8.0) -> None:
+        font = "helv" if text.isascii() else "china-s"
+        self.pdf.put(x, top + fitz.Font(font).ascender * size, text, size, fontname=font)  # fmt: skip
+
+    def labelled(self, x: float, top: float, label: str, value: str, size: float = 10.0) -> None:  # fmt: skip
+        self.put(
+            x - fitz.get_text_length(label, "china-s", size) - 12, top, label, size
+        )
+        self.put(x, top, value, 10.0)
+
+    def header(self) -> None:
+        self.put(193.95, 71.96, "深圳前海微众银行客户交易明细表", 14)
+        self.put(162.45, 91.96, "BANK ACCOUNT TRANSACTION DETAILS", 14)
+        self.put(110.07, 112.4, "账号/卡号：", 10)
+        self.put(169.07, 117.4, self.account, 10)
+        self.put(78.21, 122.4, "Account/Card No.：", 5)
+        self.labelled(169.07, 140.4, "户名：", "测试用户")
+        self.labelled(432.83, 140.4, "币种：", "人民币")
+        self.labelled(169.07, 150.4, "Account Name：", "CESHI YONGHU", 5)
+        self.labelled(432.83, 150.4, "Currency：", "CNY", 5)
+        for x, label, iso_label, day in (
+            (169.07, "起始日期：", "Start Date(YYYY-MM-DD)：", self.start),
+            (432.83, "终止日期：", "End Date(YYYY-MM-DD)：", self.end),
+        ):
+            self.labelled(x, 168.4, label, f"{day.year}年{day.month:02d}月{day.day:02d}日")  # fmt: skip
+            self.labelled(x, 178.4, iso_label, day.isoformat(), 5)
+        for x, label, english in zip(
+            [*_WEBANK_X.values(), 462.76, 528.7], _WEBANK_LABELS, _WEBANK_ENGLISH, strict=True
+        ):  # fmt: skip
+            self.put(x, 194.12, label)
+            self.put(x, 202.12, english, 6)
+
+    def footer(self, top: float) -> None:
+        self.put(169.7, top, f"第{self.number}页共{self.pages}页")
+        self.put(298.95, top, "打印时间：2031-04-01 09:00:00")
+        self.put(35.2, 799.78, "微众银行", 7)
+        self.put(35.2, 810.92, "WeBank Co.,Ltd.")
+
+    def next_page(self, footer_top: float) -> None:
+        self.footer(footer_top)
+        self.pdf.new_page()
+        self.number += 1
+        self.header()
+
+    def cells(self, top: float, cells: dict[str, list[str]], single_shift: float = 0.0) -> float:  # fmt: skip
+        """Draw one row (or part of one) centred on its tallest cell; return its last line's top."""
+        n = max(len(lines) for lines in cells.values())
+        centre = top + 4 * (n - 1)
+        for column, lines in cells.items():
+            for j, text in enumerate(lines):
+                line_top = centre + 8 * (j - (len(lines) - 1) / 2)
+                if column in _WEBANK_SINGLE:
+                    line_top += single_shift
+                if column in _WEBANK_X1:
+                    x = _WEBANK_X1[column] - fitz.get_text_length(text, "helv", 8.0)
+                else:
+                    x = _WEBANK_X[column]
+                self.put(x, line_top, text)
+        return centre + 4 * (n - 1)
+
+
+def _webank_row(
+    day: str,
+    summary: str,
+    amount: str,
+    balance: str,
+    payee: str = "",
+    account: str = "",
+    bank: str = "",
+    remark: str = "",
+    card: str = "62000000000|00008521",
+) -> dict[str, list[str]]:
+    """One table row; "|" marks where a cell wraps onto its next line."""
+    texts = {
+        "date": day,
+        "counterparty": payee,
+        "counterparty_account": account,
+        "counterparty_bank": bank,
+        "summary": summary,
+        "remark": remark,
+        "card": card,
+        "amount": amount,
+        "balance": balance,
+    }
+    return {column: text.split("|") for column, text in texts.items() if text}
+
+
+@generator("webank_debit")
+def webank_debit(out_dir: Path) -> None:
+    doc = _WeBankDetails("6200000000000008521", date(2031, 3, 1), date(2031, 3, 31), pages=2)  # fmt: skip
+    doc.header()
+    # Newest first, as the bank prints them.
+    first_page = [
+        _webank_row(
+            "20310330",
+            "账户扣划",
+            "-1937.26",
+            "943.77",
+            "示例户名甲",
+            "620000000000|3907",
+            "示例银行",
+        ),
+        _webank_row(
+            "20310328",
+            "财付通扣款",
+            "-78.94",
+            "2881.03",
+            "示例商户乙",
+            "900000007",
+            "示例银行",
+            "40000000|00000000|00006",
+        ),
+        _webank_row("20310321", "入息", "31.86", "2959.97", card=""),
+    ]
+    split = _webank_row("20310305", "理财子转出", "691.84", "2928.11", "示例户名丙|-示例子户-|示例产品丙", "100000000000|00000000002", "示例银行股份|有限公司")  # fmt: skip
+    second_page = [
+        _webank_row(
+            "20310305",
+            "基金申购",
+            "-1836.29",
+            "2236.27",
+            "示例户名丁|-示例子户-|示例产品丁",
+            "100000000000|00000000001",
+            "示例银行股份|有限公司",
+        ),
+        _webank_row(
+            "20310302",
+            "转账汇款",
+            "4072.56",
+            "4072.56",
+            "示例户名甲",
+            "620000000000|3907",
+            "示例银行股份|有限公司",
+            "备注甲",
+        ),
+    ]
+
+    top = 235.12
+    for row in first_page:
+        top = doc.cells(top, row) + 12
+    # The row the page break splits keeps each cell's first line here and
+    # continues at the top of the next page.
+    doc.cells(top, {col: lines[:1] for col, lines in split.items()}, single_shift=0.5)
+    doc.next_page(768.12)
+    top = doc.cells(235.12, {col: lines[1:] for col, lines in split.items() if lines[1:]}) + 12  # fmt: skip
+    for row in second_page:
+        top = doc.cells(top, row) + 12
+    doc.footer(top + 8)
+    doc.pdf.save(out_dir / "WeBank_8521_20310301-20310331.pdf")

@@ -279,6 +279,12 @@ providers:
       "5814": Assets:Bank:MYBank
     balance: true
 
+  webank_debit:
+    # 键是客户交易明细表「账号/卡号」的后四位
+    accounts:
+      "1234": Assets:Bank:WeBank
+    balance: true
+
 # 规则匹配
 rules:
   # 正则匹配 description，设置 target_payee
