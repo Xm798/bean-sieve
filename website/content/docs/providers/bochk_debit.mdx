@@ -1,0 +1,112 @@
+---
+title: 中银香港
+description: 解析中银香港（BOCHK）综合月结单 PDF 里的港元储蓄和外币储蓄交易，与账本对账
+---
+
+## 账单下载方式
+
+登录中银香港网上银行或手机银行，在电子月结单页面选择月份，下载综合月结单 PDF。一份文件同时包含港元储蓄和外币储蓄账户的交易。
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="bochk_debit" />
+
+文件名可以随意取，Bean-Sieve 只看内容：PDF 第一页同时出现繁体标题「綜合月結單」和页脚网址 `www.bochk.com` 才识别为中银香港综合月结单。文件名里的「BOCHK」不作为依据，中银香港的信用卡、证券等其他 PDF 不会被认成这一家。
+
+月结单第一页是财务摘要和账户概览，不解析。交易从「賬戶交易詳情」开始，到卡交易注释（「以中銀卡…」开头）或「重要事項」为止：
+
+- 只认「存款 → 儲蓄賬戶」下的两类账户：「港元儲蓄 (账号)」是一张港元表；「外幣儲蓄 (账号)」在表头下面按币种分段，每段以一行币种代码（如 `CNY`、`USD`）开头。
+- 每张表的列为日期、交易摘要、存入、提取、原幣結餘。每段以「承前結餘」开头（本期才开始使用的币种没有这一行），以「今期結餘」结尾，这两行不作为交易输出。
+- 交易行下面可以有几行明细，Bean-Sieve 用空格把它们接成描述。明细在月结单上按宽度折行，长的编号或名字可能被拆开，拼接后会多出一个空格，Bean-Sieve 不做还原。
+- 一段跨页时，下一页会重复账户标题、表头和币种行，Bean-Sieve 把它接回同一段。
+- 金额右对齐，按金额右边缘落在哪一列判断是存入、提取还是余额。存入记为收入，提取记为支出。
+
+月结单不印账单周期。「承前結餘」的日期是上一期的月结单日期，「今期結餘」的日期是本期月结单日期（页眉的「月結單日期」），账单周期取「承前結餘」日期的次日到月结单日期。月结单日期每月大致在同一天，但会因周末前后移动，Bean-Sieve 不假定固定的账单日。
+
+每段从承前结余（没有时为 0）起逐行加减金额，每一行都要等于该行印的原币结余，最后要等于今期结余；对不上说明漏读或误读了一行，整份文件报错。以下情况同样报错并指出文件，不做猜测：
+
+- 各页的月结单日期不一致，或某段的今期结余日期不是月结单日期；
+- 各段的承前结余日期不同，或整份月结单没有任何一段有承前结余（第一期月结单，无法确定周期起点）；
+- 交易日期不在账单周期内；
+- 「賬戶交易詳情」里出现定期存款、往来账户、投资、贷款等未见过的栏目或账户；
+- 同一币种出现在两个账户里；
+- 余额带负号或「DR」等未见过的写法，或任何认不出的行。
+
+## 配置示例
+
+```yaml title="bean-sieve.yaml" config
+providers:
+  bochk_debit:
+    balance: true
+    accounts:
+      HKD: Assets:Bank:BOCHK:HKD
+      CNY: Assets:Bank:BOCHK:CNY
+      USD: Assets:Bank:BOCHK:USD
+
+rules:
+  - description: "^利息$"
+    contra_account: Income:Bank:Interest
+  - description: "^REBATE MCI:"
+    contra_account: Income:Rebate:BOCHK
+```
+
+`accounts` 的键是币种代码：港元储蓄的交易用 `HKD`，外币储蓄每个币种一项。每个币种段都覆盖整个账单周期，没有交易的币种也一样：账本里落在周期内、月结单里却没有的分录列为 Extra。同一币种周期重叠的几份月结单一起传入时，只采纳命令行上靠前的一份。
+
+`balance: true` 时，每个有交易的币种在账单周期结束的次日生成一条余额断言，金额是该币种最后一笔交易后的原币结余。
+
+借记卡消费（`POS轉賬交易`）的明细以 `MCI:YYYY/MM/DD/` 开头，这是刷卡日期：Bean-Sieve 用它作为交易日期，交易行的日期作为入账日期，描述去掉这段前缀。卡回赠（明细以 `REBATE MCI:` 开头）在交易行的日期入账，保留交易行的日期和完整明细。没有明细的行（如 `利息`）以交易摘要作为描述。
+
+## 解析出的元数据字段
+
+| 字段 | 来源列 | 说明 |
+| :--- | :--- | :--- |
+| `transaction_type` | 交易摘要 | 交易行上的类别，如 `POS轉賬交易`、`轉賬交易`、`自動櫃員機現金交易`、`利息` |
+| `balance` | 原幣結餘 | 该笔交易后的余额，不含千分位逗号 |
+
+默认全部输出。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.bochk_debit.output_metadata` 列出的字段会追加到全局列表上。
+
+## 已知限制
+
+- 只支持见过的版面：「存款 → 儲蓄賬戶」下的港元储蓄和外币储蓄。定期存款、往来账户、投资、贷款等栏目出现在交易详情里时报错。
+- 港元和外币储蓄之间的换汇尚未见过；出现时两个币种段各有一行，两行都会保留，各自匹配账本里同一笔交易的两条 posting。
+- 交易没有稳定的编号，`order_id` 为空；明细里的名字可能被折行拆开，不提取交易对方，规则请按描述匹配。
+- 透支时余额的印法未见过，带负号或 `DR` 的余额会报错。
+- 交易从 PDF 的文字层读取，扫描件或图片转成的 PDF 读不出交易。
+
+## 输出样例
+
+仓库的 [`examples/bochk_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/bochk_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile bochk_203003.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+月结单日期为 2030 年 3 月 25 日，承前结余日期为 2 月 25 日，账单周期是 2 月 26 日到 3 月 25 日。人民币段本期才开始使用，没有承前结余，且跨到第二页；美元段没有交易。账本里按刷卡日 2 月 25 日记的 MERCHANT A 消费、工资、ATM 取款和人民币转入被匹配；卡回赠、水电费直接扣款、人民币转出和两笔利息输出为待录入分录；3 月 22 日的 store-f 在周期内、月结单里没有，被列为 Extra。输出末尾为港元和人民币各追加一条 3 月 26 日的余额断言。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+账单文件 `bochk_203003.pdf` 不是纯文本，这里不展开，可在 [`examples/bochk_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/bochk_debit) 下载。
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/bochk_debit/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/bochk_debit/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/bochk_debit/expected.bean</include>
+
+</Tab>
+
+</Tabs>

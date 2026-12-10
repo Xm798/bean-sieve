@@ -66,6 +66,7 @@ BANK_ORDER: tuple[str, ...] = (
     "cib",
     "cmbc",
     "bosc",
+    "bochk",
     "cncbi",
     "hsbchk",
     "welab",

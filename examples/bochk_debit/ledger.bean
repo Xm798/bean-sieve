@@ -1,0 +1,33 @@
+option "operating_currency" "HKD"
+
+2030-01-01 open Assets:Bank:BOCHK:HKD HKD
+2030-01-01 open Assets:Bank:BOCHK:CNY CNY
+2030-01-01 open Assets:Bank:BOCHK:USD USD
+2030-01-01 open Assets:Cash HKD
+2030-01-01 open Expenses:Shopping HKD
+2030-01-01 open Expenses:Utilities HKD
+2030-01-01 open Income:Bank:Interest
+2030-01-01 open Income:Rebate:BOCHK HKD
+2030-01-01 open Income:Salary HKD
+2030-01-01 open Income:Transfer CNY
+
+; Booked on the card trade date; the statement row is posted two days later.
+2030-02-25 * "MERCHANT A" "shopping"
+  Assets:Bank:BOCHK:HKD  -57.30 HKD
+  Expenses:Shopping
+
+2030-03-02 * "EMPLOYER B" "salary"
+  Assets:Bank:BOCHK:HKD  9418.60 HKD
+  Income:Salary
+
+2030-03-05 * "ATM withdrawal"
+  Assets:Bank:BOCHK:HKD  -1470.00 HKD
+  Assets:Cash
+
+2030-03-12 * "PAYEE D" "transfer in"
+  Assets:Bank:BOCHK:CNY  1742.83 CNY
+  Income:Transfer
+
+2030-03-22 * "store-f" "recorded in the ledger, absent from the statement"
+  Assets:Bank:BOCHK:HKD  -43.90 HKD
+  Expenses:Shopping

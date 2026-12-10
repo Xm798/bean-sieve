@@ -251,6 +251,14 @@ providers:
       "default": Assets:Bank:CNCBI:HKD
     balance: true
 
+  bochk_debit:
+    # 中银香港 综合月结单 PDF：键是币种代码，港元储蓄为 HKD，外币储蓄每个币种一项
+    accounts:
+      HKD: Assets:Bank:BOCHK:HKD
+      CNY: Assets:Bank:BOCHK:CNY
+      USD: Assets:Bank:BOCHK:USD
+    balance: true
+
   hsbchk_debit:
     # 汇丰香港 储蓄账户（CSV 不含账号，只配一个账户，键名随意）
     accounts:

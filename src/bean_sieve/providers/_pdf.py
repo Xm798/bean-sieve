@@ -58,12 +58,17 @@ def span_runs(
 
 @dataclass(frozen=True)
 class PdfCell:
-    """One printed cell: a span run, as span_runs() cuts it."""
+    """One printed cell: a span run, as span_runs() cuts it.
+
+    ``x1`` is the right edge of the run's last non-blank character, the stable
+    edge of a right-aligned amount.
+    """
 
     top: float
     x0: float
     size: float
     text: str
+    x1: float
 
 
 @dataclass(frozen=True)
@@ -92,7 +97,13 @@ def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
     return [
         sorted(
             (
-                PdfCell(span["bbox"][1], run[0]["bbox"][0], span["size"], text)
+                PdfCell(
+                    span["bbox"][1],
+                    run[0]["bbox"][0],
+                    span["size"],
+                    text,
+                    next(c["bbox"][2] for c in reversed(run) if not c["c"].isspace()),
+                )
                 for block in layout["blocks"]
                 for line in block.get("lines", [])
                 for span in line["spans"]

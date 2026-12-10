@@ -1438,3 +1438,92 @@ def hsbchk_credit(out_dir: Path) -> None:
     top = doc.row(top, dx, ("30MAY", "29MAY", "MERCHANT G", "CHN", "CN", "56.71", "", ""))  # fmt: skip
     doc.closing(top + doc.pitch, dx, rmb, "192.98", ("619.82", "284.46"))
     doc.pdf.save(out_dir / "Statement_2030-06.pdf")
+
+
+@generator("bochk_debit")
+def bochk_debit(out_dir: Path) -> None:
+    # china-t draws every glyph one em wide, so amounts are placed by their
+    # right edge, as the bank right-aligns them; the parser reads that edge.
+    pdf = PdfPage(font_size=7.5, fontname="china-t")
+
+    def put(x: float, top: float, text: str, size: float = 7.5) -> None:
+        pdf.put(x, top + size, text, size)
+
+    def right(x1: float, top: float, text: str) -> None:
+        put(x1 - fitz.get_text_length(text, pdf.fontname, pdf.font_size), top, text)
+
+    def page(number: int, footer_top: float) -> None:
+        put(57, 113.4, "CUSTOMER NAME", 11)
+        put(404, 113.4, "綜合月結單", 15)
+        put(404, 135.2, "「理財」客戶號碼")
+        right(566, 135.2, "00000000")
+        put(404, 149.0, "月結單日期")
+        right(566, 149.0, "2030/03/25")
+        put(404, 162.1, "頁數")
+        right(566, 162.1, f"{number}/2")
+        put(57, footer_top, "地址：BANK ADDRESS")
+        put(220, footer_top, "「理財」熱線：HOTLINE")
+        put(440, footer_top, "網址：www.bochk.com")
+        put(500, 820.4, "I/00000000", 6)
+
+    def heading(top: float, name: str, number: str) -> None:
+        put(57, top, f"{name} ({number})", 10.5)
+        for x, label in [(61, "日期"), (113, "交易摘要"), (346, "存入"), (448, "提取"), (535, "原幣結餘")]:  # fmt: skip
+            put(x, top + 17.3, label)
+
+    def row(top: float, day: str, kind: str, deposit: str = "", withdrawal: str = "", balance: str = "") -> None:  # fmt: skip
+        put(61, top, day)
+        put(113, top, kind)
+        for x1, amount in [(359, deposit), (461, withdrawal), (563, balance)]:
+            if amount:
+                right(x1, top, amount)
+
+    page(1, 805.0)
+    put(57, 283.6, "賬戶交易詳情", 13.5)
+    put(57, 315.6, "存款", 13.0)
+    put(61, 344.2, "儲蓄賬戶", 11.5)
+    heading(374.5, "港元儲蓄", "000-000-0-000001-0")
+    row(406.2, "2030/02/25", "承前結餘", balance="3,086.52")
+    row(419.3, "2030/02/27", "POS轉賬交易", withdrawal="57.30", balance="3,029.22")
+    put(113, 428.3, "MCI:2030/02/25/ MERCHANT A")
+    put(113, 437.3, "REF0001")
+    row(450.5, "2030/02/27", "轉賬交易", deposit="7.93", balance="3,037.15")
+    put(113, 459.5, "REBATE MCI:2030/02/25/ HKD")
+    put(113, 468.5, "7.93/MERCHANT A REF0001")
+    row(481.7, "2030/03/02", "轉賬交易", deposit="9,418.60", balance="12,455.75")
+    put(113, 490.7, "FPS/EMPLOYER B")
+    put(113, 499.7, "NAME/FRN20300302PAYC00")
+    put(113, 508.7, "01")
+    row(
+        521.9,
+        "2030/03/05",
+        "自動櫃員機現金交易",
+        withdrawal="1,470.00",
+        balance="10,985.75",
+    )
+    put(113, 530.9, "ATM")
+    row(544.1, "2030/03/09", "轉賬交易", withdrawal="1,093.45", balance="9,892.30")
+    put(113, 553.1, "FPS DD/UTILITY C/REF02")
+    row(566.3, "2030/03/20", "利息", deposit="46.27", balance="9,938.57")
+    row(579.5, "2030/03/25", "今期結餘", balance="9,938.57")
+    heading(598.6, "外幣儲蓄", "000-000-0-000002-0")
+    put(113, 630.2, "CNY")
+    row(643.4, "2030/03/12", "轉賬交易", deposit="1,742.83", balance="1,742.83")
+    put(113, 652.4, "FPS/PAYEE D/FRN203003")
+    put(113, 661.4, "12PAYC000000")
+
+    pdf.new_page()
+    page(2, 807.9)
+    heading(190.3, "外幣儲蓄", "000-000-0-000002-0")
+    put(113, 222.0, "CNY")
+    row(235.1, "2030/03/18", "轉賬交易", withdrawal="237.61", balance="1,505.22")
+    put(113, 244.1, "FPS/PAYEE E/F2030031800")
+    row(257.3, "2030/03/20", "利息", deposit="38.64", balance="1,543.86")
+    row(270.5, "2030/03/25", "今期結餘", balance="1,543.86")
+    put(113, 282.2, "USD")
+    row(295.4, "2030/02/25", "承前結餘", balance="4.83")
+    row(308.6, "2030/03/25", "今期結餘", balance="4.83")
+    put(57, 320.2, "以中銀卡或中銀信用卡於銀行賬戶進行交易時：", 6.5)
+    put(57, 365.0, "重要事項", 13.5)
+    put(57, 390.0, "placeholder notice text")
+    pdf.save(out_dir / "bochk_203003.pdf")
