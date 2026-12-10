@@ -1,0 +1,108 @@
+---
+title: 网商银行借记卡
+description: 解析网商银行网银导出的账户收支明细 XLSX，与账本对账
+---
+
+## 账单下载方式
+
+在网商银行的 App 或网银里查询账户收支明细，选好起止时间后导出 Excel 文件，得到「网商银行账户收支明细」`.xlsx`。菜单位置以当前版本为准。
+
+导出的范围由自己选，可以是一整年，也可以是任意一段日子。
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="mybank_debit" />
+
+文件名可以随意取。Bean-Sieve 读表格前 10 行，同时找到标题「网商银行账户收支明细」和「明细区间」才识别为这家银行：支付宝、微信的账单可能在交易对方里出现「网商银行」，只看银行名容易认错。只支持 `.xlsx`。
+
+表格开头几行是标题、打印日期、明细区间、客户信息和账户信息，Bean-Sieve 只读其中三项：
+
+- 明细区间（`YYYY-MM-DD HH:MM:SS-YYYY-MM-DD HH:MM:SS`），作为对账范围；
+- 卡号，取末四位作为 `card_last4`；
+- 币种，按中文币种名换成三位代码，人民币即 `CNY`。
+
+姓名、证件类型和证件号码不读取，也不会出现在输出、日志或报错里。
+
+表头是交易时间、交易金额、余额、对方户名、对方账号、对方机构名称、交易流水号、交易名称，之后每行一笔交易。表格里的单元格都是文本，金额带 `+` 或 `-` 号：`+` 是收入，`-` 是支出。「交易名称」作为描述，「对方户名」作为交易对方，「交易流水号」记为 `order_id`。对方户名、对方账号和对方机构名称照原样保留，包括打码的账号和 `name-a|...` 这种多个对方合在一起的写法。
+
+明细按时间从新到旧排列，Bean-Sieve 倒过来按从旧到新输出。同一时刻有几笔时，以「余额」列串起来的先后为准：每一行的余额必须等于下一行（更早一笔）的余额加上本行金额，否则整份文件报错。
+
+## 配置示例
+
+```yaml title="bean-sieve.yaml" config
+providers:
+  mybank_debit:
+    accounts:
+      "5814": Assets:Bank:MYBank
+    balance: true
+
+rules:
+  - description: "季度结息"
+    contra_account: Income:Bank:Interest
+  - description: "红包"
+    contra_account: Income:Rebate:MYBank
+```
+
+`accounts` 的键是卡号后四位。一份导出只含一个账户，有几个账户就列几项；对账时只把这份文件那个账户纳入 Extra 检查。
+
+明细区间就是这份导出的对账范围。账本里落在这段日期内、导出里却没有的分录会被列为 Extra，晚于最后一笔交易的也算在内；没有任何交易的导出同样有效，表示这段时间账户没有发生交易。
+
+几份导出的明细区间有重叠时（比如先导出了全年，又单独导出了最后一个月），重叠部分的交易只采纳命令行上靠前的那份，靠后那份只保留重叠范围之外的交易，避免重复入账。终端输出的 Statement selection 会列出取舍；两份在重叠日期内的笔数或金额合计对不上时，还会给出一条 Mismatch 提示。
+
+加 `balance: true` 会在输出末尾追加一条余额断言，金额取最后一笔交易后的账户余额，日期是明细区间最后一天的次日。
+
+## 解析出的元数据字段
+
+| 字段 | 来源列 | 说明 |
+| :--- | :--- | :--- |
+| `time` | 交易时间 | 时分秒 |
+| `order_id` | 交易流水号 | |
+| `balance` | 余额 | 交易后的余额 |
+| `counterparty_account` | 对方账号 | |
+| `counterparty_bank` | 对方机构名称 | |
+
+默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.mybank_debit.output_metadata` 列出的字段会追加到全局列表上。
+
+## 已知限制
+
+- 明细区间的结束时刻按「不含」处理：结束时间是某天 `00:00:00` 时，对账范围只到前一天。连续导出的几份文件首尾相接（上一份的结束时刻就是下一份的开始时刻），由此推断；若银行实际包含结束当天，这一天账本里多出的分录不会被列为 Extra。
+- 只支持人民币账户和 `.xlsx` 文件。币种不认识、表头或开头几行与上面描述的不符、某个单元格格式不对、明细不是从新到旧排列、余额串不起来、交易时间超出明细区间或交易流水号重复时，整份文件报错，报错信息给出文件名，问题出在某一行时还给出行号。
+- 不支持退款配对（`ignore_refund_pairs`）。理财产品的「撤销」不是对本账户某笔消费的退款。
+
+## 输出样例
+
+仓库的 [`examples/mybank_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/mybank_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile 网商银行账户收支明细.xlsx -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+导出的明细区间是 2030 年全年。账本里已有的 7 月 8 日快捷支付被匹配，不再输出；5 月 6 日同一时刻的两笔按余额先后输出，先转入再购买理财；账本里 10 月 15 日那笔在导出里找不到，被列为 Extra；2031 年 1 月 1 日那笔落在明细区间之外，不参与检查。输出末尾的余额断言取最后一笔红包后的余额，日期是 2031 年 1 月 1 日。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+账单文件 `网商银行账户收支明细.xlsx` 不是纯文本，这里不展开，可在 [`examples/mybank_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/mybank_debit) 下载。
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/mybank_debit/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/mybank_debit/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/mybank_debit/expected.bean</include>
+
+</Tab>
+
+</Tabs>

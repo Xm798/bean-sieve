@@ -263,6 +263,12 @@ providers:
       "2222": Assets:Bank:SoFi:Savings
     balance: true
 
+  mybank_debit:
+    # 键是明细「卡号」的后四位
+    accounts:
+      "5814": Assets:Bank:MYBank
+    balance: true
+
 # 规则匹配
 rules:
   # 正则匹配 description，设置 target_payee

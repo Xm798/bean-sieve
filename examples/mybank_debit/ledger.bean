@@ -1,0 +1,20 @@
+option "operating_currency" "CNY"
+
+2030-01-01 open Assets:Bank:MYBank CNY
+2030-01-01 open Assets:Bank:CMB CNY
+2030-01-01 open Assets:Alipay CNY
+2030-01-01 open Expenses:Shopping CNY
+2030-01-01 open Income:Bank:Interest CNY
+2030-01-01 open Income:Rebate:MYBank CNY
+
+2030-07-08 * "merchant-d" "快捷支付"
+  Assets:Bank:MYBank  -57.19 CNY
+  Expenses:Shopping
+
+2030-10-15 * "store-h" "recorded in the ledger, absent from the export"
+  Assets:Bank:MYBank  -38.60 CNY
+  Expenses:Shopping
+
+2031-01-01 * "store-i" "after the export's range"
+  Assets:Bank:MYBank  -64.29 CNY
+  Expenses:Shopping

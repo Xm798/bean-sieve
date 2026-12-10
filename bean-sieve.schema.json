@@ -453,6 +453,10 @@
         "sofi_debit": {
           "description": "SoFi 银行",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_type", "transaction_id", "balance"] } } } }]
+        },
+        "mybank_debit": {
+          "description": "网商银行借记卡",
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["balance", "counterparty_account", "counterparty_bank"] } } } }]
         }
       },
       "additionalProperties": { "$ref": "#/$defs/providerConfig" }
