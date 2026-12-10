@@ -10,5 +10,5 @@ option "operating_currency" "HKD"
   Expenses:Food:Meal
 
 2030-06-12 * "store-h" "recorded in the ledger, absent from the statement"
-  Liabilities:CreditCard:HSBCHK:8888  -42.00 HKD
+  Liabilities:CreditCard:HSBCHK:8888  -46.00 HKD
   Expenses:Shopping

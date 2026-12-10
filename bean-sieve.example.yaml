@@ -148,9 +148,11 @@ providers:
 
   hsbchk_credit:
     # CSV 不含卡号：多张卡时在文件名里加卡后四位，如 TransactionHistory_8888.csv；
-    # 只有 1 张卡时可保留原文件名 TransactionHistory.csv，只配一个 account
+    # 只有 1 张卡时可保留原文件名 TransactionHistory.csv，只配一个 account。
+    # PDF 月结单的港币、人民币子账户卡号不同，两个后四位都要配，通常指向同一账户
     accounts:
       "8888": Liabilities:CreditCard:HSBCHK:8888
+      "5555": Liabilities:CreditCard:HSBCHK:8888
 
   cncbi_credit:
     # 港币和人民币两个账户的号码末四位相同，指向同一个负债账户即可

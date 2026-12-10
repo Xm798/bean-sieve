@@ -1283,3 +1283,158 @@ def cncbi_credit(out_dir: Path) -> None:
     ):
         put(45.5, 60.0 + 14.0 * index, text, "helv", 7)
     pdf.save(out_dir / "CNCBI_3006_statement.pdf")
+
+
+class _HsbcStatement:
+    """The HSBC HK card statement, positioned by each cell's top edge.
+
+    Cells are drawn in the PDF base fonts (Courier for the table, Helvetica
+    for labels), whose metrics give the bank's column geometry: the table
+    font is 4.8pt per character, and continuation pages shift it 1.9pt left.
+    """
+
+    pitch = 8.4
+
+    def __init__(self, pages: int) -> None:
+        self.pdf = PdfPage(font_size=8.0, width=595.44, height=841.68)
+        self.pages = pages
+        self.number = 1
+
+    def new_page(self) -> None:
+        self.pdf.new_page()
+        self.number += 1
+
+    def put(self, x: float, top: float, text: str, font: str = "cobo") -> None:
+        size = 6.7 if font == "helv" else 8.0
+        baseline = top + fitz.Font(font).ascender * size
+        self.pdf.put(x, baseline, text, size, fontname=font)
+
+    def words(self, x: float, top: float, text: str) -> None:
+        offset = 0
+        for word in text.split(" "):
+            if word:
+                self.put(x + offset * 4.8, top, word)
+            offset += len(word) + 1
+
+    def right(self, x1: float, top: float, text: str) -> None:
+        self.put(x1 - fitz.get_text_length(text, "cobo", 8.0), top, text)
+
+    def heading(self, title: str) -> None:
+        self.put(64.3, 56.8, title, "helv")
+        self.put(490.0, 112.7, "Page", "helv")
+        self.put(515.0, 112.7, f"{self.number} / {self.pages}", "helv")
+
+    def table_header(self, top: float, dx: float, card: str, sub: str, balance: str) -> None:  # fmt: skip
+        ccy = _hsbc_currency(sub)
+        self.put(66.4 + dx, top, "Account number", "helv")
+        self.words(158.6 + dx, top, card)
+        self.put(254.6 + dx, top, f"{sub} Sub-account", "helv")
+        self.put(360.7 + dx, top, "Statement balance", "helv")
+        self.put(499.4 + dx, top, f"{ccy}{balance}")
+        top += 25.4 if dx == 0 else 24.9
+        for x, label in ((65.7, "Post date"), (97.9, "Trans date"), (266.6, "Description of transaction"), (495.1, f"Amount ({ccy})")):  # fmt: skip
+            self.put(x + dx, top, label, "helv")
+
+    def row(self, top: float, dx: float, cells: tuple[str, ...]) -> float:
+        post, trans, merchant, city, country, amount, credit, channel = cells
+        p = 70.5 + dx
+        self.put(p, top, post)
+        self.put(p + 32.2, top, trans)
+        self.words(p + 66.3, top, merchant)
+        if city:
+            self.put(p + 191.1, top, city)
+            self.put(p + 263.1, top, country)
+        self.right(558.0 + dx, top, amount)
+        if credit:
+            self.put(558.7 + dx, top, "CR", "cour")
+        top += self.pitch
+        if channel:
+            self.words(p + 66.3, top, channel)
+            top += self.pitch
+        return top
+
+    def closing(self, top: float, dx: float, card: str, balance: str, summary: tuple[str, str] | None) -> None:  # fmt: skip
+        p = 70.5 + dx
+        if summary:
+            self.words(p + 95.1, top, 'Note: "CR" means Credit transaction / balance')
+            top += 2 * self.pitch
+        self.words(p + 66.3, top, f"**** REWARDCASH SUMMARY FOR CARD NUMBER {card.replace(' ', '')} ****")  # fmt: skip
+        self.words(p + 66.3, top + self.pitch, "REWARDCASH EARNED")
+        self.put(p + 243.9, top + self.pitch, ":")
+        self.put(p + 371.5, top + self.pitch, "5")
+        top += 3 * self.pitch
+        self.words(p + 66.3, top, "STATEMENT BALANCE")
+        self.right(558.0 + dx, top, balance)
+        if summary:
+            self.words(p + 152.7, top + self.pitch, "***** TRANSACTION SUMMARY *****")
+            lines = [("CREDIT/PAYMENT", f"{summary[0]}CR"), ("PURCHASES AND INSTALMENTS", summary[1]), ("TOTAL ACCOUNT BALANCE", balance)]  # fmt: skip
+            for i, (label, value) in enumerate(lines, start=2):
+                self.words(p + 66.3, top + i * self.pitch, label)
+                self.put(p + 243.9, top + i * self.pitch, ":")
+                self.put(p + 344.7, top + i * self.pitch, value)
+
+    def first_page(self, card: str, sub: str, previous: str, balance: str) -> float:
+        """Draw a sub-account's first page down to its card line; return the next top."""
+        ccy = _hsbc_currency(sub)
+        self.heading("Statement of HSBC UnionPay Dual Currency Card")
+        self.put(64.3, 140.0, "CARDHOLDER A", "helv")
+        self.put(64.3, 157.1, "FLAT 1 SAMPLE ROAD", "helv")
+        self.put(410.8, 157.1, "Statement Date", "helv")
+        self.put(64.3, 168.4, "SAMPLE DISTRICT", "helv")
+        for x, part in ((420.0, "03"), (434.4, "JUN"), (453.6, "2030")):
+            self.put(x, 168.4, part)
+        self.put(344.1, 179.6, "Account Number", "helv")
+        self.put(474.7, 179.6, "Credit Limit", "helv")
+        self.table_header(236.0, 0.0, card, sub, balance)
+        self.words(136.8, 289.6, "PREVIOUS BALANCE")
+        self.right(558.0, 289.6, previous)
+        self.words(136.8, 314.8, f"{card} CARDHOLDER A")
+        self.put(88.0, 712.6, "Statement date", "helv")
+        self.put(197.0, 712.6, "Statement balance", "helv")
+        self.words(101.0, 721.3, "03 JUN 2030")
+        self.put(232.5, 721.3, f"{ccy}{balance}")
+        self.put(88.0, 740.0, "Please pay by", "helv")
+        self.words(101.0, 750.0, "28 JUN 2030")
+        return 323.2
+
+    def information_page(self) -> None:
+        self.new_page()
+        self.heading("Information about your statement of HSBC UnionPay Dual Currency card(s)")  # fmt: skip
+        self.put(64.3, 140.0, "Payment methods", "helv")
+        self.put(64.3, 150.0, "Cheques should be crossed and made payable to the Bank", "helv")  # fmt: skip
+
+
+def _hsbc_currency(sub: str) -> str:
+    return "HKD" if sub == "HKD" else "CNY"
+
+
+@generator("hsbchk_credit")
+def hsbchk_credit(out_dir: Path) -> None:
+    # Only the PDF is generated; TransactionHistory_8888.csv is hand-written.
+    hkd, rmb = "0000 1234 5678 8888", "0000 1234 5678 5555"
+    doc = _HsbcStatement(pages=5)
+
+    top = doc.first_page(hkd, "HKD", "317.46", "38.00")
+    top = doc.row(top, 0.0, ("20MAY", "19MAY", "IFS PAYMENT - THANK YOU", "", "", "317.46", "CR", ""))  # fmt: skip
+    top = doc.row(top, 0.0, ("03JUN", "02JUN", "CAFE-A", "HKG", "HK", "38.00", "", "APPLE PAY-MOBILE:4321"))  # fmt: skip
+    doc.closing(top + doc.pitch, 0.0, hkd, "38.00", ("317.46", "38.00"))
+    doc.put(562.0, 800.0, "6")
+    doc.information_page()
+
+    doc.new_page()
+    top = doc.first_page(rmb, "RMB", "528.34", "192.98")
+    top = doc.row(top, 0.0, ("08MAY", "07MAY", "IFS PAYMENT - THANK YOU", "", "", "528.34", "CR", ""))  # fmt: skip
+    top = doc.row(top, 0.0, ("16MAY", "14MAY", "MERCHANT E", "CHN", "CN", "136.27", "", "UNIONPAY QR"))  # fmt: skip
+    top = doc.row(top, 0.0, ("22MAY", "21MAY", "SHOP-F", "CHN", "CN", "91.48", "", "REWARD+ QR"))  # fmt: skip
+    doc.put(562.0, 800.0, "7")
+    doc.information_page()
+
+    # The RMB table continues on a page that sets it 1.9pt further left.
+    doc.new_page()
+    dx = -1.9
+    doc.heading("Statement of HSBC UnionPay Dual Currency Card")
+    doc.table_header(145.3, dx, rmb, "RMB", "192.98")
+    top = doc.row(190.0, dx, ("25MAY", "24MAY", "SHOP-F", "CHN", "CN", "91.48", "CR", "REWARD+ QR"))  # fmt: skip
+    top = doc.row(top, dx, ("30MAY", "29MAY", "MERCHANT G", "CHN", "CN", "56.71", "", ""))  # fmt: skip
+    doc.closing(top + doc.pitch, dx, rmb, "192.98", ("619.82", "284.46"))
+    doc.pdf.save(out_dir / "Statement_2030-06.pdf")

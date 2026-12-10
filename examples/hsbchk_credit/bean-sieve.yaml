@@ -10,9 +10,11 @@ defaults:
 
 providers:
   hsbchk_credit:
-    # The CSV carries no card number: the "_8888" filename suffix supplies it.
+    # The PDF keys each sub-account by its own card number; the CSV carries
+    # none, so the "_8888" filename suffix supplies it.
     accounts:
       "8888": Liabilities:CreditCard:HSBCHK:8888
+      "5555": Liabilities:CreditCard:HSBCHK:8888
     ignore_refund_pairs: true
 
 rules:

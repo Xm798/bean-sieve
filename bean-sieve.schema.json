@@ -368,7 +368,7 @@
         },
         "hsbchk_credit": {
           "description": "汇丰香港信用卡",
-          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_status", "country", "district", "direction"] } } } }]
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_status", "country", "district", "direction", "channel"] } } } }]
         },
         "cncbi_credit": {
           "description": "中信银行（国际）信用卡",

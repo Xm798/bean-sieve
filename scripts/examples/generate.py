@@ -10,8 +10,9 @@ content changed.
 
 The output is deterministic: rerunning on an unchanged generator reproduces
 the committed bytes. Examples whose statement was written by hand (cncbi_debit,
-hsbchk_credit, hsbchk_debit, wechat) have no generator; their committed file is
-the source of truth.
+hsbchk_debit, wechat) have no generator; their committed file is the source of
+truth. hsbchk_credit generates only its PDF statement and keeps its
+hand-written CSV.
 """
 
 import argparse
