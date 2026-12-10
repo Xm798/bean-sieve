@@ -135,7 +135,7 @@ class BOCDebitProvider(BaseProvider):
 
     @classmethod
     def _match_filename(cls, file_path: Path) -> bool:
-        # boc_credit, registered first, claims PDFs by the same keyword, so
+        # The bank's name in a file name also fits boc_credit's statement, so
         # this provider recognises its PDF by the title only.
         if file_path.suffix.lower() == ".pdf":
             return False

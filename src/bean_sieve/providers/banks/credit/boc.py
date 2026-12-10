@@ -29,7 +29,8 @@ class BOCCreditProvider(BaseProvider):
     provider_id = "boc_credit"
     provider_name = "中国银行信用卡"
     supported_formats = [".pdf"]
-    filename_keywords = ["中国银行"]
+    # The bank's name in a file name also fits boc_debit's history PDF, so a
+    # statement is recognised by its printed title only.
     content_keywords = ["中国银行信用卡账单"]
     per_card_statement = True  # Each card is repaid separately (按卡管理).
     refund_by_description = True

@@ -22,12 +22,28 @@ class TestBOCCreditProvider:
         assert ".pdf" in provider.supported_formats
 
     def test_can_handle(self):
-        assert BOCCreditProvider.can_handle(
-            Path("中国银行信用卡电子合并账单2025年12月账单.PDF")
-        )
-        assert BOCCreditProvider.can_handle(Path("中国银行信用卡账单.pdf"))
         assert not BOCCreditProvider.can_handle(Path("boc_statement.csv"))
         assert not BOCCreditProvider.can_handle(Path("statement.pdf"))
+
+    @pytest.mark.parametrize(
+        "name",
+        ["statement.pdf", "BOC_交易流水明细清单_20300403.pdf", "中国银行.PDF"],
+    )
+    def test_statement_is_claimed_whatever_its_file_name(self, tmp_path, name):
+        [example] = EXAMPLE.glob("*.pdf")
+        path = tmp_path / name
+        path.write_bytes(example.read_bytes())
+
+        assert BOCCreditProvider.can_handle(path)
+
+    def test_pdf_named_with_the_bank_needs_the_title(self, tmp_path):
+        path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.pdf"
+        doc = fitz.open()
+        doc.new_page().insert_text((40, 40), "statement 2030-01-02")
+        doc.save(path)
+        doc.close()
+
+        assert not BOCCreditProvider.can_handle(path)
 
     @staticmethod
     def _can_handle_first_page(tmp_path: Path, text: str) -> bool:

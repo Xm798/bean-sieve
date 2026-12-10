@@ -392,11 +392,12 @@ class TestDetection:
         assert not BOCCreditProvider.can_handle(path)
         assert isinstance(auto_detect_provider(path), BOCDebitProvider)
 
-    def test_pdf_named_with_the_bank_goes_to_boc_credit(self, tmp_path: Path) -> None:
-        """boc_credit claims any PDF named 中国银行 and is asked first."""
+    def test_pdf_named_with_the_bank_goes_to_boc_debit(self, tmp_path: Path) -> None:
         path = write_pdf(tmp_path / "中国银行流水.pdf", mock_pages())
 
-        assert isinstance(auto_detect_provider(path), BOCCreditProvider)
+        assert not BOCCreditProvider.can_handle(path)
+        assert BOCDebitProvider.can_handle(path)
+        assert isinstance(auto_detect_provider(path), BOCDebitProvider)
 
     def test_credit_pdf_named_with_the_bank_is_not_claimed(
         self, tmp_path: Path
