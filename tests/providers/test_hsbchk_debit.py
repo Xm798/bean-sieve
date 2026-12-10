@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from bean_sieve.api import full_reconcile
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.hsbchk import HSBCHKDebitProvider
 
@@ -168,3 +169,46 @@ def test_header_case_is_ignored(tmp_path: Path) -> None:
     assert txn.date == date(2030, 4, 2)
     assert txn.amount == Decimal("-5.00")
     assert txn.currency == "HKD"
+
+
+def test_csv_only_run_bounds_extra_by_the_tolerance_widened_span(
+    tmp_path: Path,
+) -> None:
+    """The CSV prints no range, so Extra reaches date_tolerance past its rows."""
+    statement = write_csv(
+        tmp_path,
+        [
+            '05/03/2031,DEPOSIT PLACEHOLDER,"1,382.64"\t,HKD,"5,617.29"\t,HKD',
+            '20/03/2031,ATM WITHDRAWAL PLACEHOLDER,"-275.40"\t,HKD,"5,341.89"\t,HKD',
+        ],
+    )
+    entries = list(
+        zip(
+            ["2031-03-02", "2031-03-03", "2031-03-10", "2031-03-22", "2031-03-23"],
+            ["-22.53", "-27.36", "-34.12", "-42.43", "-46.26"],
+            strict=True,
+        )
+    )
+    ledger = tmp_path / "ledger.bean"
+    ledger.write_text(
+        "2030-01-01 open Assets:Bank:HSBCHK:HKD\n2030-01-01 open Expenses:Misc\n"
+        + "".join(
+            f'{day} * "payee-x"\n  Assets:Bank:HSBCHK:HKD  {amount} HKD\n  Expenses:Misc\n'
+            for day, amount in entries
+        ),
+        encoding="utf-8",
+    )
+    config = tmp_path / "bean-sieve.yaml"
+    config.write_text(
+        "defaults:\n  date_tolerance: 2\nproviders:\n  hsbchk_debit:\n"
+        '    accounts:\n      "HKD": Assets:Bank:HSBCHK:HKD\n',
+        encoding="utf-8",
+    )
+
+    result = full_reconcile([statement], ledger, config_path=config)
+
+    assert sorted(str(e.txn.date) for e in result.match_result.extra) == [
+        "2031-03-03",
+        "2031-03-10",
+        "2031-03-22",
+    ]

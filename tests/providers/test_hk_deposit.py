@@ -4,6 +4,7 @@ Lines are built from synthetic cells; no bank layout is assumed beyond the
 module's own grammar.
 """
 
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -273,6 +274,221 @@ class TestBlockReader:
         assert message in str(error.value)
 
 
+def above() -> BlockReader:
+    return BlockReader(
+        FILE,
+        opening_labels=["B/F BALANCE"],
+        closing_labels=["C/F"],
+        description_above=True,
+    )
+
+
+def feed(r: BlockReader, block: Block, *lines: tuple[int | None, str, dict]) -> None:
+    for day, text, amounts in lines:
+        r.add(
+            block,
+            None if day is None else date(2030, 1, day),
+            text,
+            {k: Decimal(v) for k, v in amounts.items()},
+        )
+
+
+def summary(block: Block) -> list[tuple]:
+    return [
+        (row.day.day, row.descriptions, str(row.amount), row.printed_balance and str(row.printed_balance), str(row.balance))
+        for row in block.rows
+    ]  # fmt: skip
+
+
+class TestDescriptionAbove:
+    def test_dated_text_then_undated_amount_line(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        feed(r, block, (3, "DEPOSIT", {}), (None, "REF-A", {D: "37.58", B: "37.58"}))
+        r.finish()
+
+        assert summary(block) == [(3, ["DEPOSIT", "REF-A"], "-37.58", "37.58", "37.58")]
+
+    def test_dated_line_with_amounts_is_a_whole_row(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        feed(r, block, (1, "B/F BALANCE", {B: "64.29"}), (4, "CREDIT INTEREST", {D: "0.62", B: "64.91"}))  # fmt: skip
+
+        assert summary(block) == [(4, ["CREDIT INTEREST"], "-0.62", "64.91", "64.91")]
+
+    def test_undated_amount_line_after_a_row_carries_the_day(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        feed(r, block, (5, "CARD A", {W: "4.63"}), (None, "CARD B", {W: "7.18"}))
+
+        assert [(row.day, row.descriptions) for row in block.rows] == [
+            (date(2030, 1, 5), ["CARD A"]),
+            (date(2030, 1, 5), ["CARD B"]),
+        ]
+
+    def test_balance_printed_on_the_day_s_last_row_only(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        feed(r, block, (1, "B/F BALANCE", {B: "95.40"}), (5, "CARD A", {W: "4.63"}), (None, "CARD B", {W: "7.18", B: "83.59"}))  # fmt: skip
+
+        assert summary(block) == [
+            (5, ["CARD A"], "4.63", None, "90.77"),
+            (5, ["CARD B"], "7.18", "83.59", "83.59"),
+        ]
+
+    def test_wrong_balance_on_the_day_s_last_row_raises(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        with pytest.raises(ValueError, match=f"{FILE}: HKD: balance after the row of 2030-01-05 .* is 83.60, the rows add up to 83.59"):  # fmt: skip
+            feed(r, block, (1, "B/F BALANCE", {B: "95.40"}), (5, "CARD A", {W: "4.63"}), (None, "CARD B", {W: "7.18", B: "83.60"}))  # fmt: skip
+
+    def test_two_two_line_rows_on_one_day(self):
+        r = above()
+        block = r.enter("CNY", "CNY")
+        feed(
+            r,
+            block,
+            (7, "WITHDRAWAL", {}),
+            (None, "REF-C", {D: "14.86"}),
+            (None, "WITHDRAWAL", {}),
+            (None, "REF-D", {W: "3.95", B: "10.91"}),
+        )
+        r.finish()
+
+        assert summary(block) == [
+            (7, ["WITHDRAWAL", "REF-C"], "-14.86", None, "14.86"),
+            (7, ["WITHDRAWAL", "REF-D"], "3.95", "10.91", "10.91"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("lines", "message"),
+        [
+            ([(None, "payee-a", {})], "line before the block's first dated row"),
+            ([(1, "B/F BALANCE", {B: "3.50"}), (None, "payee-a", {W: "1.22"})], "line before the block's first dated row"),
+            ([(3, "DEPOSIT", {}), (4, "WITHDRAWAL", {})], "line dated 2030-01-04 below 1 description lines without an amount"),
+            ([(3, "DEPOSIT", {}), (1, "B/F BALANCE", {B: "3.50"})], "line dated 2030-01-01 below 1 description lines without an amount"),
+            ([(3, "CARD", {W: "1.22"}), (None, "", {W: "2.96"})], "row of 2030-01-03 has no description"),
+            ([(3, "CARD", {B: "1.22"})], "exactly one of deposit and withdrawal: row 1"),
+        ],
+    )  # fmt: skip
+    def test_layout_errors_name_the_file(self, lines, message):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        with pytest.raises(ValueError, match=str(FILE)) as error:
+            feed(r, block, *lines)
+        assert message in str(error.value)
+
+    def test_enter_another_block_while_lines_wait(self):
+        r = above()
+        block = r.enter("USD", "USD")
+        feed(r, block, (3, "DEPOSIT", {}))
+
+        with pytest.raises(ValueError, match=f"{FILE}: USD: 1 description lines without an amount before block 'CNY'"):  # fmt: skip
+            r.enter("CNY", "CNY")
+
+    def test_finish_while_lines_wait(self):
+        r = above()
+        feed(r, r.enter("HKD", "HKD"), (3, "CARD", {W: "1.22"}))
+        feed(r, r.enter("USD", "USD"), (3, "DEPOSIT", {}), (None, "REF-E", {}))
+
+        with pytest.raises(ValueError, match=re.escape(f"{FILE}: USD: 2 description lines without an amount after the last row")):  # fmt: skip
+            r.finish()
+
+    def test_resumed_block_keeps_its_waiting_lines(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        feed(r, block, (3, "DEPOSIT", {}))
+
+        assert r.enter("HKD", "HKD") is block
+        feed(r, block, (None, "REF-F", {D: "9.09"}))
+        r.finish()
+
+        assert summary(block) == [(3, ["DEPOSIT", "REF-F"], "-9.09", None, "9.09")]
+
+    def test_carried_day_belongs_to_its_block(self):
+        r = above()
+        feed(r, r.enter("HKD", "HKD"), (3, "CARD", {W: "1.22"}))
+        other = r.enter("USD", "USD")
+
+        with pytest.raises(ValueError, match="USD: line before the block's first dated row"):  # fmt: skip
+            feed(r, other, (None, "CARD", {W: "1.22"}))
+
+    def test_resumed_block_keeps_its_carried_day(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        feed(r, block, (3, "CARD A", {W: "1.22"}))
+
+        assert r.enter("HKD", "HKD") is block
+        feed(r, block, (None, "CARD B", {W: "2.96"}))
+
+        assert [row.day for row in block.rows] == [date(2030, 1, 3)] * 2
+
+    def test_line_for_a_block_left_behind_raises(self):
+        r = above()
+        first = r.enter("HKD", "HKD")
+        feed(r, first, (3, "CARD A", {W: "1.22"}))
+        feed(r, r.enter("USD", "USD"), (5, "DEPOSIT", {}))
+
+        with pytest.raises(ValueError, match=f"{FILE}: HKD: line after block 'USD' was entered"):  # fmt: skip
+            feed(r, first, (None, "CARD B", {W: "2.96"}))
+        assert len(first.rows) == 1
+
+    @pytest.mark.parametrize(
+        ("closing", "message"),
+        [
+            (False, "block 'HKD' printed again after block 'USD'"),
+            (True, "block 'HKD' printed again after its closing row"),
+        ],
+    )
+    def test_enter_an_earlier_block_while_lines_wait(self, closing, message):
+        r = above()
+        first = r.enter("HKD", "HKD")
+        feed(r, first, (1, "B/F BALANCE", {B: "4.48"}))
+        if closing:
+            feed(r, first, (2, "C/F", {B: "4.48"}))
+        feed(r, r.enter("USD", "USD"), (3, "DEPOSIT", {}))
+
+        with pytest.raises(ValueError, match=f"{FILE}: {message}"):
+            r.enter("HKD", "HKD")
+
+    def test_through_cells(self):
+        r = above()
+        block = r.enter("HKD", "HKD")
+        for line, day in (
+            (
+                [
+                    cell(60, "2030/01/01"),
+                    cell(110, "B/F BALANCE"),
+                    amount(560, "56.42"),
+                ],
+                date(2030, 1, 1),
+            ),
+            ([cell(60, "2030/01/09"), cell(110, "DEPOSIT")], date(2030, 1, 9)),
+            ([cell(110, "REF-B"), amount(380, "38.55"), amount(560, "94.97")], None),
+        ):
+            parts = split_line(line, columns(), FILE)
+            texts = [c.text for c in parts.text if c.x0 >= 110]
+            r.add(block, day, " ".join(texts), parts.amounts)
+        r.add(block, None, "CARD", split_line([cell(110, "CARD"), amount(470, "3.15")], columns(), FILE).amounts)  # fmt: skip
+
+        assert block.rows[0].descriptions == ["DEPOSIT", "REF-B"]
+        assert block.rows[0].amount == Decimal("-38.55")
+        assert [row.day for row in block.rows] == [date(2030, 1, 9)] * 2
+        with pytest.raises(ValueError, match="is 94.97, the rows add up to 148.24"):
+            r.add(block, None, "x", split_line([amount(380, "56.42"), amount(560, "94.97")], columns(), FILE).amounts)  # fmt: skip
+
+    def test_default_mode_is_unchanged(self):
+        r = reader()
+        block = r.enter("HKD", "HKD")
+        r.add(block, date(2030, 1, 3), "CARD", {W: Decimal("1.22")})
+        r.add(block, None, "payee-a", {})
+        r.finish()
+
+        assert block.rows[0].descriptions == ["CARD", "payee-a"]
+        with pytest.raises(ValueError, match="exactly one of deposit and withdrawal"):
+            r.add(block, date(2030, 1, 4), "DEPOSIT", {})
+
+
 def chain(opening: str | None, *lines: tuple[int, str, dict], closing: str | None = None) -> Block:  # fmt: skip
     """Feed rows of (day, signed flow, printed balance or None) to one HKD block."""
     r = reader()
@@ -372,6 +588,26 @@ class TestStatementPeriod:
             statement_period(blocks, self.END, FILE)
         assert message in str(error.value)
 
+    def test_start_without_opening_takes_the_earliest_row(self):
+        blocks = [_block("HKD", None, 9, 20), _block("CNY", None, 4)]
+
+        assert statement_period(blocks, self.END, FILE, start_without_opening=True) == (date(2030, 1, 4), self.END)  # fmt: skip
+
+    def test_start_without_opening_and_no_rows_raises(self):
+        with pytest.raises(ValueError, match=f"{FILE}: no brought-forward row"):
+            statement_period([_block("USD", None)], self.END, FILE, start_without_opening=True)  # fmt: skip
+
+    def test_start_without_opening_ignored_when_a_block_has_one(self):
+        blocks = [_block("HKD", None, 3), _block("USD", 1)]
+
+        assert statement_period(blocks, self.END, FILE, start_without_opening=True) == (date(2030, 1, 2), self.END)  # fmt: skip
+        with pytest.raises(ValueError, match="outside the period"):
+            statement_period([_block("HKD", None, 1), _block("USD", 1)], self.END, FILE, start_without_opening=True)  # fmt: skip
+
+    def test_start_without_opening_after_the_statement_date_raises(self):
+        with pytest.raises(ValueError, match=f"{FILE}: earliest row 2030-01-05 is after"):  # fmt: skip
+            statement_period([_block("HKD", None, 5)], date(2030, 1, 4), FILE, start_without_opening=True)  # fmt: skip
+
     def test_row_after_statement_date_raises(self):
         with pytest.raises(ValueError, match="outside the period"):
             statement_period([_block("HKD", 1, 5)], date(2030, 1, 4), FILE)
@@ -414,6 +650,16 @@ class TestStatementPeriodOpeningInPeriod:
 
         with pytest.raises(ValueError, match="2030-02-01 is after the statement date"):
             statement_period(blocks, self.END, FILE, opening_in_period=True)
+
+    @pytest.mark.parametrize(
+        ("blocks", "start"),
+        [
+            ([_block("HKD", 1, 1), _block("USD", None, 3)], date(2030, 1, 1)),
+            ([_block("HKD", None, 9), _block("USD", None, 4)], date(2030, 1, 4)),
+        ],
+    )
+    def test_combined_with_start_without_opening(self, blocks, start):
+        assert statement_period(blocks, self.END, FILE, opening_in_period=True, start_without_opening=True) == (start, self.END)  # fmt: skip
 
 
 class TestCoverages:
