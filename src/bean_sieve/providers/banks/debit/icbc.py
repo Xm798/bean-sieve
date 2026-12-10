@@ -12,7 +12,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import pdf_layouts
+from ..._pdf import join_wrapped, pdf_layouts
 from ..._tabular import (
     currency_code,
     first_masked_card_last4,
@@ -27,7 +27,6 @@ from .._icbc import (
     history_cells,
     history_table,
     icbc_detail_layout,
-    join_wrapped,
     read_icbc_detail,
 )
 

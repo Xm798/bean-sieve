@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from _common import generator, write_text
-from gen_pdf import icbc_debit_history
+from gen_pdf import boc_debit_statement, icbc_debit_history
 
 
 @generator("alipay")
@@ -117,6 +117,31 @@ def boc_debit(out_dir: Path) -> None:
         lines.append("\t".join(cells))
     content = "\ufeff" + "\r\n".join(lines) + "\r\n"
     write_text(out_dir / "中国银行借记卡.csv", content, encoding="utf-16-le")
+
+    # The PDF ends on 04-03, so it outranks the download on its first two rows
+    # and the download fills the rest of April. Its name leaves out 中国银行,
+    # which boc_credit claims PDFs by.
+    # date, time, amount, balance, summary, channel, remark, counterparty,
+    # counter_account, counter_bank; newest first
+    pages = [
+        [
+            ("2030-04-03", "12:31:46", "-35.00", "7,965.00", "网上快捷支付", "在线交易网关", "支付宝-午餐", "支付宝-restaurant-b", "2000000000000006", ""),
+            ("2030-04-01", "08:30:00", "8,000.00", "8,000.00", "代发工资", "批量代发", "--工资", "employer-a", "1000000000000003", "示例银行股份有限公司测|试分行"),
+            ("2030-03-27", "20:16:33", "-2,154.36", "0.00", "转账支出", "其他", "跨行转出", "测试用户", "6000000000000000029", "示例银行股份有限公司测|试分行"),
+        ],
+        [
+            ("2030-03-21", "00:41:09", "7.54", "2,154.36", "结息", "其他", "", "", "", ""),
+            ("2030-03-18", "18:02:55", "-67.08", "2,146.82", "网上支付", "网上银行", "", "示例网络科技有限公|司乙", "", ""),
+        ],
+    ]  # fmt: skip
+    boc_debit_statement(
+        out_dir / "BOC_交易流水明细清单_20300403.pdf",
+        pages,
+        period=("2030-03-16", "2030-04-03"),
+        card="6000000000000000017",
+        account="000000000017",
+        printed="2030/04/05 10:15:20",
+    )
 
 
 @generator("lemfi")

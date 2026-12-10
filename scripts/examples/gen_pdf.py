@@ -1711,3 +1711,127 @@ def webank_debit(out_dir: Path) -> None:
         top = doc.cells(top, row) + 12
     doc.footer(top + 8)
     doc.pdf.save(out_dir / "WeBank_8521_20310301-20310331.pdf")
+
+
+# Column label, its x0, and how its cells align: a centre x, or ("right", x1).
+BOC_DEBIT_COLUMNS: list[tuple[str, float, tuple[str, float]]] = [
+    ("记账日期", 46.0, ("centre", 64.0)),
+    ("记账时间", 108.5, ("centre", 126.5)),
+    ("币别", 173.5, ("centre", 182.5)),
+    ("金额", 232.5, ("right", 269.0)),
+    ("余额", 296.5, ("right", 335.0)),
+    ("交易名称", 347.5, ("centre", 365.5)),
+    ("渠道", 410.0, ("centre", 419.0)),
+    ("网点名称", 463.0, ("centre", 481.0)),
+    ("附言", 545.5, ("centre", 554.5)),
+    ("对方账户名", 606.0, ("centre", 628.5)),
+    ("对方卡号/账号", 671.8, ("centre", 701.0)),
+    ("对方开户行", 756.0, ("centre", 778.5)),
+]
+
+
+def boc_debit_statement(
+    out: Path,
+    pages: list[list[tuple[str, ...]]],
+    *,
+    period: tuple[str, str],
+    card: str,
+    account: str,
+    printed: str,
+) -> None:
+    """Write a 中国银行交易流水明细清单, one list of rows per page, newest first.
+
+    A row is (日期, 时间, signed 金额, 余额, 交易名称, 渠道, 附言, 对方账户名,
+    对方卡号/账号, 对方开户行); "" prints the bank's dash placeholder and "|"
+    marks where a cell wraps. Each page's totals are computed from its rows.
+    """
+    pdf = PdfPage(font_size=7, width=842, height=595)
+
+    def put(x: float, y: float, text: str, size: float = 7) -> None:
+        # Helvetica keeps ASCII text about as narrow as the bank's NSimSun;
+        # china-s prints every character a full em wide.
+        font = "helv" if text.isascii() else "china-s"
+        pdf.put(x, y, text, size, fontname=font)
+
+    def put_cell(align: tuple[str, float], y: float, text: str) -> None:
+        font, size = "helv", 7.0
+        if not text.isascii():
+            # A smaller size gives mixed text the bank's width, and a lower
+            # baseline keeps its top level with the row.
+            font = "china-s"
+            narrow = sum(char.isascii() for char in text)
+            size = 7 * (len(text) - narrow / 2) / len(text)
+            y -= (7 - size) * fitz.Font("china-s").ascender
+        width = fitz.get_text_length(text, fontname=font, fontsize=size)
+        kind, at = align
+        x = at - width if kind == "right" else at - width / 2
+        pdf.put(x, y, text, size, fontname=font)
+
+    for number, rows in enumerate(pages, start=1):
+        if number > 1:
+            pdf.new_page()
+        amounts = [Decimal(row[2].replace(",", "")) for row in rows]
+        debit = -sum(a for a in amounts if a < 0)
+        credit = sum(a for a in amounts if a > 0)
+        put(283.5, 54.4, "中国银行交易流水明细清单", 20)
+        for x, text in [
+            (32.0, f"交易区间：{period[0]}"),
+            (134.0, f"至{period[1]}"),
+            (204.0, "客户姓名：测试用户"),
+            (573.0, "页数:"),
+            (607.2, str(number)),
+            (618.8, f"/ {len(pages)}"),
+        ]:
+            put(x, 87.8, text, 9)
+        for x, text in [
+            (32.0, f"借记卡号：{card}"),
+            (204.0, "借方发生数："),
+            (266.0, f"{debit:,.2f}"),
+            (366.0, f"贷方发生数：{credit:,.2f}"),
+            (573.0, "行数:"),
+            (607.2, str(len(rows))),
+        ]:
+            put(x, 103.8, text, 9)
+        for x, text in [
+            (32.0, f"账号：{account}"),
+            (204.0, "按收支筛选："),
+            (266.0, "全部"),
+            (366.0, "按币种筛选：全部"),
+            (573.0, f"打印时间：{printed}"),
+        ]:
+            put(x, 120.8, text, 9)
+        for label, x, _ in BOC_DEBIT_COLUMNS:
+            put(x, 141.8, label, 9)
+        y = 155.0
+        for row in rows:
+            date_, time_, amount, balance, summary, channel, *rest = row
+            cells = [
+                date_,
+                time_,
+                "人民币",
+                amount,
+                balance,
+                summary,
+                channel,
+                "",
+                *rest,
+            ]
+            for (label, _, align), text in zip(BOC_DEBIT_COLUMNS, cells, strict=True):
+                placeholder = "-" * (10 if label == "附言" else 19)
+                for i, line in enumerate((text or placeholder).split("|")):
+                    put_cell(align, y + 7.9 * i, line)
+            y += 18
+        put(308.5, y + 1.0, "-" * 20 + "END" + "-" * 20, 10)
+        put(
+            20.0,
+            562.8,
+            "温馨提示: 1.记账日期/时间为系统进行记账处理的日期/时间,可能与实际交易提交时间存在差异。",
+            10,
+        )
+        for x, text in [
+            (366.0, f"第{number}"),
+            (389.8, f"页/共{len(pages)}"),
+            (428.0, "页"),
+        ]:
+            put(x, 585.5, text, 9)
+    pdf.save(out)

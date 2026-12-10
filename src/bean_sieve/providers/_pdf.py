@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any, Protocol, TypeVar, cast
 
 # A cell whose top lies within this many points of a line's first cell joins that line.
 _LINE_TOLERANCE = 2.0
+_LETTER_RE = re.compile(r"[A-Za-z]")
 
 
 def pdf_layouts(file_path: Path) -> Iterator[dict[str, Any]]:
@@ -54,6 +56,21 @@ def span_runs(
         runs[-1].append(char)
         last_end = max(a, b)
     return runs
+
+
+def join_wrapped(lines: list[str]) -> str:
+    """Join the lines of a cell wrapped at its width.
+
+    Chinese text and numbers wrap between any two characters, so their
+    lines join directly; a break between two Latin letters is taken to fall
+    on a space, which the printed lines drop.
+    """
+    text = ""
+    for line in lines:
+        if text and _LETTER_RE.match(text[-1]) and _LETTER_RE.match(line[0]):
+            text += " "
+        text += line
+    return text
 
 
 @dataclass(frozen=True)

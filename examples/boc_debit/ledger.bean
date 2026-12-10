@@ -8,6 +8,10 @@ option "operating_currency" "CNY"
 2030-01-01 open Income:Salary CNY
 2030-01-01 open Income:Bank:Interest CNY
 
+2030-03-18 * "示例网络科技有限公司乙" "网上支付"
+  Assets:Bank:BOC  -67.08 CNY
+  Expenses:Shopping
+
 2030-04-25 * "shop-d" "晚餐"
   Assets:Bank:BOC  -28.00 CNY
   Expenses:Food:Meal

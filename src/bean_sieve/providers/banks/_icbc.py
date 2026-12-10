@@ -31,7 +31,6 @@ _ROW_PITCH = 18.0
 # A wrapped cell's first line starts up to this far before its row's date.
 _X_SLACK = 1.0
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_LETTER_RE = re.compile(r"[A-Za-z]")
 
 
 def _layout(header: str) -> str | None:
@@ -143,21 +142,6 @@ def _cell(
     y0 = min((char["bbox"][1] for char in chars), default=0.0)
     y1 = max((char["bbox"][3] for char in chars), default=0.0)
     return HistoryCell(text, x0, (y0 + y1) / 2, size, direction)
-
-
-def join_wrapped(lines: list[str]) -> str:
-    """Join the lines of a cell wrapped at its width.
-
-    Chinese text and numbers wrap between any two characters, so their
-    lines join directly; a break between two Latin letters is taken to fall
-    on a space, which the printed lines drop.
-    """
-    text = ""
-    for line in lines:
-        if text and _LETTER_RE.match(text[-1]) and _LETTER_RE.match(line[0]):
-            text += " "
-        text += line
-    return text
 
 
 @dataclass(frozen=True)
