@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from .. import api
+from ..core.coverage import CoverageSelection
 from ..core.types import (
     DroppedRow,
     MatchDiagnostic,
@@ -135,6 +136,7 @@ def describe_result(result: ReconcileResult) -> dict[str, Any]:
         ],
         "dropped": [_dropped(row) for row in result.dropped_rows],
         "unreported_providers": list(result.unreported_providers),
+        "selection": _selection(result.coverage) if result.coverage else None,
     }
 
 
@@ -198,6 +200,48 @@ def _dropped(row: DroppedRow) -> dict[str, Any]:
         "source": _location(row.source_file, row.source_line),
         "detail": row.detail,
         "raw": row.raw,
+    }
+
+
+def _selection(selection: CoverageSelection) -> dict[str, Any]:
+    return {
+        "drops": [
+            {
+                "file": drop.entry.path.name,
+                "provider": drop.entry.provider_id,
+                "account": drop.entry.coverage.account,
+                "start": drop.entry.coverage.start.isoformat(),
+                "end": drop.entry.coverage.end.isoformat(),
+                "whole_period": not drop.entry.coverage.clip,
+                "winners": [w.path.name for w in drop.winners],
+                "rows": len(drop.rows),
+                "unpaired": [
+                    {
+                        "date": row.date.isoformat(),
+                        "amount": str(row.amount),
+                        "currency": row.currency,
+                        "description": row.description,
+                        "source": _location(row.source_file, row.source_line),
+                    }
+                    for row in drop.unpaired
+                ],
+            }
+            for drop in selection.drops
+        ],
+        "mismatches": [
+            {
+                "account": m.winner.coverage.account,
+                "start": m.start.isoformat(),
+                "end": m.end.isoformat(),
+                "winner": m.winner.path.name,
+                "winner_count": m.winner_count,
+                "winner_total": str(m.winner_total),
+                "loser": m.loser.path.name,
+                "loser_count": m.loser_count,
+                "loser_total": str(m.loser_total),
+            }
+            for m in selection.mismatches
+        ],
     }
 
 

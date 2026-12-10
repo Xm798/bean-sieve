@@ -155,3 +155,67 @@ def test_answers_while_another_connection_sits_idle(server: str) -> None:
     with socket.create_connection((host, int(port))):
         status, _ = _request(server + "/api/defaults")
     assert status == 200
+
+
+def test_describe_result_reports_statement_selection(tmp_path: Path) -> None:
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.web import describe_result
+    from tests.test_coverage import write_original_and_reissue
+
+    original, reissue = write_original_and_reissue(tmp_path)
+    result = full_reconcile(
+        statement_paths=[original, reissue],
+        ledger_path=tmp_path / "main.bean",
+        config_path=tmp_path / "bean-sieve.yaml",
+    )
+
+    selection = describe_result(result)["selection"]
+
+    [drop] = selection["drops"]
+    assert {k: v for k, v in drop.items() if k != "unpaired"} == {
+        "file": "reissue.eml",
+        "provider": "bocom_credit",
+        "account": "1111",
+        "start": "2030-01-01",
+        "end": "2030-01-31",
+        "whole_period": True,
+        "winners": ["original.eml"],
+        "rows": 2,
+    }
+    [row] = drop["unpaired"]
+    assert {k: v for k, v in row.items() if k != "source"} == {
+        "date": "2030-01-06",
+        "amount": "5.00",
+        "currency": "CNY",
+        "description": "payee-c",
+    }
+    assert row["source"].startswith("reissue.eml")
+    assert selection["mismatches"] == [
+        {
+            "account": "1111",
+            "start": "2030-01-01",
+            "end": "2030-01-31",
+            "winner": "original.eml",
+            "winner_count": 1,
+            "winner_total": "10.00",
+            "loser": "reissue.eml",
+            "loser_count": 2,
+            "loser_total": "15.00",
+        }
+    ]
+
+
+def test_describe_result_without_selection(tmp_path: Path) -> None:
+    from bean_sieve.api import full_reconcile
+    from bean_sieve.web import describe_result
+    from tests.test_coverage import write_original_and_reissue
+
+    original, reissue = write_original_and_reissue(tmp_path)
+    result = full_reconcile(
+        statement_paths=[original, reissue],
+        ledger_path=tmp_path / "main.bean",
+        config_path=tmp_path / "bean-sieve.yaml",
+        keep_overlap=True,
+    )
+
+    assert describe_result(result)["selection"] is None

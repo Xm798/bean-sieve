@@ -589,9 +589,7 @@ class CCBAsiaCreditProvider(BaseProvider):
             raise RuntimeError(f"coverage() of {file_path} before parse()")
         statement, card = self._statements[file_path]
         assert statement.cycle is not None
-        # Every row posted after the previous statement closed, so a row
-        # posted before an estimated cycle start moves the start back to it.
-        start = min([statement.cycle[0], *(t.booked_date for t in statement.rows)])
+        start = statement.coverage_start(statement.rows)
         rows = [t for t in transactions if t.card_last4 == card]
         return [Coverage(card, start, statement.cycle[1], rows=rows)]
 

@@ -634,6 +634,32 @@ def test_pdf_wins_its_cycle_over_a_renamed_csv(tmp_path: Path) -> None:
     assert "MARKET-D" in output
 
 
+def test_pending_csv_row_on_the_closing_day_is_reported_unpaired(
+    tmp_path: Path,
+) -> None:
+    # Traded on the statement date and not yet posted when downloaded: the
+    # CSV books it inside the PDF's cycle, which does not list it, so it is
+    # dropped and named.
+    pdf = write_statement(tmp_path / "statement.pdf", [hkd_block()])
+    csv = write_csv(
+        tmp_path,
+        [
+            CSV_ROWS[0],
+            "05/01/2031,,SHOP-Z                   HONG KONG    HK,"
+            '"-77.70"\t,HKD,PENDING,shop-z,HONG KONG,HKG,DEBIT',
+        ],
+        filename="TransactionHistory_8888.csv",
+    )
+
+    selection, kept = select_coverage(HSBCHKCreditProvider(), [pdf, csv])
+
+    assert all(t.payee != "shop-z" for t in kept)
+    (drop,) = selection.drops
+    assert [t.payee for t in drop.unpaired] == ["shop-z"]
+    (mismatch,) = selection.mismatches
+    assert (mismatch.winner_count, mismatch.loser_count) == (1, 2)
+
+
 def test_overlapping_csvs_clip_the_later_one(tmp_path: Path) -> None:
     first_dir, second_dir = tmp_path / "a", tmp_path / "b"
     first_dir.mkdir()

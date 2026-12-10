@@ -191,6 +191,7 @@ class CNCBCreditProvider(BaseProvider):
     ) -> list[Coverage]:
         """Cover each card of each PDF statement for its cycle, and each XLS card for its span.
 
+        A PDF card's coverage starts no later than its earliest booked row.
         The XLS prints no bounds, so its coverage is the booked span its rows'
         statement period already holds, clipped to the days no PDF covers.
 
@@ -207,16 +208,18 @@ class CNCBCreditProvider(BaseProvider):
         for statement in self._statements[file_path]:
             assert statement.cycle is not None
             own = {id(txn) for txn in statement.rows}
-            coverages.extend(
-                Coverage(
-                    card,
-                    *statement.cycle,
-                    rows=[
-                        t for t in transactions if id(t) in own and t.card_last4 == card
-                    ],
+            for card in sorted(statement.cards):
+                rows = [
+                    t for t in transactions if id(t) in own and t.card_last4 == card
+                ]
+                coverages.append(
+                    Coverage(
+                        card,
+                        statement.coverage_start(rows),
+                        statement.cycle[1],
+                        rows=rows,
+                    )
                 )
-                for card in sorted(statement.cards)
-            )
         return coverages
 
     def parse(self, file_path: Path) -> list[Transaction]:

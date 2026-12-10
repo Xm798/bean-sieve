@@ -208,7 +208,12 @@ class MYBankDebitProvider(BaseProvider):
         period = (start.date(), last_day)
         self.assign_statement_periods(transactions, period)
         self._coverages[file_path] = Coverage(
-            card_last4, *period, source="export", clip=True
+            card_last4,
+            *period,
+            source="export",
+            clip=True,
+            start_at=start,
+            end_at=end,
         )
         return transactions
 
@@ -216,6 +221,9 @@ class MYBankDebitProvider(BaseProvider):
         self, file_path: Path, transactions: list[Transaction]
     ) -> list[Coverage]:
         """Cover the printed 明细区间 for the account, quiet ranges included.
+
+        The range's instants bound it, so two exports meeting during a day
+        each keep their own rows of that day.
 
         Requires parse() of file_path on this provider: reads the range it
         kept.

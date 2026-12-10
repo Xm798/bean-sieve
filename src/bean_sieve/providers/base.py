@@ -72,6 +72,23 @@ class ClosingStatement:
     cards: frozenset[str]
     rows: list[Transaction]
     cycle: tuple[date, date] | None = None
+    # True while no statement of the run closed just before this one, so the
+    # cycle's start is month_cycle()'s guess.
+    estimated: bool = True
+
+    def coverage_start(self, rows: Iterable[Transaction]) -> date:
+        """The cycle's start, or the earliest booked date of ``rows`` if earlier.
+
+        Every row posted after the previous statement closed, so a row booked
+        before an estimated cycle start shows where the cycle began. A start
+        the run's previous statement fixed stays, so the two never overlap.
+
+        Requires the cycle stamped by stamp_closing_cycle().
+        """
+        assert self.cycle is not None
+        if not self.estimated:
+            return self.cycle[0]
+        return min([self.cycle[0], *(t.booked_date for t in rows)])
 
 
 class BaseProvider(ABC):
@@ -378,9 +395,11 @@ class BaseProvider(ABC):
             }
             start, end = self.month_cycle(statement.closing, statement.billing_day)
             previous = start - timedelta(days=1)
+            statement.estimated = False
             if previous not in closings:
                 floor = previous.replace(day=1)
                 earlier = [c for c in closings if floor <= c < end]
+                statement.estimated = not earlier
                 start = max(earlier, default=previous) + timedelta(days=1)
             statement.cycle = (start, end)
             self.stamp_cycle(statement.rows, statement.cycle)

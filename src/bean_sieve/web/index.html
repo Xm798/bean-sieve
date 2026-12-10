@@ -432,10 +432,60 @@ const VIEWS = {
       el("td", { class: "src" }, x.source), el("td", {}, x.detail), el("td", { class: "raw" }, x.raw),
     ],
   },
+  selection: {
+    label: "重叠账单",
+    title: "重叠账单的取舍",
+    desc: "同一账户日期重叠的账单只采用一份，另一份在重叠范围内的行被丢弃。采用的文件里找不到对应行的丢弃行列为未配对，可能就此丢失。",
+    count: (r) => r.selection ? r.selection.drops.length : 0,
+    meta: (r) => {
+      const n = unpairedRows(r).length;
+      return n ? `${n} 行未配对` : "丢弃的行均有对应";
+    },
+    rows: (r) => r.selection ? r.selection.drops : [],
+    empty: ["没有丢弃的账单", ""],
+    head: [["丢弃的文件"], ["采用的文件"], ["丢弃行数", "num"], ["未配对"]],
+    row: (x) => [
+      whoCell(x.file, `${x.provider} ${x.account} ${x.start}..${x.end}${x.whole_period ? "（整份）" : ""}`),
+      el("td", { class: "src" }, x.winners.join("、")),
+      el("td", { class: "num" }, String(x.rows)),
+      el("td", {}, el("span", { class: x.unpaired.length ? "badge bad" : "badge ok" }, String(x.unpaired.length))),
+    ],
+    more: (r) => {
+      const tables = [];
+      const mismatches = r.selection ? r.selection.mismatches : [];
+      if (mismatches.length) {
+        tables.push(subTable("笔数或金额不一致", [["账户"], ["重叠日期"], ["采用的文件"], ["丢弃的文件"]], mismatches.map((m) => [
+          el("td", { class: "acct" }, m.account), el("td", { class: "date" }, `${m.start}..${m.end}`),
+          whoCell(m.winner, `${m.winner_count} 行，合计 ${m.winner_total}`),
+          whoCell(m.loser, `${m.loser_count} 行，合计 ${m.loser_total}`),
+        ])));
+      }
+      const unpaired = unpairedRows(r);
+      if (unpaired.length) {
+        tables.push(subTable("未配对的丢弃行", [["日期"], ["说明"], ["金额", "num"], ["来源"], ["采用的文件"]], unpaired.map(([x, drop]) => [
+          el("td", { class: "date" }, x.date), el("td", {}, x.description), amountCell(x.amount, x.currency),
+          el("td", { class: "src" }, x.source), el("td", { class: "src" }, drop.winners.join("、")),
+        ])));
+      }
+      return tables;
+    },
+  },
 };
 
+function unpairedRows(r) {
+  return r.selection ? r.selection.drops.flatMap((d) => d.unpaired.map((x) => [x, d])) : [];
+}
+
+function subTable(title, head, rows) {
+  return el("div", {},
+    el("div", { class: "toolbar" }, el("h2", {}, title)),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...head.map(([h, cls]) => el("th", cls ? { class: cls } : {}, h)))),
+      el("tbody", {}, ...rows.map((cells) => el("tr", {}, ...cells))))));
+}
+
 function renderMetrics(r) {
-  const keys = Object.keys(VIEWS).filter((k) => !["ambiguous", "other_account", "dropped"].includes(k) || VIEWS[k].count(r) > 0);
+  const keys = Object.keys(VIEWS).filter((k) => !["ambiguous", "other_account", "dropped", "selection"].includes(k) || VIEWS[k].count(r) > 0);
   if (!keys.includes(active)) active = "missing";
   $("metrics").replaceChildren(...keys.map((key) => {
     const v = VIEWS[key];
@@ -477,6 +527,7 @@ function renderView(r) {
       el("thead", {}, el("tr", {}, ...v.head.map(([h, cls]) => el("th", cls ? { class: cls } : {}, h)))),
       el("tbody", {}, ...rows.map((x) => el("tr", {}, ...v.row(x)))))));
   }
+  if (v.more) children.push(...v.more(r));
   $("view").replaceChildren(...children);
 }
 

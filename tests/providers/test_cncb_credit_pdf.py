@@ -797,3 +797,67 @@ def test_xls_only_output_is_unchanged_by_coverage(tmp_path: Path) -> None:
     assert result.coverage is not None and result.coverage.drops == []
     extra = sorted(p.posting.units.number for p in result.match_result.extra)
     assert extra == [Decimal("-45.67"), Decimal("-22.22")]
+
+
+def test_row_booked_before_an_estimated_cycle_start_is_not_kept_twice(
+    tmp_path: Path,
+) -> None:
+    # Alone in the run, statement B's cycle is estimated to start 2030-02-26,
+    # after a row it lists as posted 2030-02-24; the XLS lists that row too.
+    st = statement_b()
+    st.summaries[0] = Summary(MASK_A, "1189.70", "1189.70", "84.45", "84.45", "5.04")
+    early = Row("20300223", "20300224", "1234", "30.00", ["消费 store-e"])
+    st.sections[1].rows.insert(0, early)
+    pdf = write_pdf(tmp_path / "s.pdf", [st])
+    xls = create_cncb_xls(
+        [
+            *XLS_ROWS,
+            ["2030-02-23", "2030-02-24", "消费 store-e", "1234", "人民币", "人民币", "30.00", "30.00"],
+        ],
+        tmp_path / "中信信用卡已出账单明细.xls",
+    )  # fmt: skip
+    provider = CNCBCreditProvider()
+
+    selection, kept = select_coverage(provider, [xls, pdf])
+
+    card = next(
+        c for c in provider.coverage(pdf, provider.parse(pdf)) if c.account == "1234"
+    )
+    assert (card.start, card.end) == (date(2030, 2, 24), date(2030, 3, 25))
+    (drop,) = selection.drops
+    assert drop.entry.path == xls
+    assert len(drop.rows) == 3
+    assert drop.unpaired == []
+    assert [t.source_file for t in kept if t.description == "消费 store-e"] == [pdf]
+    # A card without such a row keeps the estimated start.
+    other = next(
+        c for c in provider.coverage(pdf, provider.parse(pdf)) if c.account == "0900"
+    )
+    assert other.start == date(2030, 2, 26)
+
+
+def test_row_booked_before_a_fixed_cycle_start_keeps_both_months(
+    tmp_path: Path,
+) -> None:
+    # Statement A fixes statement B's start at 2030-02-20; a B row posted on
+    # 2030-02-18 leaves that start, so the two months never compete.
+    st = statement_b()
+    st.summaries[0] = Summary(MASK_A, "1189.70", "1189.70", "84.45", "84.45", "5.04")
+    st.sections[1].rows.insert(
+        0, Row("20300217", "20300218", "1234", "30.00", ["消费 store-e"])
+    )
+    pdf = write_pdf(tmp_path / "s.pdf", [statement_a(), st])
+    provider = CNCBCreditProvider()
+
+    selection, kept = select_coverage(provider, [pdf])
+
+    assert [
+        (c.account, c.start, c.end) for c in provider.coverage(pdf, provider.parse(pdf))
+    ] == [
+        ("0900", *CYCLE_A),
+        ("1234", *CYCLE_A),
+        ("0900", *CYCLE_B),
+        ("1234", *CYCLE_B),
+    ]
+    assert selection.drops == []
+    assert len(kept) == len(EXPECTED) + 1

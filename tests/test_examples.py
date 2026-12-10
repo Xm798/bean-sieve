@@ -71,12 +71,18 @@ def test_example_output(
 
     monkeypatch.setattr(output, "datetime", _FrozenDatetime)
     out_path = tmp_path / EXPECTED_NAME
-    full_reconcile(
+    result = full_reconcile(
         statements,
         example_dir / LEDGER_NAME,
         config_path=example_dir / CONFIG_NAME,
         output_path=out_path,
     )
+    unpaired = [
+        (drop.entry.path.name, row.date, row.amount)
+        for drop in (result.coverage.drops if result.coverage else [])
+        for row in drop.unpaired
+    ]
+    assert unpaired == [], "statement selection reports unpaired rows"
     # Extra entries cite the ledger by absolute path, which differs per checkout.
     actual = out_path.read_text(encoding="utf-8").replace(
         os.path.abspath(example_dir) + os.sep, ""

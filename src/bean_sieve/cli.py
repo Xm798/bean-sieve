@@ -1014,15 +1014,30 @@ def _display_coverage(selection: CoverageSelection, verbose: bool = False):
             f"{m.winner_count} row(s) / {m.winner_total} vs "
             f"{escape(m.loser.path.name)} {m.loser_count} row(s) / {m.loser_total}"
         )
+    for drop in selection.drops:
+        if not drop.unpaired:
+            continue
+        names = ", ".join(w.path.name for w in drop.winners)
+        console.print(
+            f"  [red]⚠️  Unpaired:[/red] {len(drop.unpaired)} dropped row(s) of "
+            f"{escape(drop.entry.path.name)} have no counterpart in {escape(names)}"
+        )
+        if verbose:
+            for row in drop.unpaired:
+                loc = _format_location(row.source_file, row.source_line)
+                console.print(
+                    f"      {row.date}  {row.amount} {row.currency}  "
+                    f"{escape(row.description)}" + (f"  ({escape(loc)})" if loc else "")
+                )
 
 
-def _format_drop_location(row: DroppedRow) -> str:
-    if row.source_file and row.source_line is not None:
-        return f"{row.source_file.name}:{row.source_line}"
-    if row.source_file:
-        return row.source_file.name
-    if row.source_line is not None:
-        return f"line {row.source_line}"
+def _format_location(source_file: Path | None, source_line: int | None) -> str:
+    if source_file and source_line is not None:
+        return f"{source_file.name}:{source_line}"
+    if source_file:
+        return source_file.name
+    if source_line is not None:
+        return f"line {source_line}"
     return ""
 
 
@@ -1030,7 +1045,7 @@ def _print_dropped_row_details(
     rows: Sequence[DroppedRow], out: Console, indent: str = "    "
 ) -> None:
     for row in rows:
-        loc = _format_drop_location(row)
+        loc = _format_location(row.source_file, row.source_line)
         loc_part = f" {escape(loc)}" if loc else ""
         detail_part = f" ({escape(row.detail)})" if row.detail else ""
         tag = escape(f"[{row.reason.value}]")

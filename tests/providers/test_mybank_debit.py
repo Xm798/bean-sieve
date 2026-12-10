@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -38,6 +38,13 @@ ROWS = [
      "bank-a|...", "2030020300000000000000000000001", "他行汇入"],
 ]  # fmt: skip
 
+
+_SPLIT_FIRST = "2030-03-01 00:00:00-2030-03-10 12:00:00"
+_SPLIT_SECOND = "2030-03-10 12:00:00-2030-03-20 00:00:00"
+_SPLIT_MORNING = ["2030-03-10 09:00:00", "-10.00", "990.00", "*payee-a", "****0000",
+                  "bank-a", "2030031000000000000000000000001", "转账"]  # fmt: skip
+_SPLIT_AFTERNOON = ["2030-03-10 15:00:00", "-10.00", "980.00", "*payee-b", "****0000",
+                    "bank-a", "2030031000000000000000000000002", "转账"]  # fmt: skip
 
 _CONFIG = """
 providers:
@@ -262,6 +269,55 @@ class TestCoverage:
         selection, kept = select_coverage(MYBankDebitProvider(), paths)
 
         assert sorted(t.order_id or "" for t in kept) == sorted(r[6] for r in ROWS)
+        assert selection.mismatches == []
+
+    def test_coverage_carries_the_printed_instants(self, tmp_path: Path):
+        provider = MYBankDebitProvider()
+        path = _export(tmp_path, period="2030-01-01 00:00:00-2030-12-31 18:00:00")
+        provider.parse(path)
+        (coverage,) = provider.coverage(path, [])
+        assert (coverage.start_at, coverage.end_at) == (
+            datetime(2030, 1, 1),
+            datetime(2030, 12, 31, 18),
+        )
+
+    @pytest.mark.parametrize("later_first", [False, True])
+    def test_exports_meeting_during_a_day_keep_both_rows(
+        self, tmp_path: Path, later_first: bool
+    ):
+        # Two transfers of one amount on the day the ranges meet, one each side.
+        first = _export(tmp_path, [_SPLIT_MORNING], name="e1.xlsx", period=_SPLIT_FIRST)
+        second = _export(
+            tmp_path, [_SPLIT_AFTERNOON], name="e2.xlsx", period=_SPLIT_SECOND
+        )
+        paths = [second, first] if later_first else [first, second]
+
+        selection, kept = select_coverage(MYBankDebitProvider(), paths)
+
+        assert sorted(t.order_id or "" for t in kept) == [
+            _SPLIT_MORNING[6],
+            _SPLIT_AFTERNOON[6],
+        ]
+        assert selection.drops == []
+        assert selection.mismatches == []
+
+    def test_row_listed_by_both_overlapping_exports_is_kept_once(self, tmp_path: Path):
+        first = _export(
+            tmp_path,
+            [_SPLIT_AFTERNOON, _SPLIT_MORNING],
+            name="e1.xlsx",
+            period="2030-03-01 00:00:00-2030-03-10 18:00:00",
+        )
+        second = _export(
+            tmp_path, [_SPLIT_AFTERNOON], name="e2.xlsx", period=_SPLIT_SECOND
+        )
+
+        selection, kept = select_coverage(MYBankDebitProvider(), [first, second])
+
+        assert [t.source_file for t in kept] == [first, first]
+        (drop,) = selection.drops
+        assert [t.order_id for t in drop.rows] == [_SPLIT_AFTERNOON[6]]
+        assert drop.unpaired == []
         assert selection.mismatches == []
 
     def test_empty_export_reports_ledger_postings_as_extra(self, tmp_path: Path):
