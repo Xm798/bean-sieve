@@ -15,10 +15,12 @@ import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.ccbasia import CCBAsiaDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import AMOUNT_RE, select_coverage
 
 MULTI = "000000000300"
 SAVINGS = "000000000400"
+# Stands for a counterparty or card number printed in a description.
+TOKEN = "PAYEE-TOKEN-7Q"
 STATEMENT_DATE = "March 31, 2030"
 MARKERS = ("財務總結(港元等值)", "Financial Summary(HKD Equiv.)", "戶口結餘綜合概況")
 
@@ -345,7 +347,7 @@ class TestErrors:
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62"), CLOSE), None, "prints no balance"),
             (lambda: _savings(row("Mar  3,  30", "", dep="0.62", bal="320.38"), CLOSE), None, "has no description"),
             (lambda: _savings(row("Mar  3,  30", "FPS IN CR:PERSONAL", dep="0.62", bal="320.38"), cont("PYMT//PAYEE A"), end("320.38")), None, "ends without a transaction type"),
-            (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", bal="320.39"), CLOSE), None, "the rows add up to 320.38"),
+            (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", bal="320.39"), CLOSE), None, "balance printed after row 1 (2030-03-03) differs"),
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", wd="0.62", bal="319.76"), CLOSE), None, "exactly one of deposit and withdrawal"),
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", bal="320.38"), cont("x") + [Put(416, "3.00", right=True)], CLOSE), None, "amounts on an undated line"),
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", bal="320.38") + [Put(572, "9.00 DR")], CLOSE), None, "is not an amount"),
@@ -361,7 +363,35 @@ class TestErrors:
         with pytest.raises(ValueError, match=str(path)) as error:
             parse(path)
         assert message in str(error.value)
+        assert not AMOUNT_RE.search(str(error.value))
         assert not re.search(r"\d{12}", str(error.value).replace(str(path), ""))
+
+    @pytest.mark.parametrize(
+        ("pages", "message"),
+        [
+            (lambda: _replace(product("月結單儲蓄戶口")[1], [Put(80, TOKEN)]), "page 2, line at y=574.5: product heading '月結單儲蓄戶口' not followed by 'Statement Savings Account'"),
+            (lambda: _savings([Put(63, TOKEN)], CLOSE), "page 2, line at y=418.5: unexpected line in the activity table"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", bal="320.38") + [Put(299, TOKEN)], CLOSE), "page 2, line at y=418.5: text in the Value Date column"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62"), CLOSE), "0400 HKD, page 2, line at y=418.5: row 1 (2030-03-03) prints no balance"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", bal="320.38"), cont(TOKEN), end("320.38")), "0400 HKD: row 1 (2030-03-03) ends without a transaction type"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", bal="320.39"), CLOSE), "0400 HKD, page 2, line at y=418.5: balance printed after row 1 (2030-03-03) differs from the balance the rows add up to"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", wd="0.62", bal="319.76"), CLOSE), "0400 HKD, page 2, line at y=418.5: row 1 (2030-03-03) needs exactly one of deposit and withdrawal"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", bal="320.38"), cont(TOKEN) + [Put(416, "3.00", right=True)], CLOSE), "0400 HKD, page 2, line at y=430.5: amounts on an undated line after row 1 (2030-03-03)"),
+            (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", bal="320.38") + [Put(520, TOKEN)], CLOSE), "page 2, line at y=418.5: the cell at x=520.0 is not an amount of any column"),
+            (lambda: _savings(cont(TOKEN), CLOSE), "0400 HKD, page 2, line at y=418.5: undated line before the first row"),
+            (lambda: _savings(CLOSE, cont(TOKEN)), "0400 HKD, page 2, line at y=430.5: line after the closing row of 2030-03-31"),
+        ],
+    )  # fmt: skip
+    def test_message_quotes_no_statement_text(
+        self, tmp_path: Path, pages, message: str
+    ):
+        path = write_pdf(tmp_path / "s.pdf", pages())
+        with pytest.raises(ValueError, match=re.escape(str(path))) as error:
+            parse(path)
+        text = str(error.value).removeprefix(f"{path}: ")
+        assert text == message
+        assert TOKEN not in text
+        assert not re.search(r"\d{12}", text)
 
 
 class TestCoverage:

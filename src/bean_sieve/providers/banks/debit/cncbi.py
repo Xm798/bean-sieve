@@ -10,7 +10,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells, pdf_text
+from ..._pdf import PdfCell, cell_lines, first_page_text, is_size, pdf_cells, pdf_text
 from ..._tabular import ENGLISH_MONTHS, read_csv_rows, to_decimal
 from ...base import BaseProvider
 from .._hk_deposit import (
@@ -20,6 +20,7 @@ from .._hk_deposit import (
     Column,
     LineKind,
     block_coverages,
+    line_at,
     split_line,
     statement_period,
     with_rows,
@@ -81,7 +82,6 @@ _AMOUNT_LABELS = {
 
 _TITLE_SIZE = 10.0
 _HEADING_SIZE = 8.0
-_SIZE_TOLERANCE = 0.25
 # Left of this sit only the OMR / barcode marks some statements print in the
 # margin, between body lines too; from this top down only the footer.
 _MARGIN_X = 30.0
@@ -94,10 +94,6 @@ _ACCOUNT_RE = re.compile(r"Account No: (\d{3}-\d-\d{8})\b")
 _CURRENCY_RE = re.compile(r"CCY : ([A-Z]{3})\b")
 # A debit-card row's last detail line ends with the card trade date.
 _TRAN_DATE_RE = re.compile(r"\s*TRAN DATE (\S+)$")
-
-
-def _is_size(cell: PdfCell, size: float) -> bool:
-    return abs(cell.size - size) <= _SIZE_TOLERANCE
 
 
 def _dmy(text: str) -> date | None:
@@ -161,10 +157,7 @@ class _Reader:
         return self.table.error(message)
 
     def unexpected(self, line: list[PdfCell]) -> ValueError:
-        # Names the line by position: its text may hold account numbers and names.
-        return self.error(
-            f"unexpected line on page {self.page_number} at y {line[0].top:.0f}"
-        )
+        return self.error(f"unexpected line at {line_at(self.page_number, line)}")
 
     def page(self, number: int, cells: list[PdfCell]) -> None:
         if self.pages is not None and number > self.pages:
@@ -229,7 +222,7 @@ class _Reader:
             return
 
         if self.expect == "product":
-            if len(line) != 1 or not _is_size(line[0], _HEADING_SIZE):
+            if len(line) != 1 or not is_size(line[0], _HEADING_SIZE):
                 raise self.unexpected(line)
             if texts[0] != _PRODUCT:
                 raise self.error(f"unsupported product {texts[0]!r}")
@@ -251,7 +244,7 @@ class _Reader:
             if _END in texts or self.is_title(line):
                 self.end(texts)
                 return
-            if len(line) == 1 and _is_size(line[0], _HEADING_SIZE):
+            if len(line) == 1 and is_size(line[0], _HEADING_SIZE):
                 self.expect = "product"
                 return
             raise self.unexpected(line)
@@ -269,7 +262,7 @@ class _Reader:
 
     @staticmethod
     def is_title(line: list[PdfCell]) -> bool:
-        return all(_is_size(cell, _TITLE_SIZE) for cell in line)
+        return all(is_size(cell, _TITLE_SIZE) for cell in line)
 
     def end(self, texts: list[str]) -> None:
         if _END not in texts and texts[-1] not in _AFTER_DEPOSITS:
@@ -314,29 +307,34 @@ class _Reader:
         block, columns = self.block, self.columns
         if block is None or columns is None:
             raise self.unexpected(line)
-        parts = split_line(line, columns, self.file_path)
+        where = line_at(self.page_number, line)
+        parts = split_line(line, columns, self.file_path, where=where)
         text = parts.text
         if any(cell.text == _SUMMARY for cell in text):
             self.summary(block, parts.amounts)
             return
         if text and text[0].x0 < self.date_x1 and _ROW_DATE_RE.match(text[0].text):
-            self.dated_line(block, text, parts.amounts)
+            self.dated_line(block, text, parts.amounts, where)
             return
         if not text or text[0].x0 < self.date_x1:
             raise self.unexpected(line)
         description = " ".join(cell.text for cell in text)
-        self.table.add(block, None, description, parts.amounts)
+        self.table.add(block, None, description, parts.amounts, where=where)
         if text[0].x0 >= self.split:
             row = (block.key, len(block.rows) - 1)
             if self.type_lines[row] != len(block.rows[-1].descriptions) - 1:
                 raise self.error(
-                    f"{block.key}: transaction type line after a detail line"
+                    f"{block.name}: transaction type line after a detail line"
                     f" on page {self.page_number}"
                 )
             self.type_lines[row] += 1
 
     def dated_line(
-        self, block: Block, text: list[PdfCell], amounts: dict[Column, Decimal]
+        self,
+        block: Block,
+        text: list[PdfCell],
+        amounts: dict[Column, Decimal],
+        where: str,
     ) -> None:
         day = _dmy(text[0].text)
         if day is None:
@@ -346,18 +344,18 @@ class _Reader:
             raise self.error(f"row of {day} has no transaction type")
         kind = self.table.kind(description)
         if block.opening is None and kind is not LineKind.OPENING:
-            raise self.error(f"{block.key} has no {_OPENING} row")
+            raise self.error(f"{block.name} has no {_OPENING} row")
         if kind is LineKind.ROW and Column.BALANCE not in amounts:
             raise self.error(f"row of {day} prints no balance")
-        self.table.add(block, day, description, amounts)
+        self.table.add(block, day, description, amounts, where=where)
         if kind is LineKind.ROW:
             self.type_lines[(block.key, len(block.rows) - 1)] = 1
 
     def summary(self, block: Block, amounts: dict[Column, Decimal]) -> None:
         if block.closing is None:
-            raise self.error(f"{block.key}: {_SUMMARY} before the {_CLOSING} row")
+            raise self.error(f"{block.name}: {_SUMMARY} before the {_CLOSING} row")
         if set(amounts) != {Column.WITHDRAWAL, Column.DEPOSIT}:
-            raise self.error(f"{block.key}: {_SUMMARY} needs both totals")
+            raise self.error(f"{block.name}: {_SUMMARY} needs both totals")
         withdrawn = sum((r.amount for r in block.rows if r.amount > 0), Decimal(0))
         deposited = sum((-r.amount for r in block.rows if r.amount < 0), Decimal(0))
         if (amounts[Column.WITHDRAWAL], amounts[Column.DEPOSIT]) != (
@@ -365,9 +363,7 @@ class _Reader:
             deposited,
         ):
             raise self.error(
-                f"{block.key}: {_SUMMARY} prints {amounts[Column.WITHDRAWAL]} /"
-                f" {amounts[Column.DEPOSIT]}, the rows add up to {withdrawn} /"
-                f" {deposited}"
+                f"{block.name}: {_SUMMARY} totals differ from the totals of the rows"
             )
         self.summarized.add(block.key)
 
@@ -386,14 +382,14 @@ def _read_blocks(
         raise reader.error(f"the {_DEPOSITS} part never ends")
     for block in reader.table.blocks:
         if block.closing is None:
-            raise reader.error(f"{block.key} has no {_CLOSING} row")
+            raise reader.error(f"{block.name} has no {_CLOSING} row")
         if block.closing[0] != reader.statement_date:
             raise reader.error(
-                f"{block.key} {_CLOSING} dated {block.closing[0]},"
+                f"{block.name} {_CLOSING} dated {block.closing[0]},"
                 f" the statement {reader.statement_date}"
             )
         if block.key not in reader.summarized:
-            raise reader.error(f"{block.key} has no {_SUMMARY}")
+            raise reader.error(f"{block.name} has no {_SUMMARY}")
     return reader.table.blocks, reader.type_lines, reader.statement_date
 
 

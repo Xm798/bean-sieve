@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
+from ..._pdf import PdfCell, cell_lines, first_page_text, is_size, pdf_cells
 from ...base import BaseProvider
 from .._hk_deposit import (
     AmountColumns,
@@ -18,6 +18,7 @@ from .._hk_deposit import (
     Column,
     LineKind,
     block_coverages,
+    line_at,
     split_line,
     statement_period,
     with_rows,
@@ -48,7 +49,6 @@ _AMOUNT_LABELS = {
 _CATEGORY_SIZE = 13.0
 _SUBCATEGORY_SIZE = 11.5
 _HEADING_SIZE = 10.5
-_SIZE_TOLERANCE = 0.25
 # Cells of one column start within this many points of each other.
 _X_TOLERANCE = 3.0
 
@@ -58,10 +58,6 @@ _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 # A debit-card row's detail opens with the card trade date; a rebate's opens
 # with "REBATE MCI:" and is credited on its row date.
 _MCI_RE = re.compile(r"^MCI:(\d{4}/\d{2}/\d{2})/ ?")
-
-
-def _is_size(cell: PdfCell, size: float) -> bool:
-    return abs(cell.size - size) <= _SIZE_TOLERANCE
 
 
 def _ymd(text: str) -> date | None:
@@ -88,6 +84,7 @@ class _Reader:
         self.description_x = 0.0
         self.block: Block | None = None
         self.prev_kind = ""
+        self.page_number = 0
 
     def error(self, message: str) -> ValueError:
         return self.table.error(message)
@@ -98,6 +95,7 @@ class _Reader:
         return day
 
     def page(self, number: int, cells: list[PdfCell]) -> None:
+        self.page_number = number
         lines = cell_lines(cells)
         header_end = next(
             (
@@ -149,16 +147,22 @@ class _Reader:
         if first.text.startswith(_SECTION_END_PREFIX) or texts == [_NOTICES_TITLE]:
             self.ended = True
             return
-        if len(line) == 1 and _is_size(first, _CATEGORY_SIZE):
+        if len(line) == 1 and is_size(first, _CATEGORY_SIZE):
             if first.text != _CATEGORY:
-                raise self.error(f"unsupported section {first.text!r}")
+                raise self.error(
+                    f"{line_at(self.page_number, line)}: unsupported section,"
+                    f" only {_CATEGORY} is read"
+                )
             return
-        if len(line) == 1 and _is_size(first, _SUBCATEGORY_SIZE):
+        if len(line) == 1 and is_size(first, _SUBCATEGORY_SIZE):
             if first.text != _SUBCATEGORY:
-                raise self.error(f"unsupported section {first.text!r}")
+                raise self.error(
+                    f"{line_at(self.page_number, line)}: unsupported section,"
+                    f" only {_SUBCATEGORY} is read"
+                )
             return
-        if len(line) == 1 and _is_size(first, _HEADING_SIZE):
-            self.heading(first.text)
+        if len(line) == 1 and is_size(first, _HEADING_SIZE):
+            self.heading(line_at(self.page_number, line), first.text)
             return
         if texts == _HEADER:
             self.header(line)
@@ -188,13 +192,13 @@ class _Reader:
             and bool(self.block.rows)
         )
 
-    def heading(self, text: str) -> None:
+    def heading(self, where: str, text: str) -> None:
         match = _HEADING_RE.match(text)
         if match is None:
-            raise self.error(f"unrecognised account heading {text!r}")
+            raise self.error(f"{where}: unrecognised account heading")
         name, number = match.groups()
         if name not in (_HKD_ACCOUNT, _FOREIGN_ACCOUNT):
-            raise self.error(f"unsupported account {text!r}")
+            raise self.error(f"{where}: unsupported account {name!r}")
         self.account = (name, number)
         self.columns = None
         self.block = None
@@ -205,7 +209,9 @@ class _Reader:
             raise self.error("column header outside an account heading")
         self.columns = AmountColumns.from_header(line, _AMOUNT_LABELS)
         if self.columns is None:
-            raise self.error(f"unreadable column header {[c.text for c in line]}")
+            raise self.error(
+                f"{line_at(self.page_number, line)}: unreadable column header"
+            )
         self.description_x = line[1].x0
         if self.account[0] == _HKD_ACCOUNT:
             self.open("HKD", self.account[1])
@@ -220,31 +226,39 @@ class _Reader:
     def open(self, code: str, number: str) -> None:
         owner = self.owners.setdefault(code, number)
         if owner != number:
-            raise self.error(f"{code} printed in accounts {owner} and {number}")
+            raise self.error(f"{code} printed under two account numbers")
         self.block = self.table.enter(code, code)
 
     def table_line(self, line: list[PdfCell]) -> None:
+        where = line_at(self.page_number, line)
         if self.block is None or self.columns is None:
-            raise self.error(f"unexpected line {[c.text for c in line]}")
-        parts = split_line(line, self.columns, self.file_path)
+            raise self.error(f"{where}: unexpected line")
+        block = self.block
+        parts = split_line(line, self.columns, self.file_path, where=where)
         text = parts.text
         if text and _DATE_RE.match(text[0].text):
             day = self.day(text[0].text)
             description = " ".join(cell.text for cell in text[1:])
             if not description:
-                raise self.error(f"row of {day} has no transaction type")
+                raise self.error(f"{where}: row of {day} has no transaction type")
             kind = self.table.kind(description)
             if kind is LineKind.ROW and Column.BALANCE not in parts.amounts:
-                raise self.error(f"row of {day} ({description!r}) prints no balance")
-            self.table.add(self.block, day, description, parts.amounts)
+                raise self.table.block_error(
+                    block, f"row {len(block.rows) + 1} ({day}) prints no balance", where
+                )
+            self.table.add(block, day, description, parts.amounts, where=where)
             self.prev_kind = kind.value
             return
         if not text or any(
             cell.x0 < self.description_x - _X_TOLERANCE for cell in text
         ):
-            raise self.error(f"unexpected line {[c.text for c in line]}")
+            raise self.error(f"{where}: unexpected line")
         self.table.add(
-            self.block, None, " ".join(cell.text for cell in text), parts.amounts
+            block,
+            None,
+            " ".join(cell.text for cell in text),
+            parts.amounts,
+            where=where,
         )
         self.prev_kind = "continuation"
 
@@ -264,10 +278,10 @@ def _read_blocks(file_path: Path) -> tuple[list[Block], date]:
         raise reader.error(f"no account in the {_SECTION_TITLE} section")
     for block in blocks:
         if block.closing is None:
-            raise reader.error(f"{block.key} has no {_CLOSING} row")
+            raise reader.error(f"{block.name} has no {_CLOSING} row")
         if block.closing[0] != reader.statement_date:
             raise reader.error(
-                f"{block.key} {_CLOSING} dated {block.closing[0]},"
+                f"{block.name} {_CLOSING} dated {block.closing[0]},"
                 f" the statement {reader.statement_date}"
             )
     return blocks, reader.statement_date
@@ -314,20 +328,18 @@ class BOCHKDebitProvider(BaseProvider):
         period = statement_period(blocks, statement_date, file_path)
         transactions: list[Transaction] = []
         for block in blocks:
-            for row in block.rows:
+            for index, row in enumerate(block.rows, start=1):
                 kind, *details = row.descriptions
                 detail = " ".join(details)
                 trade_day: date | None = None
                 if match := _MCI_RE.match(detail):
+                    place = f"{file_path}: {block.name}: row {index} ({row.day})"
                     trade_day = _ymd(match[1])
                     if trade_day is None:
-                        raise ValueError(
-                            f"{file_path}: unreadable card date in {detail!r}"
-                        )
+                        raise ValueError(f"{place}: unreadable card date {match[1]}")
                     if trade_day > row.day:
                         raise ValueError(
-                            f"{file_path}: card date {trade_day} after the row"
-                            f" date {row.day} in {detail!r}"
+                            f"{place}: card date {trade_day} after the row date"
                         )
                     detail = detail[match.end() :]
                 transactions.append(

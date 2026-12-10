@@ -19,7 +19,7 @@ from bean_sieve.core.types import ReconcileResult
 from bean_sieve.providers import auto_detect_provider
 from bean_sieve.providers.banks.credit.cncbi import CNCBICreditProvider
 from bean_sieve.providers.banks.debit.cncbi import CNCBIDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import AMOUNT_RE, select_coverage
 
 
 @dataclass(frozen=True)
@@ -470,19 +470,19 @@ class TestErrors:
             (lambda: _one_block(B, row(B, "02/11/2030", "x", "Interest Credit", d="1.00")), {}, "prints no balance"),
             (lambda: _one_block(B, row(B, "02/11/2030", "存入", "", d="1.00", bal="5,285.39"), close="5,285.39"), {}, "has no transaction type"),
             (lambda: _one_block(B, row(B, "31/11/2030", "x", "Interest Credit", d="1.00", bal="5,285.39"), close="5,285.39"), {}, "unreadable date '31/11/2030'"),
-            (lambda: _one_block(B, row(B, "02/11/2030", "x", "Interest Credit", d="1.00", bal="5,286.39"), close="5,286.39"), {}, "the rows add up to 5285.39"),
-            (lambda: _one_block(B, close="5,284.40"), {}, "closing balance 5284.40"),
+            (lambda: _one_block(B, row(B, "02/11/2030", "x", "Interest Credit", d="1.00", bal="5,286.39"), close="5,286.39"), {}, "balance printed after row 1 (2030-11-02) differs"),
+            (lambda: _one_block(B, close="5,284.40"), {}, "0900 HKD, page 2, line at y=247.5: closing balance of 2030-11-29 differs"),
             (lambda: _one_block(B, detail(B, "FICT3011010000000001 PAYER A")), {}, "before the first row"),
             (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS Local/Overseas", d="1.00", bal="5,285.39"), detail(B, "FICT3011020000000001 PAYER A"), type_line(B, "TRF CR"), close="5,285.39", totals=("0.00", "1.00")), {}, "after a detail line"),
-            (lambda: _one_block(B, close="5,284.39", totals=("0.00", "0.01")), {}, "Transaction Summary prints 0.00 / 0.01"),
-            (lambda: _one_block(B, row(B, "02/11/2030", "x", "Interest Credit", d="1.00", bal="5,285.39"), close="5,285.39", totals=("0.00", "0.00")), {}, "the rows add up to 0 / 1.00"),
+            (lambda: _one_block(B, close="5,284.39", totals=("0.00", "0.01")), {}, "Transaction Summary totals differ from the totals of the rows"),
+            (lambda: _one_block(B, row(B, "02/11/2030", "x", "Interest Credit", d="1.00", bal="5,285.39"), close="5,285.39", totals=("0.00", "0.00")), {}, "Transaction Summary totals differ from the totals of the rows"),
             (lambda: _swap(_one_block(B), summary(B, "0.00", "0.00"), [Put(140.0, "Transaction Summary"), Put(B.amount_x1[0], "0.00", right=True)]), {}, "needs both totals"),
             (lambda: _swap(_one_block(B), cf(B, "5,284.39"), summary(B, "0.00", "0.00"), cf(B, "5,284.39")), {}, "Transaction Summary before the C/F BALANCE row"),
             (lambda: _swap(_one_block(B), summary(B, "0.00", "0.00")), {}, "unexpected line"),
             (lambda: [portfolio(B), [*activities(B), *block_start(B, "000-0-00000900", "HKD"), bf(B, "5,284.39"), *deposits_end(B)]], {}, "unexpected line"),
             (lambda: [portfolio(B), [*activities(B), *block_start(B, "000-0-00000900", "HKD"), bf(B, "5,284.39"), cf(B, "5,284.39"), *deposits_end(B)]], {}, "unexpected line"),
             (lambda: _swap(_one_block(B), cf(B, "5,284.39"), cf(B, "5,284.39", "28/11/2030")), {}, "C/F BALANCE dated 2030-11-28"),
-            (lambda: _swap(_one_block(B), bf(B, "5,284.39"), row(B, "02/11/2030", "x", "Interest Credit", d="1.00", bal="1.00")), {}, "0900 has no B/F BALANCE row"),
+            (lambda: _swap(_one_block(B), bf(B, "5,284.39"), row(B, "02/11/2030", "x", "Interest Credit", d="1.00", bal="1.00")), {}, "0900 HKD has no B/F BALANCE row"),
             (lambda: _swap(default_pages(), bf(B, "857.26"), bf(B, "857.26", "02/11/2030")), {}, "different dates"),
             (lambda: _swap(_one_block(B), bf(B, "5,284.39"), bf(B, "5,284.39", "30/11/2030")), {}, "is after the statement date"),
             (lambda: _one_block(B, row(B, "31/10/2030", "x", "Interest Credit", d="1.00", bal="5,285.39"), close="5,285.39", totals=("0.00", "1.00")), {}, "outside the period"),
@@ -498,6 +498,7 @@ class TestErrors:
         with pytest.raises(ValueError, match=str(path)) as error:
             parse(path)
         assert message in str(error.value)
+        assert not AMOUNT_RE.search(str(error.value))
 
     @pytest.mark.parametrize(
         ("build", "message"),
@@ -506,12 +507,16 @@ class TestErrors:
             (lambda: _swap(default_pages(), account(B, "000-0-00000700", "CNY"), account(B, "000-0-00010900", "CNY")), "two account numbers share the key 0900"),
             (lambda: [portfolio(B), [*activities(B), *hkd_block(B)[:9]], [account(B, "000-0-00000800", "USD"), chinese_header(B), header(B), *hkd_block(B)[9:], *deposits_end(B)]], "account 0800 begins before block 0900 closes"),
             (lambda: _swap(default_pages(), header(B), [Put(58.7, "CUSTOMER NAME"), Put(178.0, "PAYER A")]), "unreadable column header on page 2"),
-            (lambda: _one_block(B, [Put(58.7, "CUSTOMER NAME")]), "unexpected line on page 2 at y "),
-            (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS Local/Overseas", d="1.00", bal="5,285.39"), detail(B, "FICT3011020000000001 PAYER A"), type_line(B, "TRF CR PAYER A"), close="5,285.39", totals=("0.00", "1.00")), "0900: transaction type line after a detail line on page 2"),
+            (lambda: _one_block(B, [Put(58.7, "CUSTOMER NAME")]), "unexpected line at page 2, line at y="),
+            (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS Local/Overseas", d="1.00", bal="5,285.39"), detail(B, "FICT3011020000000001 PAYER A"), type_line(B, "TRF CR PAYER A"), close="5,285.39", totals=("0.00", "1.00")), "0900 HKD: transaction type line after a detail line on page 2"),
             (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS Local/Overseas PAYER A", d="1.00")), "row of 2030-11-02 prints no balance"),
             (lambda: _one_block(B, row(B, "14/11/2030", "x", "MCY Debit Card", w="1.00", bal="5,283.39"), detail(B, "MERCHANT C TRAN DATE 15/11/2030"), close="5,283.39", totals=("1.00", "0.00")), "card date 2030-11-15 after the row date 2030-11-14"),
             (lambda: _one_block(B, row(B, "14/11/2030", "x", "MCY Debit Card", w="1.00", bal="5,283.39"), detail(B, "MERCHANT C TRAN DATE 31/11/2030"), close="5,283.39", totals=("1.00", "0.00")), "unreadable card date on the row of 2030-11-14"),
             (lambda: _one_block(B, row(B, "14/11/2030", "x", "MCY Debit Card", w="1.00", bal="5,283.39"), detail(B, "MERCHANT C TRAN DATE 13/11/2030"), detail(B, "MERCHANT C TRAN DATE 12/11/2030"), close="5,283.39", totals=("1.00", "0.00")), "several card dates on the row of 2030-11-14"),
+            (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS PAYER A", d="1.00", bal="5,285.39"), [Put(B.detail_x, "PAYER A"), Put(B.amount_x1[0], "PAYER A")], close="5,285.39", totals=("0.00", "1.00")), "page 2, line at y=258.5: the cell at x=388.5 is not an amount of any column"),
+            (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS PAYER A", d="1.00", bal="5,286.39"), close="5,286.39", totals=("0.00", "1.00")), "0900 HKD, page 2, line at y=247.5: balance printed after row 1 (2030-11-02) differs from the balance the rows add up to"),
+            (lambda: _one_block(B, row(B, "02/11/2030", "x", "FPS PAYER A", d="1.00", w="1.00", bal="5,284.39"), totals=("1.00", "1.00")), "0900 HKD, page 2, line at y=247.5: row 1 (2030-11-02) needs exactly one of deposit and withdrawal"),
+            (lambda: _one_block(B, detail(B, "FICT3011010000000001 PAYER A")), "0900 HKD, page 2, line at y=247.5: undated line before the first row"),
         ],
     )  # fmt: skip
     def test_message_names_no_page_text(self, tmp_path: Path, build, message: str):

@@ -143,6 +143,13 @@ class PdfCell:
     x1: float
 
 
+_SIZE_TOLERANCE = 0.25
+
+
+def is_size(cell: PdfCell, size: float) -> bool:
+    return abs(cell.size - size) <= _SIZE_TOLERANCE
+
+
 @dataclass(frozen=True)
 class PdfWord:
     """One printed word, as word_lines() cuts it."""

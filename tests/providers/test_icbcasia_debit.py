@@ -17,10 +17,12 @@ import pytest
 from bean_sieve.providers import PROVIDERS, auto_detect_provider, get_provider
 from bean_sieve.providers._pdf import cell_lines, pdf_cells
 from bean_sieve.providers.banks.debit.icbcasia import ICBCAsiaDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import AMOUNT_RE, select_coverage
 
 ACCOUNT_NUMBER = "000-000-00000-0"
 CUSTOMER_NUMBER = "000000000000000"
+# Stands for a counterparty or card number printed in a description.
+TOKEN = "PAYEE-TOKEN-7Q"
 STATEMENT_DATE = "2030/07/23"
 OPENING_DATE = "2030/06/24"
 FRN = "FRN20300709PAYC0000000000005"
@@ -411,12 +413,12 @@ class TestErrors:
             (lambda: in_cny(DEPOSIT), "人民幣儲蓄: no brought-forward row"),
             (lambda: in_cny(bf("CNY", "3.00"), row(STATEMENT_DATE, "户口结余 X", "CNY", bal="3.00")), "unrecognised closing row"),
             (lambda: in_cny(bf("CNY", "3.00"), close("CNY", "3.00", "2030/07/22")), "户口结余 dated 2030-07-22, the statement 2030-07-23"),
-            (lambda: in_cny(bf("CNY", "3.00"), close("CNY", "3.51")), "closing balance 3.51"),
+            (lambda: in_cny(bf("CNY", "3.00"), close("CNY", "3.51")), "0000-人民幣儲蓄 CNY, page 3, line at y=123.8: closing balance of 2030-07-23 differs"),
             (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", "FPS Transfer", "CNY", wd="905.43", bal="3,277.13"), close("CNY", "3,277.13"), totals("905.43", "0.00")), "withdrawal rows have not been seen"),
             (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", "FPS Transfer", "CNY", bal="4,182.56")), "prints no deposit"),
             (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", "FPS Transfer", "CNY", dep="905.43")), "prints no balance"),
-            (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", "FPS Transfer", "CNY", dep="905.43", bal="5,088.02")), "the rows add up to 5087.99"),
-            (lambda: in_cny(bf("CNY", "4,182.56"), DEPOSIT + [Put(553.6, "CR")]), "注 markers and signed balances have not been seen"),
+            (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", "FPS Transfer", "CNY", dep="905.43", bal="5,088.02")), "balance printed after row 1 (2030-07-09) differs"),
+            (lambda: in_cny(bf("CNY", "4,182.56"), DEPOSIT + [Put(553.6, "CR")]), "page 3, line at y=123.8: the cell at x=553.6 is not an amount of any column"),
             (lambda: in_cny(bf("CNY", "3.00") + [Put(560.0, "OD")]), "is not an amount"),
             (lambda: in_cny(bf("CNY", "4,182.56"), DEPOSIT, ref("FRN20300709PAYC0000000000005")), "人民幣儲蓄: unexpected line"),
             (lambda: in_cny(bf("CNY", "4,182.56"), DEPOSIT, [Put(114.0, "PAYEE A")]), "人民幣儲蓄: unexpected line"),
@@ -427,11 +429,11 @@ class TestErrors:
             # 进支摘要.
             (lambda: with_cny(*CNY_ROWS), "no 进支摘要 line on a statement with rows"),
             (lambda: with_cny(*quiet("人民幣儲蓄", "CNY"), totals("0.00", "0.00")), "进支摘要 printed on a statement without rows"),
-            (lambda: with_cny(*CNY_ROWS, totals("0.00", "907.79")), "the rows add up to 0 and 907.80"),
-            (lambda: with_cny(*CNY_ROWS, totals("3.00", "907.80")), "prints withdrawals 3.00"),
+            (lambda: with_cny(*CNY_ROWS, totals("0.00", "907.79")), "进支摘要 withdrawals and deposits differ from the totals of the rows"),
+            (lambda: with_cny(*CNY_ROWS, totals("3.00", "907.80")), "进支摘要 withdrawals and deposits differ from the totals of the rows"),
             (lambda: with_cny(*CNY_ROWS, totals("0.00", "907.80")[:2]), "must print a withdrawal and a deposit total"),
             (lambda: with_cny(*CNY_ROWS, totals("0.00", "907.80") + [Put(545.4, "3.00", right=True)]), "must print a withdrawal and a deposit total"),
-            (lambda: with_cny(*CNY_ROWS, totals("0.00", "907.80") + [Put(553.6, "CR")]), "unreadable 进支摘要 amounts"),
+            (lambda: with_cny(*CNY_ROWS, totals("0.00", "907.80") + [Put(553.6, "CR")]), "page 3, line at y=172.4: the cell at x=553.6 is not an amount of any column"),
             (lambda: with_cny(*CNY_ROWS, TOTALS, TOTALS), "进支摘要 not followed by 备注："),
             (lambda: with_cny(*CNY_ROWS, TOTALS, *quiet("人民幣往來", "CNY")), "进支摘要 not followed by 备注："),
             (lambda: with_cny(*CNY_ROWS[:-1], TOTALS), "进支摘要 not directly after the last 户口结余 row"),
@@ -446,9 +448,26 @@ class TestErrors:
         with pytest.raises(ValueError, match=re.escape(str(path))) as error:
             parse(path)
         assert message in str(error.value)
+        assert not AMOUNT_RE.search(str(error.value))
         text = str(error.value).replace(str(path), "")
         assert ACCOUNT_NUMBER not in text and CUSTOMER_NUMBER not in text
         assert "CUSTOMER NAME" not in text
+
+    @pytest.mark.parametrize(
+        ("pages", "message"),
+        [
+            (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", f"FPS {TOKEN}", "CNY", dep="905.43", bal="5,088.99")), "0000-人民幣儲蓄 CNY, page 3, line at y=123.8: balance printed after row 1 (2030-07-09) differs from the balance the rows add up to"),
+            (lambda: in_cny(bf("CNY", "4,182.56"), row("2030/07/09", f"FPS {TOKEN}", "CNY", dep="905.43", bal="5,087.99") + [Put(553.6, TOKEN)]), "page 3, line at y=123.8: the cell at x=553.6 is not an amount of any column"),
+        ],
+    )  # fmt: skip
+    def test_shared_messages_quote_no_line_text(self, tmp_path: Path, pages: Callable[[], list[Page]], message: str):  # fmt: skip
+        path = write_pdf(tmp_path / "s.pdf", pages())
+        with pytest.raises(ValueError, match=re.escape(str(path))) as error:
+            parse(path)
+        text = str(error.value).removeprefix(f"{path}: ")
+        assert text == message
+        for private in (TOKEN, ACCOUNT_NUMBER, CUSTOMER_NUMBER, "CUSTOMER NAME"):
+            assert private not in text
 
 
 class TestCoverage:

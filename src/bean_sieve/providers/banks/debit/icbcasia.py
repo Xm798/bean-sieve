@@ -19,8 +19,8 @@ from .._hk_deposit import (
     BlockReader,
     Column,
     LineKind,
-    LineParts,
     block_coverages,
+    line_at,
     split_line,
     statement_period,
     with_rows,
@@ -122,15 +122,6 @@ class _Reader:
             return datetime.strptime(text, "%Y/%m/%d").date()
         except ValueError:
             raise self.error(f"page {self.page_number}: unreadable date") from None
-
-    def split(
-        self, line: list[PdfCell], columns: AmountColumns, message: str
-    ) -> LineParts:
-        """``split_line``, raising ``message`` in place of its error, which quotes the line."""
-        try:
-            return split_line(line, columns, self.file_path)
-        except ValueError:
-            raise self.error(f"page {self.page_number}: {message}") from None
 
     def page(self, number: int, cells: list[PdfCell]) -> None:
         self.page_number = number
@@ -274,16 +265,11 @@ class _Reader:
             raise self.error(
                 f"page {self.page_number}: unexpected line outside a sub-account"
             )
-        parts = self.split(
-            line,
-            columns,
-            f"{_name(block)}: a cell right of the description is not an amount"
-            " of 支出 / 存入 / 结余, or a column prints two amounts (注 markers and"
-            " signed balances have not been seen)",
-        )
+        where = line_at(self.page_number, line)
+        parts = split_line(line, columns, self.file_path, where=where)
         text = parts.text
         if text and _DATE_RE.match(text[0].text):
-            self.dated_line(block, text, parts.amounts)
+            self.dated_line(block, text, parts.amounts, where)
             return
         if (
             len(text) == 1
@@ -296,13 +282,17 @@ class _Reader:
                     f"page {self.page_number}: {_name(block)}: reference line not"
                     " directly below a transaction row"
                 )
-            self.table.add(block, None, match[1], {})
+            self.table.add(block, None, match[1], {}, where=where)
             self.prev_kind = "reference"
             return
         raise self.error(f"page {self.page_number}: {_name(block)}: unexpected line")
 
     def dated_line(
-        self, block: Block, text: list[PdfCell], amounts: dict[Column, Decimal]
+        self,
+        block: Block,
+        text: list[PdfCell],
+        amounts: dict[Column, Decimal],
+        where: str,
     ) -> None:
         day = self.day(text[0].text)
         currency = text[-1]
@@ -360,13 +350,15 @@ class _Reader:
                     raise self.error(f"{_name(block)}: row of {day} prints no deposit")
                 if Column.BALANCE not in amounts:
                     raise self.error(f"{_name(block)}: row of {day} prints no balance")
-        self.table.add(block, day, description, amounts)
+        self.table.add(block, day, description, amounts, where=where)
         self.prev_kind = kind.value
 
     def totals_line(self, line: list[PdfCell]) -> None:
         if self.columns is None:
             raise self.error(f"page {self.page_number}: {_TOTALS} before the table")
-        parts = self.split(line, self.columns, f"unreadable {_TOTALS} amounts")
+        parts = split_line(
+            line, self.columns, self.file_path, where=line_at(self.page_number, line)
+        )
         if _texts(parts.text) != [_TOTALS] or set(parts.amounts) != {
             Column.WITHDRAWAL,
             Column.DEPOSIT,
@@ -388,8 +380,7 @@ class _Reader:
         printed = (parts.amounts[Column.WITHDRAWAL], parts.amounts[Column.DEPOSIT])
         if printed != (withdrawals, deposits):
             raise self.error(
-                f"{_TOTALS} prints withdrawals {printed[0]} and deposits"
-                f" {printed[1]}, the rows add up to {withdrawals} and {deposits}"
+                f"{_TOTALS} withdrawals and deposits differ from the totals of the rows"
             )
         self.state = _State.TOTALS
 

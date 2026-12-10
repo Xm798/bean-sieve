@@ -4,6 +4,7 @@ All sample data is synthetic: dates in 2030, invented amounts, placeholder
 payees, account and customer numbers.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -15,11 +16,14 @@ import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.bochk import BOCHKDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import AMOUNT_RE, select_coverage
 
 FONT = "china-t"
 HKD_NO = "000-000-0-000001-0"
 FX_NO = "000-000-0-000002-0"
+OTHER_NO = "000-000-0-000009-0"
+# Stands for a counterparty or card number printed in a description.
+TOKEN = "PAYEE-TOKEN-7Q"
 
 
 @dataclass(frozen=True)
@@ -354,14 +358,14 @@ class TestErrors:
             (lambda: [[[Put(57, "placeholder", 7.5)]]], None, "no 賬戶交易詳情 section"),
             (lambda: [[*SECTION_START, *hkd_block()]], None, "section never ends"),
             (lambda: [[*SECTION_START, *SECTION_END]], None, "no account"),
-            (lambda: _replace(SECTION_START[1], [Put(57, "投資", 13.0)]), None, "unsupported section '投資'"),
-            (lambda: _replace(SECTION_START[2], [Put(61, "定期存款", 11.5)]), None, "unsupported section '定期存款'"),
+            (lambda: _replace(SECTION_START[1], [Put(57, "投資", 13.0)]), None, "unsupported section, only 存款 is read"),
+            (lambda: _replace(SECTION_START[2], [Put(61, "定期存款", 11.5)]), None, "unsupported section, only 儲蓄賬戶 is read"),
             (lambda: _replace(heading()[0], heading("港元往來")[0]), None, "unsupported account"),
             (lambda: _replace(heading()[0], [Put(57, "港元儲蓄", 10.5)]), None, "unrecognised account heading"),
             (lambda: _replace(heading()[1], heading()[1][:-1]), None, "unexpected line"),
             (lambda: _insert_after(heading()[1], cur("USD")), None, "outside 外幣儲蓄"),
-            (lambda: _replace(cur("CNY"), cur("HKD")), None, "HKD printed in accounts"),
-            (lambda: [default_pages()[0], [*heading("外幣儲蓄", "000-000-0-000009-0"), *page2_lines()[2:]]], None, "CNY printed in accounts"),
+            (lambda: _replace(cur("CNY"), cur("HKD")), None, "HKD printed under two account numbers"),
+            (lambda: [default_pages()[0], [*heading("外幣儲蓄", "000-000-0-000009-0"), *page2_lines()[2:]]], None, "CNY printed under two account numbers"),
             (lambda: [[*SECTION_START, *heading("外幣儲蓄", FX_NO), row("2030/03/12", "轉賬交易", dep="5.00", bal="5.00")]], None, "unexpected line"),
             (lambda: [[*SECTION_START, *hkd_block(), *hkd_block(), *SECTION_END]], None, "printed again after its closing row"),
             (lambda: _insert_after(detail("ATM"), [Put(57, "placeholder note", 7.5)]), None, "unexpected line"),
@@ -373,8 +377,8 @@ class TestErrors:
             (lambda: _hkd_only(row("2030/03/25", "今期結餘", dep="3.00", bal="5,273.00")), None, "balance and nothing else"),
             (lambda: _hkd_only(row("2030/03/01", "轉賬交易", dep="3.00", bal="5,276.00"), row("2030/02/25", "承前結餘", bal="5,276.00"), CLOSE), None, "brought-forward row after"),
             (lambda: _hkd_only(detail("FPS/PAYEE A"), CLOSE), None, "before the first row"),
-            (lambda: _hkd_only(row("2030/03/01", "轉賬交易", dep="3.00", bal="5,277.00"), CLOSE), None, "the rows add up to 5276.00"),
-            (lambda: _hkd_only(row("2030/03/25", "今期結餘", bal="5,251.00")), None, "closing balance 5251.00"),
+            (lambda: _hkd_only(row("2030/03/01", "轉賬交易", dep="3.00", bal="5,277.00"), CLOSE), None, "HKD, page 1, line at y=284.0: balance printed after row 1 (2030-03-01) differs"),
+            (lambda: _hkd_only(row("2030/03/25", "今期結餘", bal="5,251.00")), None, "HKD, page 1, line at y=284.0: closing balance of 2030-03-25 differs"),
             (lambda: _hkd_only(), None, "has no 今期結餘 row"),
             (lambda: _hkd_only(row("2030/03/24", "今期結餘", bal="5,273.00")), None, "今期結餘 dated 2030-03-24"),
             (lambda: _hkd_only(row("2030/02/25", "轉賬交易", dep="3.00", bal="5,276.00"), row("2030/03/25", "今期結餘", bal="5,276.00")), None, "outside the period"),
@@ -382,7 +386,7 @@ class TestErrors:
             (lambda: _replace(row("2030/02/25", "承前結餘", bal="4.83"), row("2030/02/24", "承前結餘", bal="4.83")), None, "different dates"),
             (lambda: [[*SECTION_START, *heading("外幣儲蓄", FX_NO), cur("CNY"), row("2030/03/01", "轉賬交易", dep="5.00", bal="5.00"), row("2030/03/25", "今期結餘", bal="5.00"), *SECTION_END]], None, "no brought-forward row"),
             (lambda: _hkd_only(row("2030/03/01", "POS轉賬交易", wd="297.46", bal="4,975.54"), detail("MCI:2030/02/30/ MERCHANT A"), row("2030/03/25", "今期結餘", bal="4,975.54")), None, "unreadable card date"),
-            (lambda: _hkd_only(row("2030/03/01", "POS轉賬交易", wd="297.46", bal="4,975.54"), detail("MCI:2030/03/02/ MERCHANT A"), row("2030/03/25", "今期結餘", bal="4,975.54")), None, "card date 2030-03-02 after the row date 2030-03-01"),
+            (lambda: _hkd_only(row("2030/03/01", "POS轉賬交易", wd="297.46", bal="4,975.54"), detail("MCI:2030/03/02/ MERCHANT A"), row("2030/03/25", "今期結餘", bal="4,975.54")), None, "HKD: row 1 (2030-03-01): card date 2030-03-02 after the row date"),
             (lambda: [
                 [*SECTION_START, *heading("外幣儲蓄", FX_NO), cur("CNY"), row("2030/02/25", "承前結餘", bal="5.00")],
                 [*heading("外幣儲蓄", FX_NO), cur("USD"), row("2030/02/25", "承前結餘", bal="5.00"), row("2030/03/25", "今期結餘", bal="5.00")],
@@ -395,6 +399,40 @@ class TestErrors:
         with pytest.raises(ValueError, match=str(path)) as error:
             parse(path)
         assert message in str(error.value)
+        assert not AMOUNT_RE.search(str(error.value))
+
+    @pytest.mark.parametrize(
+        ("pages", "message"),
+        [
+            (lambda: _replace(SECTION_START[1], [Put(57, TOKEN, 13.0)]), "unsupported section, only 存款 is read"),
+            (lambda: _replace(heading()[0], [Put(57, f"港元儲蓄 ({HKD_NO}) {TOKEN}", 10.5)]), "unrecognised account heading"),
+            (lambda: _replace(heading()[0], heading("港元往來")[0]), "unsupported account '港元往來'"),
+            (lambda: [default_pages()[0], [*heading("外幣儲蓄", OTHER_NO), *page2_lines()[2:]]], "CNY printed under two account numbers"),
+            (lambda: _insert_after(detail("ATM"), [Put(57, TOKEN, 7.5)]), "unexpected line"),
+            (lambda: _insert_after(detail("ATM"), [Put(113, TOKEN), Put(500, TOKEN)]), "the cell at x=500.0 is not an amount of any column"),
+            (lambda: _insert_after(detail("ATM"), [Put(113, TOKEN), Put(359, "1.00", right=True), Put(361, "2.00", right=True)]), "two deposit amounts on one line"),
+            (lambda: _hkd_only(detail(TOKEN), CLOSE), "HKD, page 1, line at y=284.0: undated line before the first row"),
+            (lambda: _hkd_only(row("2030/03/01", f"轉賬交易 {TOKEN}", dep="3.00"), CLOSE), "HKD, page 1, line at y=284.0: row 1 (2030-03-01) prints no balance"),
+            (lambda: _hkd_only(row("2030/03/01", f"轉賬交易 {TOKEN}", bal="5,273.00"), CLOSE), "HKD, page 1, line at y=284.0: row 1 (2030-03-01) needs exactly one of deposit and withdrawal"),
+            (lambda: _hkd_only(row("2030/03/01", f"轉賬交易 {TOKEN}", dep="3.00", bal="5,277.00"), CLOSE), "HKD, page 1, line at y=284.0: balance printed after row 1 (2030-03-01) differs from the balance the rows add up to"),
+            (lambda: _hkd_only(row("2030/03/01", f"轉賬交易 {TOKEN}", dep="3.00", bal="5,276.00"), detail(TOKEN), row("2030/03/01", "轉賬交易", dep="1.00"), CLOSE), "HKD, page 1, line at y=312.0: row 2 (2030-03-01) prints no balance"),
+            (lambda: _hkd_only(row("2030/03/01", "轉賬交易", dep="3.00", bal="5,276.00"), detail(TOKEN), [Put(113, TOKEN), Put(359, "1.00", right=True)], CLOSE), "HKD, page 1, line at y=312.0: amounts on an undated line after row 1 (2030-03-01)"),
+            (lambda: _hkd_only(row("2030/03/25", f"今期結餘 {TOKEN}", dep="3.00", bal="5,273.00")), "closing line of 2030-03-25 must print a balance and nothing else"),
+            (lambda: _hkd_only(CLOSE, detail(TOKEN)), "HKD, page 1, line at y=298.0: line after the closing row of 2030-03-25"),
+            (lambda: _hkd_only(row("2030/03/01", "轉賬交易", dep="3.00", bal="5,276.00"), row("2030/03/02", f"承前結餘 {TOKEN}", bal="5,276.00"), CLOSE), "brought-forward row after the block began"),
+            (lambda: _hkd_only(row("2030/03/01", "POS轉賬交易", wd="1.00", bal="5,272.00"), detail(f"MCI:2030/03/02/ {TOKEN}"), row("2030/03/25", "今期結餘", bal="5,272.00")), "HKD: row 1 (2030-03-01): card date 2030-03-02 after the row date"),
+            (lambda: _hkd_only(row("2030/03/01", "POS轉賬交易", wd="1.00", bal="5,272.00"), detail(f"MCI:2030/02/30/ {TOKEN}"), row("2030/03/25", "今期結餘", bal="5,272.00")), "HKD: row 1 (2030-03-01): unreadable card date 2030/02/30"),
+            (lambda: _hkd_only(row("2030/02/20", f"轉賬交易 {TOKEN}", dep="3.00", bal="5,276.00"), row("2030/03/25", "今期結餘", bal="5,276.00")), "HKD: row 1 (2030-02-20) outside the period"),
+        ],
+    )  # fmt: skip
+    def test_message_quotes_no_statement_text(self, tmp_path: Path, pages, message):
+        path = write_pdf(tmp_path / "s.pdf", pages())
+        with pytest.raises(ValueError, match=re.escape(str(path))) as error:
+            parse(path)
+        text = str(error.value)
+        assert message in text
+        for private in (TOKEN, HKD_NO, FX_NO, OTHER_NO, "CUSTOMER NAME"):
+            assert private not in text
 
 
 def test_section_running_into_the_page_one_code_line_raises(tmp_path: Path):
@@ -404,7 +442,10 @@ def test_section_running_into_the_page_one_code_line_raises(tmp_path: Path):
     doc.saveIncr()
     doc.close()
 
-    with pytest.raises(ValueError, match=f"{path}: '0001/0002/' is not an amount"):
+    with pytest.raises(
+        ValueError,
+        match=rf"{re.escape(str(path))}: page 1, line at y=[\d.]+: the cell at x=524\.0 is not an amount",
+    ):
         parse(path)
 
 

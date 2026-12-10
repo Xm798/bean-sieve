@@ -16,7 +16,7 @@ import pytest
 from bean_sieve.providers import PROVIDERS, get_provider
 from bean_sieve.providers._pdf import PdfCell
 from bean_sieve.providers.banks.debit.dbshk import DBSHKDebitProvider, _join
-from tests.helpers import select_coverage
+from tests.helpers import AMOUNT_RE, select_coverage
 from tests.website_exporter import load_exporter
 
 ACCOUNT = "000-000-000000600"
@@ -24,6 +24,8 @@ OTHER_ACCOUNT = "000-000-000000800"
 STATEMENT_DATE = "30-APR-2030"
 BF_DATE = "01-APR-2030"
 ACCOUNT_NUMBER_RE = re.compile(r"\d{3}-\d{3}-\d{9}")
+# Stands for a counterparty or card number printed in a description.
+TOKEN = "PAYEE-TOKEN-7Q"
 
 
 @dataclass(frozen=True)
@@ -557,15 +559,15 @@ class TestErrors:
             (section(CNY_BF, close("CNY", "37.55"), [Put(250, "X"), *eq("4.00")]), {}, "malformed HKD-equivalent line"),
             (section(CNY_BF, CNY_ROW, [Put(102.1, "x"), Put(410.3, "4.00", right=True)]), {}, "amounts on an undated line"),
             (section(CNY_BF, cont("FRN20300403PAYC0000000000")), {}, "unexpected line"),
-            (section(bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), CNY_BF, cont("x")), {}, "description line before the first CNY row"),
-            (section(CNY_BF, CNY_ROW, close("CNY", "40.55"), eq("4.00"), cont("x")), {}, "description line after the CNY closing row"),
+            (section(bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), CNY_BF, cont("x")), {}, "0600 CNY, page 3, line at y=197.1: undated line before the first row"),
+            (section(CNY_BF, CNY_ROW, close("CNY", "40.55"), eq("4.00"), cont("x")), {}, "0600 CNY, page 3, line at y=197.1: line after the closing row of 2030-04-30"),
             ([[TITLE, CASH, *table_header(), CONTINUED_FROM, *quiet("HKD")], [TITLE, OTHERS]], {}, "unexpected line"),
             (section(*quiet("HKD"), *table_header(OTHER_ACCOUNT), CONTINUED_FROM, *quiet("HKD")), {}, "unexpected line"),
             ([first_page(CNY_BF, close("CNY", "37.55"), CONTINUED_INTO), next_page(eq("4.00")), [TITLE, OTHERS]], {}, "HKD-equivalent line missing"),
             ([first_page(bf("HKD", "3.00"), CONTINUED_INTO), next_page(close("HKD", "3.00"), number=OTHER_ACCOUNT), [TITLE, OTHERS]], {}, "account heading inside an open block"),
             ([first_page(bf("HKD", "3.00"), CONTINUED_INTO), [TITLE, CONTINUED_FROM, close("HKD", "3.00")], [TITLE, OTHERS]], {}, "line before the column header"),
-            (section(CNY_BF, CNY_ROW, close("CNY", "43.01")), {}, "closing balance 43.01"),
-            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00", bal="43.55")), {}, "the rows add up to 40.55"),
+            (section(CNY_BF, CNY_ROW, close("CNY", "43.01")), {}, "0600 CNY, page 3, line at y=175.1: closing balance of 2030-04-30 differs"),
+            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00", bal="43.55")), {}, "CNY, page 3, line at y=164.1: balance printed after row 1 (2030-04-05) differs"),
             (section(CNY_BF, row("31-FEB-2030", "利息 INTEREST", "CNY", dep="3.00", bal="40.55")), {}, "unreadable date"),
             (section(CNY_BF, [*CNY_ROW[:-1], Put(340, "X"), CNY_ROW[-1]]), {}, "text in the currency column"),
             (section(CNY_BF, [*CNY_ROW, Put(308.0, "HKD", 7.5)]), {}, "two currencies on one line"),
@@ -576,8 +578,8 @@ class TestErrors:
             (section(bf("HKD", "0.00"), close("HKD", "0.00", "29-APR-2030")), {}, "closing date 2030-04-29 differs from the statement date 2030-04-30; such a statement has not been seen"),
             (section(bf("HKD", "0.00"), close("HKD", "0.00", "01-MAY-2030")), {}, "closing date 2030-05-01 differs from the statement date 2030-04-30"),
             (section(bf("HKD", "0.00"), row("31-MAR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00")), {"totals": ("2.00", "0.00")}, "outside the period"),
-            (None, {"totals": ("2,425.29", "3,084.47")}, "overview HKD Deposits 2425.29"),
-            (None, {"totals": ("2,425.28", "3,083.90")}, "overview FCY Deposits 3083.90"),
+            (None, {"totals": ("2,425.29", "3,084.47")}, "overview HKD Deposits total differs from the closing balances of the HKD blocks"),
+            (None, {"totals": ("2,425.28", "3,083.90")}, "overview FCY Deposits total differs from the HKD equivalents of the foreign-currency blocks"),
             (None, {"totals": (None, "3,084.47")}, "expected one HKD Deposits total"),
             (None, {"totals": ("2,425.28", None)}, "expected one FCY Deposits total"),
         ],
@@ -588,21 +590,39 @@ class TestErrors:
         with pytest.raises(ValueError, match=re.escape(str(path))) as error:
             parse(path)
         assert message in str(error.value)
+        assert not AMOUNT_RE.search(str(error.value))
         assert not ACCOUNT_NUMBER_RE.search(str(error.value))
 
     @pytest.mark.parametrize(
-        "lines",
+        ("lines", "message"),
         [
-            [bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), cont("TEXT OUTSIDE A ROW")],
-            [bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), bf("USD", "0.00"), cont("TEXT OUTSIDE A ROW")],
+            ([bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), cont("TEXT OUTSIDE A ROW")], "HKD, page 3, line at y=[\\d.]+: line after the closing row of 2030-04-30"),
+            ([bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), bf("USD", "0.00"), cont("TEXT OUTSIDE A ROW")], "USD, page 3, line at y=[\\d.]+: undated line before the first row"),
         ],
         ids=["after a closing row", "after a brought-forward row"],
     )  # fmt: skip
-    def test_stray_description_line_not_quoted(self, tmp_path: Path, lines):
+    def test_stray_description_line_not_quoted(self, tmp_path: Path, lines, message):
         path = write_pdf(tmp_path / "s.pdf", section(*lines), totals=("2.00", "0.00"))
-        with pytest.raises(ValueError, match="description line") as error:
+        with pytest.raises(ValueError, match=message) as error:
             parse(path)
         assert "TEXT OUTSIDE A ROW" not in str(error.value)
+
+    @pytest.mark.parametrize(
+        ("lines", "message"),
+        [
+            ([CNY_BF, row("05-APR-2030", TOKEN, "CNY", dep="3.00", bal="43.55")], "0600 CNY, page 3, line at y=164.1: balance printed after row 1 (2030-04-05) differs from the balance the rows add up to"),
+            ([CNY_BF, row("05-APR-2030", TOKEN, "CNY", dep="3.00", wd="3.00", bal="40.55")], "0600 CNY, page 3, line at y=164.1: row 1 (2030-04-05) needs exactly one of deposit and withdrawal"),
+            ([CNY_BF, CNY_ROW, [Put(102.1, TOKEN), Put(420.0, TOKEN)]], "page 3, line at y=175.1: the cell at x=420.0 is not an amount of any column"),
+            ([CNY_BF, CNY_ROW, [Put(102.1, TOKEN), Put(410.3, "4.00", right=True)]], "0600 CNY, page 3, line at y=175.1: amounts on an undated line after row 1 (2030-04-05)"),
+        ],
+    )  # fmt: skip
+    def test_shared_messages_quote_no_line_text(self, tmp_path: Path, lines, message):
+        path = write_pdf(tmp_path / "s.pdf", section(*lines), totals=("0.00", "0.00"))
+        with pytest.raises(ValueError, match=re.escape(str(path))) as error:
+            parse(path)
+        assert str(error.value).removeprefix(f"{path}: ") == message
+        assert TOKEN not in str(error.value)
+        assert not ACCOUNT_NUMBER_RE.search(str(error.value))
 
     def test_overview_total_printed_twice(self, tmp_path: Path):
         path = write_pdf(tmp_path / "s.pdf")

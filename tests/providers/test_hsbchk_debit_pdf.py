@@ -16,7 +16,7 @@ from bean_sieve.api import full_reconcile
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.credit.hsbchk import HSBCHKCreditProvider
 from bean_sieve.providers.banks.debit.hsbchk import HSBCHKDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import AMOUNT_RE, select_coverage
 
 BANK = "The Hongkong and Shanghai Banking Corporation Limited"
 ACCOUNT = "123-456789-001"
@@ -419,7 +419,7 @@ class TestErrors:
         [
             (default_pages, ["26 January 2031", ""], "page 2 prints no statement date"),
             (default_pages, ["26 January 2031", "27 January 2031"], "differs from 2031-01-26"),
-            (lambda: _insert_after(HKD_BLOCK[-1], [Put(484.2, "25 January 2031")]), None, "'25 January 2031' is not an amount"),
+            (lambda: _insert_after(HKD_BLOCK[-1], [Put(484.2, "25 January 2031")]), None, "page 1, line at y=473.1: the cell at x=484.2 is not an amount of any column"),
             (lambda: [PAGE1_TOP], None, "no Portfolio Summary"),
             (lambda: [[*PAGE1_TOP, *summary(*DEFAULT_SUMMARY)]], None, "no Account Transaction History section"),
             (lambda: [default_pages()[0], FCY_BLOCK], None, "section never ends"),
@@ -432,7 +432,7 @@ class TestErrors:
             (lambda: _replace(HKD_HEADER, HKD_HEADER[:-1]), None, "unrecognised column header under HKD Savings"),
             (lambda: _replace(hkd("3 Jan", "MDC P MERCHANT-A", wd="58.64"), hkd("3 Jan", "MDC P MERCHANT-A", wd="58.64", bal="6,175.08")), None, "prints a balance but is not the day's last row"),
             (lambda: _replace(hkd("26 Jan", "CREDIT INTEREST", dep="1.97", bal="6,186.14"), hkd("26 Jan", "CREDIT INTEREST", dep="1.97")), None, "is the day's last row but prints no balance"),
-            (lambda: _replace(DEFAULT_SUMMARY[0], deposit("HKD Savings", "HKD", "6,186.15", "6,186.15", ACCOUNT)), None, "HKD: Portfolio Summary balance 6186.15, the rows add up to 6186.14"),
+            (lambda: _replace(DEFAULT_SUMMARY[0], deposit("HKD Savings", "HKD", "6,186.15", "6,186.15", ACCOUNT)), None, "HKD: Portfolio Summary balance differs from the balance the rows add up to"),
             (lambda: _insert_after(DEFAULT_SUMMARY[2], deposit("", "EUR", "5.44", "42.17")), None, "Portfolio Summary lists"),
             (lambda: _replace(DEFAULT_SUMMARY[1], [*deposit("FCY Savings", "USD", "418.36", "3,259.59"), Put(432.0, "DR")]), None, "overdrawn balance"),
             (lambda: _insert_after(DEFAULT_SUMMARY[2], deposit("Time Deposit", "HKD", "5.44", "5.44")), None, "unsupported deposit product 'Time Deposit'"),
@@ -451,11 +451,15 @@ class TestErrors:
             (lambda: _replace(DEPOSITS, DEPOSITS, *DEFAULT_SUMMARY, DEPOSITS), None, "two Deposits groups"),
             (lambda: _replace(HISTORY_TITLE, title("HSBC One", "Account Transaction History")), None, "unsupported tier in 'HSBC One Account Transaction History'"),
             (lambda: _replace(DEPOSITS, [Put(72.9, "HSBC One", 7.68, bold=True), Put(128.4, "- Deposits", 7.68, bold=True)]), None, "unsupported tier in 'HSBC One - Deposits'"),
-            (lambda: _replace(hkd("26 Jan", "CREDIT INTEREST", dep="1.97", bal="6,186.14"), hkd("26 Jan", "CREDIT INTEREST", dep="1.97", bal="6,186.24")), None, "is 6186.24, the rows add up to 6186.14"),
-            (lambda: _replace(hkd("", "N00000000002(09JAN31)", wd="712.46", bal="6,184.17"), hkd("", "N00000000002(09JAN31)", wd="712.46", bal="6,184.18")), None, "HKD: balance after the row of 2031-01-09 (row 6) is 6184.18"),
+            (lambda: _replace(hkd("26 Jan", "CREDIT INTEREST", dep="1.97", bal="6,186.14"), hkd("26 Jan", "CREDIT INTEREST", dep="1.97", bal="6,186.24")), None, "HKD, page 1, line at y=464.7: balance printed after row 7 (2031-01-26) differs"),
+            (lambda: _replace(hkd("", "N00000000002(09JAN31)", wd="712.46", bal="6,184.17"), hkd("", "N00000000002(09JAN31)", wd="712.46", bal="6,184.18")), None, "HKD, page 1, line at y=456.3: balance printed after row 6 (2031-01-09) differs"),
             (lambda: _replace(DEFAULT_SUMMARY[0], [*DEFAULT_SUMMARY[0], Put(432.0, "DR")]), None, "overdrawn balance in the Portfolio Summary at page 1"),
             (lambda: _replace(DEFAULT_SUMMARY[0], [*DEFAULT_SUMMARY[0], Put(360.7, "7,300.00", right=True)]), None, "unrecognised Portfolio Summary line at page 1"),
             (lambda: _insert_after(HKD_BLOCK[-1], [Put(100.0, "MERCHANT-C"), Put(116.6, "5000-1111-2222-0001")]), None, "unexpected line at page 1"),
+            (lambda: _insert_after(HKD_BLOCK[-1], [Put(116.6, "MERCHANT-C"), Put(484.2, "5000-1111-2222-0001")]), None, "the cell at x=484.2 is not an amount of any column"),
+            (lambda: _replace(HKD_BLOCK[11], hkd("", "MERCHANT-C", dep="1.00", wd="712.46", bal="6,184.17")), None, "HKD, page 1, line at y=456.3: row 6 (2031-01-09) needs exactly one of deposit and withdrawal"),
+            (lambda: _insert_after(HKD_HEADER, hkd("", "MERCHANT-C 5000-1111-2222-0001")), None, "line before the block's first dated row"),
+            (lambda: _insert_after(HKD_BLOCK[-1], hkd("", "MERCHANT-C 5000-1111-2222-0001")), None, "HKD: 1 description lines without an amount"),
         ],
     )  # fmt: skip
     def test_raises_naming_file(self, tmp_path: Path, pages, dates, message: str):
@@ -463,6 +467,7 @@ class TestErrors:
         with pytest.raises(ValueError, match=str(path)) as error:
             parse(path)
         assert message in str(error.value)
+        assert not AMOUNT_RE.search(str(error.value))
         # Summary lines print the account number, descriptions a card number.
         assert not [
             text

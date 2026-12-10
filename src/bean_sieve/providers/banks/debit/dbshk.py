@@ -11,7 +11,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, open_pdf, pdf_cells, pdf_text
+from ..._pdf import PdfCell, cell_lines, is_size, open_pdf, pdf_cells, pdf_text
 from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 from .._hk_deposit import (
@@ -21,6 +21,7 @@ from .._hk_deposit import (
     Column,
     LineKind,
     block_coverages,
+    line_at,
     split_line,
     statement_period,
     with_rows,
@@ -69,7 +70,6 @@ _TITLE_SIZE = 13.0
 _PART_SIZE = 11.0
 _ACCOUNT_SIZE = 10.0
 _TABLE_SIZE = 7.0
-_SIZE_TOLERANCE = 0.25
 # Cells of one column start (or centre) within this many points of each other.
 _X_TOLERANCE = 3.0
 # The bank writes one span per word; words of one token touch.
@@ -83,10 +83,6 @@ def _join(cells: Sequence[PdfCell]) -> str:
             parts.append(" ")
         parts.append(cell.text)
     return " ".join("".join(parts).split())
-
-
-def _is_size(cell: PdfCell, size: float) -> bool:
-    return abs(cell.size - size) <= _SIZE_TOLERANCE
 
 
 def _day(text: str) -> date | None:
@@ -148,7 +144,7 @@ class _Reader:
             (
                 i
                 for i, line in enumerate(lines)
-                if _join(line) == _SECTION_TITLE and _is_size(line[0], _TITLE_SIZE)
+                if _join(line) == _SECTION_TITLE and is_size(line[0], _TITLE_SIZE)
             ),
             None,
         )
@@ -182,15 +178,15 @@ class _Reader:
     def line(self, number: int, line: list[PdfCell]) -> None:
         text = _join(line)
         first = line[0]
-        where = f"page {number} line at {first.top:.1f}"
+        where = line_at(number, line)
         if self.page_done:
             raise self.error(f"{where}: line after the continued-into marker")
         if self.awaiting_equivalent:
-            if self.expect != "table" or not _is_size(first, _TABLE_SIZE):
+            if self.expect != "table" or not is_size(first, _TABLE_SIZE):
                 raise self.error(f"{where}: HKD-equivalent line missing")
             self.table_line(where, line)
             return
-        if _is_size(first, _PART_SIZE):
+        if is_size(first, _PART_SIZE):
             if text == _OTHERS:
                 self.finish(where)
             elif text != _CASH:
@@ -202,7 +198,7 @@ class _Reader:
             return
         if self.expect == "cash":
             raise self.error(f"{where}: no {_CASH} part before the accounts")
-        if _is_size(first, _ACCOUNT_SIZE):
+        if is_size(first, _ACCOUNT_SIZE):
             self.heading(where, text)
             return
         if self.expect == "subtitle":
@@ -262,7 +258,7 @@ class _Reader:
 
     def table_line(self, where: str, line: list[PdfCell]) -> None:
         assert self.columns is not None
-        parts = split_line(line, self.columns, self.file_path)
+        parts = split_line(line, self.columns, self.file_path, where=where)
         currencies = [
             c
             for c in parts.text
@@ -298,20 +294,9 @@ class _Reader:
                 or abs(text[0].x0 - self.anchor_x) > _X_TOLERANCE
             ):
                 raise self.error(f"{where}: unexpected line")
-            # BlockReader's own errors would quote this line, which belongs to no row.
             if self.block is None:
                 raise self.error(f"{where}: description line outside any block")
-            if self.block.closing is not None:
-                raise self.error(
-                    f"{where}: description line after the {self.block.currency}"
-                    " closing row"
-                )
-            if not self.block.rows:
-                raise self.error(
-                    f"{where}: description line before the first"
-                    f" {self.block.currency} row"
-                )
-            self.table.add(self.block, None, _join(text), parts.amounts)
+            self.table.add(self.block, None, _join(text), parts.amounts, where=where)
             return
 
         if currency is None:
@@ -336,7 +321,7 @@ class _Reader:
             if Column.BALANCE not in parts.amounts:
                 raise self.error(f"{where}: row prints no balance")
             self.anchor_x = text[0].x0 if text else None
-        self.table.add(self.block, day, description, parts.amounts)
+        self.table.add(self.block, day, description, parts.amounts, where=where)
         if kind is LineKind.CLOSING and currency != _HKD:
             self.awaiting_equivalent = True
 
@@ -405,15 +390,16 @@ def _check_overview(
     )
     if hkd != hkd_sum:
         raise ValueError(
-            f"{file_path}: overview HKD Deposits {hkd}, the HKD blocks close at {hkd_sum}"
+            f"{file_path}: overview HKD Deposits total differs from the closing"
+            " balances of the HKD blocks"
         )
     fcy_sum = sum(equivalents.values(), Decimal(0))
     # Each currency's HKD equivalent is rounded on its own.
     tolerance = Decimal("0.01") * sum(1 for v in equivalents.values() if v)
     if abs(fcy - fcy_sum) > tolerance:
         raise ValueError(
-            f"{file_path}: overview FCY Deposits {fcy}, the foreign-currency"
-            f" blocks are worth HKD {fcy_sum}"
+            f"{file_path}: overview FCY Deposits total differs from the HKD"
+            " equivalents of the foreign-currency blocks"
         )
 
 

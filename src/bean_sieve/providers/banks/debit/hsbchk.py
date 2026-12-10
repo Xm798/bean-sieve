@@ -11,7 +11,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
+from ..._pdf import PdfCell, cell_lines, first_page_text, is_size, pdf_cells
 from ..._tabular import (
     ENGLISH_MONTH_NAMES,
     ENGLISH_MONTHS,
@@ -26,6 +26,7 @@ from .._hk_deposit import (
     BlockReader,
     Column,
     block_coverages,
+    line_at,
     split_line,
     statement_period,
     with_rows,
@@ -73,7 +74,6 @@ _DEPOSITS_GROUP = " - Deposits"
 _TIER = "HSBC Premier"
 
 _HEADING_SIZE = 7.68
-_SIZE_TOLERANCE = 0.25
 # Cells of one column start within this many points of their header.
 _X_TOLERANCE = 3.0
 
@@ -83,10 +83,6 @@ _STATEMENT_DATE_RE = re.compile(
 _ROW_DATE_RE = re.compile(rf"^(\d{{1,2}}) ({'|'.join(ENGLISH_MONTHS)})$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _RATE_RE = re.compile(r"^\d+\.\d{6}$")
-
-
-def _is_heading(cell: PdfCell) -> bool:
-    return abs(cell.size - _HEADING_SIZE) <= _SIZE_TOLERANCE
 
 
 def _texts(line: list[PdfCell]) -> list[str]:
@@ -136,7 +132,7 @@ class _Reader:
         return self.table.error(message)
 
     def where(self, line: list[PdfCell]) -> str:
-        return f"page {self.page_number}, line at y={line[0].top:.1f}"
+        return line_at(self.page_number, line)
 
     def page(self, number: int, cells: list[PdfCell]) -> None:
         self.page_number = number
@@ -236,7 +232,7 @@ class _Reader:
             return
         if texts and texts[0] == "(DR=Debit":
             return
-        if all(_is_heading(cell) for cell in line):
+        if all(is_size(cell, _HEADING_SIZE) for cell in line):
             group = " ".join(texts)
             if group.endswith(_DEPOSITS_GROUP):
                 if group != _TIER + _DEPOSITS_GROUP:
@@ -307,7 +303,7 @@ class _Reader:
         if self.expect_header:
             self.header(line)
             return
-        if len(line) == 1 and _is_heading(line[0]):
+        if len(line) == 1 and is_size(line[0], _HEADING_SIZE):
             self.heading(texts[0])
             return
         if self.columns is None:
@@ -353,7 +349,8 @@ class _Reader:
 
     def table_line(self, line: list[PdfCell]) -> None:
         assert self.columns is not None and self.statement_date is not None
-        parts = split_line(line, self.columns, self.file_path)
+        where = self.where(line)
+        parts = split_line(line, self.columns, self.file_path, where=where)
         text = list(parts.text)
         currency: str | None = None
         if (
@@ -375,26 +372,27 @@ class _Reader:
                     ENGLISH_MONTHS[match[2]], int(match[1]), self.statement_date
                 )
             except ValueError as err:
-                raise self.error(f"{err} at {self.where(line)}") from err
+                raise self.error(f"{err} at {where}") from err
         description_x = self.header_x["Transaction Details"] - _X_TOLERANCE
         if any(cell.x0 < description_x for cell in text):
-            raise self.error(f"unexpected line at {self.where(line)}")
+            raise self.error(f"unexpected line at {where}")
         if currency is not None:
             if day is None:
                 raise self.error(f"currency {currency} on an undated line")
             self.open(currency)
         if self.block is None:
-            raise self.error(f"line before any currency at {self.where(line)}")
+            raise self.error(f"line before any currency at {where}")
         if any(
             parts.amounts.get(column) == 0
             for column in (Column.DEPOSIT, Column.WITHDRAWAL)
         ):
-            raise self.error(f"zero amount at {self.where(line)}")
+            raise self.error(f"zero amount at {where}")
         self.table.add(
             self.block,
             day,
             " ".join(cell.text for cell in text),
             parts.amounts,
+            where=where,
         )
 
 
@@ -404,12 +402,12 @@ def _check_balance_marks(block: Block, file_path: Path) -> None:
         last_of_day = i + 1 == len(block.rows) or block.rows[i + 1].day != row.day
         if row.printed_balance is not None and not last_of_day:
             raise ValueError(
-                f"{file_path}: {block.key}: row {i + 1} ({row.day})"
+                f"{file_path}: {block.name}: row {i + 1} ({row.day})"
                 " prints a balance but is not the day's last row"
             )
         if row.printed_balance is None and last_of_day:
             raise ValueError(
-                f"{file_path}: {block.key}: row {i + 1} ({row.day})"
+                f"{file_path}: {block.name}: row {i + 1} ({row.day})"
                 " is the day's last row but prints no balance"
             )
 
@@ -442,8 +440,8 @@ def _read_pdf(file_path: Path) -> tuple[list[Block], date]:
         _check_balance_marks(block, file_path)
         if reader.summary[key] != block.balance:
             raise reader.error(
-                f"{block.key}: {_SUMMARY_TITLE} balance {reader.summary[key]},"
-                f" the rows add up to {block.balance}"
+                f"{block.name}: {_SUMMARY_TITLE} balance differs from the balance"
+                " the rows add up to"
             )
     return blocks, reader.statement_date
 

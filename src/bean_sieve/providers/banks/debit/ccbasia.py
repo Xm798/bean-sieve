@@ -20,6 +20,7 @@ from .._hk_deposit import (
     Column,
     LineKind,
     block_coverages,
+    line_at,
     split_line,
     statement_period,
     with_rows,
@@ -171,13 +172,11 @@ class _Reader:
         match = _STATEMENT_DATE_RE.match(found[0])
         month = ENGLISH_MONTH_NAMES.get(match[1]) if match else None
         if match is None or month is None:
-            raise self.error(f"page {number}: unreadable statement date {found[0]!r}")
+            raise self.error(f"page {number}: unreadable statement date")
         try:
             day = date(int(match[3]), month, int(match[2]))
         except ValueError:
-            raise self.error(
-                f"page {number}: unreadable statement date {found[0]!r}"
-            ) from None
+            raise self.error(f"page {number}: unreadable statement date") from None
         if self.statement_date is None:
             self.statement_date = day
         elif day != self.statement_date:
@@ -193,6 +192,10 @@ class _Reader:
                 f"activity table runs over the end of page {number}, which is unsupported"
             )
 
+    def where(self, line: list[PdfCell]) -> str:
+        assert self.table_page is not None
+        return line_at(self.table_page, line)
+
     def line(self, line: list[PdfCell]) -> None:
         texts = [cell.text for cell in line]
         if self.awaiting_english:
@@ -200,8 +203,8 @@ class _Reader:
             expected = _PRODUCTS[self.product]
             if texts != [expected]:
                 raise self.error(
-                    f"product heading {self.product!r} followed by {texts},"
-                    f" expected {expected!r}"
+                    f"{self.where(line)}: product heading {self.product!r} not"
+                    f" followed by {expected!r}"
                 )
             self.awaiting_english = False
             return
@@ -223,12 +226,12 @@ class _Reader:
         if _at(first, _DESCRIPTION_X) and self.block is not None:
             self.continuation(line)
             return
-        raise self.error(f"unexpected line in the activity table: {texts}")
+        raise self.error(f"{self.where(line)}: unexpected line in the activity table")
 
     def require_closed(self, heading: str) -> None:
         if self.block is not None and self.block.closing is None:
             raise self.error(
-                f"{heading!r} printed before the {_CLOSING} row of {self.block.key}"
+                f"{heading!r} printed before the {_CLOSING} row of {self.block.name}"
             )
 
     def enter(self, number: str, currency: str) -> None:
@@ -265,32 +268,37 @@ class _Reader:
     def description(self, cells: list[PdfCell], line: list[PdfCell]) -> str:
         for cell in cells:
             if cell.x0 >= _VALUE_DATE_X:
-                raise self.error(f"text in the Value Date column: {cell.text!r}")
+                raise self.error(f"{self.where(line)}: text in the Value Date column")
             if cell.x0 < _DESCRIPTION_X - _X_TOLERANCE:
                 raise self.error(
-                    f"unexpected line in the activity table: {[c.text for c in line]}"
+                    f"{self.where(line)}: unexpected line in the activity table"
                 )
         return " ".join(cell.text for cell in cells)
 
     def dated(self, line: list[PdfCell]) -> None:
         assert self.columns is not None
-        parts = split_line(line, self.columns, self.file_path)
+        where = self.where(line)
+        parts = split_line(line, self.columns, self.file_path, where=where)
         day = self.row_day(parts.text[0].text)
-        if self.block is None:
-            raise self.error(f"row of {day} before any account heading")
+        block = self.block
+        if block is None:
+            raise self.error(f"{where}: row of {day} before any account heading")
         description = self.description(parts.text[1:], line)
         if not description:
-            raise self.error(f"row of {day} has no description")
+            raise self.error(f"{where}: row of {day} has no description")
         kind = self.table.kind(description)
         if kind is LineKind.ROW and Column.BALANCE not in parts.amounts:
-            raise self.error(f"row of {day} ({description!r}) prints no balance")
-        self.table.add(self.block, day, description, parts.amounts)
+            raise self.table.block_error(
+                block, f"row {len(block.rows) + 1} ({day}) prints no balance", where
+            )
+        self.table.add(block, day, description, parts.amounts, where=where)
 
     def continuation(self, line: list[PdfCell]) -> None:
         assert self.columns is not None and self.block is not None
-        parts = split_line(line, self.columns, self.file_path)
+        where = self.where(line)
+        parts = split_line(line, self.columns, self.file_path, where=where)
         text = self.description(parts.text, line)
-        self.table.add(self.block, None, text, parts.amounts)
+        self.table.add(self.block, None, text, parts.amounts, where=where)
 
 
 def _read_blocks(file_path: Path) -> tuple[list[Block], date]:
@@ -308,11 +316,11 @@ def _read_blocks(file_path: Path) -> tuple[list[Block], date]:
         # statement_period lets a block without B/F share the others' date;
         # every block of these statements prints one.
         if block.opening is None:
-            raise reader.error(f"{block.key} {block.currency} has no {_OPENING} row")
+            raise reader.error(f"{block.name} has no {_OPENING} row")
         assert block.closing is not None
         if block.closing[0] != reader.statement_date:
             raise reader.error(
-                f"{block.key} {block.currency} {_CLOSING} dated {block.closing[0]},"
+                f"{block.name} {_CLOSING} dated {block.closing[0]},"
                 f" the statement {reader.statement_date}"
             )
     return blocks, reader.statement_date
@@ -363,12 +371,12 @@ class CCBAsiaDebitProvider(BaseProvider):
         period = statement_period(blocks, statement_date, file_path)
         transactions: list[Transaction] = []
         for block in blocks:
-            for row in block.rows:
+            for index, row in enumerate(block.rows, start=1):
                 *narrative, kind = row.descriptions
                 if not _TYPE_RE.match(kind):
                     raise ValueError(
-                        f"{file_path}: row of {row.day} ends without a transaction"
-                        f" type: {row.descriptions}"
+                        f"{file_path}: {block.name}: row {index} ({row.day})"
+                        " ends without a transaction type"
                     )
                 transactions.append(
                     Transaction(

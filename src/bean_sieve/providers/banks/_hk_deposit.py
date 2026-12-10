@@ -88,15 +88,25 @@ class LineParts:
     amounts: dict[Column, Decimal]
 
 
+def line_at(page: int, line: Sequence[PdfCell]) -> str:
+    """Where a line sits, for messages that place it without quoting its text."""
+    return f"page {page}, line at y={line[0].top:.1f}"
+
+
 def split_line(
-    line: Sequence[PdfCell], columns: AmountColumns, file_path: Path
+    line: Sequence[PdfCell],
+    columns: AmountColumns,
+    file_path: Path,
+    *,
+    where: str | None = None,
 ) -> LineParts:
     """Split one printed line into its text cells, left to right, and its amounts.
 
-    Raises ValueError naming the file for a cell starting at or right of
-    ``columns.left`` that is not an amount inside a band, and for two amounts
-    in one column.
+    Raises ValueError naming the file and ``where`` for a cell starting at or
+    right of ``columns.left`` that is not an amount inside a band, and for
+    two amounts in one column.
     """
+    place = f"{file_path}: {where}" if where else str(file_path)
     text: list[PdfCell] = []
     amounts: dict[Column, Decimal] = {}
     for cell in sorted(line, key=lambda cell: cell.x0):
@@ -104,14 +114,12 @@ def split_line(
         if column is None:
             if cell.x0 >= columns.left:
                 raise ValueError(
-                    f"{file_path}: {cell.text!r} is not an amount of any column"
+                    f"{place}: the cell at x={cell.x0:.1f} is not an amount"
+                    " of any column"
                 )
             text.append(cell)
         elif column in amounts:
-            raise ValueError(
-                f"{file_path}: two {column.value} amounts on one line: "
-                f"{[c.text for c in line]}"
-            )
+            raise ValueError(f"{place}: two {column.value} amounts on one line")
         else:
             amounts[column] = Decimal(cell.text.replace(",", ""))
     return LineParts(text, amounts)
@@ -148,6 +156,11 @@ class Block:
     rows: list[Row] = field(default_factory=list)
 
     @property
+    def name(self) -> str:
+        """The key, then the currency when it differs: how messages name a block."""
+        return self.key if self.key == self.currency else f"{self.key} {self.currency}"
+
+    @property
     def balance(self) -> Decimal:
         """The running balance after the last row: the opening (0 when none) before any."""
         if self.rows:
@@ -167,8 +180,12 @@ class BlockReader:
     ``description_above`` a row's description lines sit above the line
     carrying its amounts, and only a day's first line prints the date, which
     the following rows of the block carry; lines feed the block last entered,
-    and ``finish()`` follows the last line. Its errors name rows by day and
-    position, never by their text: a description may print a card number.
+    and ``finish()`` follows the last line.
+
+    Errors name the block, a row by its 1-based index in the block and its
+    date, and the ``where`` a caller passes with a line (``line_at``), never
+    a line's text or an amount: a description may print a counterparty or a
+    card number.
     """
 
     def __init__(
@@ -192,6 +209,12 @@ class BlockReader:
     def error(self, message: str) -> ValueError:
         return ValueError(f"{self.file_path}: {message}")
 
+    def block_error(
+        self, block: Block, message: str, where: str | None = None
+    ) -> ValueError:
+        place = f"{block.name}, {where}" if where else block.name
+        return self.error(f"{place}: {message}")
+
     def enter(self, key: str, currency: str) -> Block:
         """Open the block of this key and currency, or resume it when a page break repeated its heading.
 
@@ -205,16 +228,20 @@ class BlockReader:
             if (block.key, block.currency) != (key, currency):
                 continue
             if block.closing is not None:
-                raise self.error(f"block {key!r} printed again after its closing row")
+                raise self.error(
+                    f"block {block.name!r} printed again after its closing row"
+                )
             if block is not self.blocks[-1]:
                 raise self.error(
-                    f"block {key!r} printed again after block {self.blocks[-1].key!r}"
+                    f"block {block.name!r} printed again after block"
+                    f" {self.blocks[-1].name!r}"
                 )
             return block
         if self._pending:
-            raise self.error(
-                f"{self.blocks[-1].key}: {len(self._pending)} description lines"
-                f" without an amount before block {key!r}"
+            raise self.block_error(
+                self.blocks[-1],
+                f"{len(self._pending)} description lines without an amount"
+                f" before block {Block(key, currency).name!r}",
             )
         self._carried_day = None
         block = Block(key, currency)
@@ -235,8 +262,10 @@ class BlockReader:
         day: date | None,
         description: str,
         amounts: Mapping[Column, Decimal],
+        *,
+        where: str | None = None,
     ) -> None:
-        """Feed one table line.
+        """Feed one table line; ``where`` places it in the messages of the errors it raises.
 
         Dated line of kind OPENING (its description contains an opening
         label): the block's opening balance; only BALANCE allowed, block must
@@ -256,33 +285,38 @@ class BlockReader:
         dated row line (an opening line dates no row).
         """
         if block.closing is not None:
-            raise self.error(
-                f"{block.key}: line after the closing row: {description!r}"
+            raise self.block_error(
+                block, f"line after the closing row of {block.closing[0]}", where
             )
         if self.description_above:
             if block is not self.blocks[-1]:
-                raise self.error(
-                    f"{block.key}: line after block {self.blocks[-1].key!r} was entered"
+                raise self.block_error(
+                    block,
+                    f"line after block {self.blocks[-1].name!r} was entered",
+                    where,
                 )
-            self._add_description_above(block, day, description, amounts)
+            self._add_description_above(block, day, description, amounts, where)
             return
         if day is None:
-            if amounts:
-                raise self.error(
-                    f"{block.key}: amounts on an undated line: {description!r}"
-                )
             if not block.rows:
-                raise self.error(
-                    f"{block.key}: description line before the first row: {description!r}"
+                raise self.block_error(
+                    block, "undated line before the first row", where
+                )
+            if amounts:
+                raise self.block_error(
+                    block,
+                    f"amounts on an undated line after row {len(block.rows)}"
+                    f" ({block.rows[-1].day})",
+                    where,
                 )
             block.rows[-1].descriptions.append(description)
             return
 
         kind = self.kind(description)
         if kind is not LineKind.ROW:
-            self._frame_line(block, day, kind, description, amounts)
+            self._frame_line(block, day, kind, amounts, where)
             return
-        self._append_row(block, day, [description], amounts, repr(description))
+        self._append_row(block, day, [description], amounts, where)
 
     def _add_description_above(
         self,
@@ -290,56 +324,69 @@ class BlockReader:
         day: date | None,
         description: str,
         amounts: Mapping[Column, Decimal],
+        where: str | None,
     ) -> None:
         if day is not None:
             if self._pending:
-                raise self.error(
-                    f"{block.key}: line dated {day} below {len(self._pending)}"
-                    " description lines without an amount"
+                raise self.block_error(
+                    block,
+                    f"line dated {day} below {len(self._pending)}"
+                    " description lines without an amount",
+                    where,
                 )
             kind = self.kind(description)
             if kind is not LineKind.ROW:
-                self._frame_line(block, day, kind, description, amounts)
+                self._frame_line(block, day, kind, amounts, where)
                 return
             self._carried_day = day
         carried = self._carried_day
         if carried is None:
-            raise self.error(f"{block.key}: line before the block's first dated row")
+            raise self.block_error(
+                block, "line before the block's first dated row", where
+            )
         if description:
             self._pending.append(description)
         if not amounts:
             return
         descriptions, self._pending = self._pending, []
         if not descriptions:
-            raise self.error(f"{block.key}: row of {carried} has no description")
-        self._append_row(
-            block, carried, descriptions, amounts, f"row {len(block.rows) + 1}"
-        )
+            raise self.block_error(
+                block,
+                f"row {len(block.rows) + 1} ({carried}) has no description",
+                where,
+            )
+        self._append_row(block, carried, descriptions, amounts, where)
 
     def _frame_line(
         self,
         block: Block,
         day: date,
         kind: LineKind,
-        description: str,
         amounts: Mapping[Column, Decimal],
+        where: str | None,
     ) -> None:
         """Take an opening or closing line's balance."""
+        if set(amounts) != {Column.BALANCE}:
+            raise self.block_error(
+                block,
+                f"{kind.value} line of {day} must print a balance and nothing else",
+                where,
+            )
+        balance = amounts[Column.BALANCE]
         if kind is LineKind.OPENING:
-            balance = self._balance_only(block, description, amounts)
             if block.opening is not None or block.rows:
-                raise self.error(
-                    f"{block.key}: brought-forward row after the block began"
+                raise self.block_error(
+                    block, "brought-forward row after the block began", where
                 )
             block.opening = (day, balance)
             return
-        closing = self._balance_only(block, description, amounts)
-        if closing != block.balance:
-            raise self.error(
-                f"{block.key}: closing balance {closing},"
-                f" the rows add up to {block.balance}"
+        if balance != block.balance:
+            raise self.block_error(
+                block,
+                f"closing balance of {day} differs from the balance the rows add up to",
+                where,
             )
-        block.closing = (day, closing)
+        block.closing = (day, balance)
 
     def _append_row(
         self,
@@ -347,8 +394,9 @@ class BlockReader:
         day: date,
         descriptions: list[str],
         amounts: Mapping[Column, Decimal],
-        label: str,
+        where: str | None,
     ) -> None:
+        row = f"row {len(block.rows) + 1} ({day})"
         deposit = amounts.get(Column.DEPOSIT)
         withdrawal = amounts.get(Column.WITHDRAWAL)
         if deposit is not None and withdrawal is None:
@@ -356,16 +404,17 @@ class BlockReader:
         elif withdrawal is not None and deposit is None:
             amount = withdrawal
         else:
-            raise self.error(
-                f"{block.key}: row of {day} needs exactly one of deposit and"
-                f" withdrawal: {label}"
+            raise self.block_error(
+                block, f"{row} needs exactly one of deposit and withdrawal", where
             )
         balance = block.balance - amount
         printed = amounts.get(Column.BALANCE)
         if printed is not None and printed != balance:
-            raise self.error(
-                f"{block.key}: balance after the row of {day} ({label})"
-                f" is {printed}, the rows add up to {balance}"
+            raise self.block_error(
+                block,
+                f"balance printed after {row} differs from the balance the rows"
+                " add up to",
+                where,
             )
         block.rows.append(Row(day, descriptions, amount, printed, balance))
 
@@ -376,19 +425,11 @@ class BlockReader:
         nothing.
         """
         if self._pending:
-            raise self.error(
-                f"{self.blocks[-1].key}: {len(self._pending)} description lines"
-                " without an amount after the last row"
+            raise self.block_error(
+                self.blocks[-1],
+                f"{len(self._pending)} description lines without an amount"
+                " after the last row",
             )
-
-    def _balance_only(
-        self, block: Block, description: str, amounts: Mapping[Column, Decimal]
-    ) -> Decimal:
-        if set(amounts) != {Column.BALANCE}:
-            raise self.error(
-                f"{block.key}: {description!r} must print a balance and nothing else"
-            )
-        return amounts[Column.BALANCE]
 
 
 def statement_period(
@@ -443,10 +484,10 @@ def statement_period(
                 f" statement date {statement_date}"
             )
     for block in blocks:
-        for row in block.rows:
+        for i, row in enumerate(block.rows, start=1):
             if not start <= row.day <= statement_date:
                 raise ValueError(
-                    f"{file_path}: {block.key}: row of {row.day} outside the"
+                    f"{file_path}: {block.name}: row {i} ({row.day}) outside the"
                     f" period {start} - {statement_date}"
                 )
     return start, statement_date

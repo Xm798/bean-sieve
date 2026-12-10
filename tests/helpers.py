@@ -1,5 +1,6 @@
 import base64
 import logging
+import re
 from collections.abc import Sequence
 from datetime import date
 from itertools import pairwise
@@ -13,6 +14,9 @@ from bean_sieve.core.coverage import CoverageEntry, CoverageSelection, select
 from bean_sieve.core.sieve import Sieve, SieveConfig
 from bean_sieve.core.types import MatchResult, Transaction
 from bean_sieve.providers.base import BaseProvider
+
+# A statement amount as an error message would print it: digits, a point, two decimals.
+AMOUNT_RE = re.compile(r"\d\.\d\d(?!\d)")
 
 ALIPAY_DATA_HEADER = (
     "交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,"

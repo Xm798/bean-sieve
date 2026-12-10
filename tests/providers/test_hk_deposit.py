@@ -26,6 +26,7 @@ from bean_sieve.providers.banks._hk_deposit import (
     statement_period,
     with_rows,
 )
+from tests.helpers import AMOUNT_RE
 
 FILE = Path("statement-x.pdf")
 D, W, B = Column.DEPOSIT, Column.WITHDRAWAL, Column.BALANCE
@@ -240,7 +241,7 @@ class TestBlockReader:
 
         assert usd is not hkd
         assert [(b.key, b.currency) for b in r.blocks] == [("1234", "HKD"), ("1234", "USD")]  # fmt: skip
-        with pytest.raises(ValueError, match="block '1234' printed again after block '1234'"):  # fmt: skip
+        with pytest.raises(ValueError, match="block '1234 HKD' printed again after block '1234 USD'"):  # fmt: skip
             r.enter("1234", "HKD")
 
     @pytest.mark.parametrize(
@@ -339,7 +340,7 @@ class TestDescriptionAbove:
     def test_wrong_balance_on_the_day_s_last_row_raises(self):
         r = above()
         block = r.enter("HKD", "HKD")
-        with pytest.raises(ValueError, match=f"{FILE}: HKD: balance after the row of 2030-01-05 .* is 83.60, the rows add up to 83.59"):  # fmt: skip
+        with pytest.raises(ValueError, match=re.escape(f"{FILE}: HKD: balance printed after row 2 (2030-01-05) differs from the balance the rows add up to")):  # fmt: skip
             feed(r, block, (1, "B/F BALANCE", {B: "95.40"}), (5, "CARD A", {W: "4.63"}), (None, "CARD B", {W: "7.18", B: "83.60"}))  # fmt: skip
 
     def test_two_two_line_rows_on_one_day(self):
@@ -367,8 +368,8 @@ class TestDescriptionAbove:
             ([(1, "B/F BALANCE", {B: "3.37"}), (None, "payee-a", {W: "1.22"})], "line before the block's first dated row"),
             ([(3, "DEPOSIT", {}), (4, "WITHDRAWAL", {})], "line dated 2030-01-04 below 1 description lines without an amount"),
             ([(3, "DEPOSIT", {}), (1, "B/F BALANCE", {B: "3.37"})], "line dated 2030-01-01 below 1 description lines without an amount"),
-            ([(3, "CARD", {W: "1.22"}), (None, "", {W: "2.96"})], "row of 2030-01-03 has no description"),
-            ([(3, "CARD", {B: "1.22"})], "exactly one of deposit and withdrawal: row 1"),
+            ([(3, "CARD", {W: "1.22"}), (None, "", {W: "2.96"})], "row 2 (2030-01-03) has no description"),
+            ([(3, "CARD", {B: "1.22"})], "row 1 (2030-01-03) needs exactly one of deposit and withdrawal"),
         ],
     )  # fmt: skip
     def test_layout_errors_name_the_file(self, lines, message):
@@ -474,7 +475,10 @@ class TestDescriptionAbove:
         assert block.rows[0].descriptions == ["DEPOSIT", "REF-B"]
         assert block.rows[0].amount == Decimal("-38.55")
         assert [row.day for row in block.rows] == [date(2030, 1, 9)] * 2
-        with pytest.raises(ValueError, match="is 94.97, the rows add up to 148.24"):
+        with pytest.raises(
+            ValueError,
+            match=re.escape("HKD: balance printed after row 3 (2030-01-09) differs"),
+        ):
             r.add(block, None, "x", split_line([amount(380, "56.42"), amount(560, "94.97")], columns(), FILE).amounts)  # fmt: skip
 
     def test_default_mode_is_unchanged(self):
@@ -525,11 +529,17 @@ class TestBalanceChain:
         assert [row.printed_balance for row in block.rows] == [None, Decimal("58.53"), None]  # fmt: skip
 
     def test_unprinted_rows_checked_by_the_next_printed_balance(self):
-        with pytest.raises(ValueError, match="is 59.53, the rows add up to 58.53"):
+        with pytest.raises(
+            ValueError,
+            match=re.escape("HKD: balance printed after row 2 (2030-01-03) differs"),
+        ):
             chain("70.53", (3, "6.00", None), (3, "6.00", "59.53"))
 
     def test_unprinted_rows_checked_by_the_closing(self):
-        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance 53.01"):
+        with pytest.raises(
+            ValueError,
+            match=f"{FILE}: HKD: closing balance of 2030-01-31 differs from the balance the rows add up to",
+        ):
             chain("70.53", (3, "6.00", "64.53"), (4, "12.52", None), closing="53.01")
 
     def test_without_closing_checks_to_last_printed_balance(self):
@@ -539,16 +549,20 @@ class TestBalanceChain:
         assert block.rows[-1].balance == Decimal("58.53")
 
     def test_row_mismatch_raises(self):
-        with pytest.raises(ValueError, match=f"{FILE}: HKD: balance after the row of 2030-01-04 .* is 6.00, the rows add up to 7.00"):  # fmt: skip
+        with pytest.raises(ValueError, match=re.escape(f"{FILE}: HKD: balance printed after row 2 (2030-01-04) differs from the balance the rows add up to")) as error:  # fmt: skip
             chain(None, (3, "-9.00", "9.00"), (4, "2.00", "6.00"))
+        assert not AMOUNT_RE.search(str(error.value))
 
     def test_closing_mismatch_raises(self):
-        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance 10.87"):
+        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance of 2030-01-31 differs") as error:  # fmt: skip
             chain(None, (3, "-9.00", "9.00"), closing="10.87")
+        assert not AMOUNT_RE.search(str(error.value))
 
     def test_empty_block_closes_on_its_opening(self):
         assert chain("28.34", closing="28.34").closing == (date(2030, 1, 31), Decimal("28.34"))  # fmt: skip
-        with pytest.raises(ValueError, match="closing balance 28.35"):
+        with pytest.raises(
+            ValueError, match="HKD: closing balance of 2030-01-31 differs"
+        ):
             chain("28.34", closing="28.35")
 
 
@@ -730,3 +744,114 @@ def test_pdf_cells_horizontal_only(tmp_path: Path):
 
     assert sorted(c.text for c in pdf_cells(path)[0]) == ["margin-b", "payee-a"]
     assert [c.text for c in pdf_cells(path, horizontal_only=True)[0]] == ["payee-a"]
+
+
+# Stands for a counterparty or card number printed on a statement line.
+TOKEN = "PAYEE-TOKEN-7Q 5000111122220001"
+WHERE = "page 2, line at y=300.0"
+
+
+def _default_lines(*lines: tuple[int | None, str, dict]) -> None:
+    r = reader()
+    feed_where(r, r.enter("0001", "HKD"), *lines)
+
+
+def _above_lines(*lines: tuple[int | None, str, dict]) -> None:
+    r = above()
+    feed_where(r, r.enter("0001", "HKD"), *lines)
+    r.finish()
+
+
+def feed_where(r: BlockReader, block: Block, *lines: tuple[int | None, str, dict]) -> None:  # fmt: skip
+    for day, text, amounts in lines:
+        r.add(
+            block,
+            None if day is None else date(2030, 1, day),
+            text,
+            {k: Decimal(v) for k, v in amounts.items()},
+            where=WHERE,
+        )
+
+
+def _enter_after_closing() -> None:
+    r = reader()
+    feed_where(r, r.enter("0001", "HKD"), (31, f"C/F {TOKEN}", {B: 0}))
+    r.enter("0001", "HKD")
+
+
+def _enter_after_another() -> None:
+    r = reader()
+    r.enter("0001", "HKD")
+    r.enter("0001", "USD")
+    r.enter("0001", "HKD")
+
+
+def _enter_while_lines_wait() -> None:
+    r = above()
+    feed_where(r, r.enter("0001", "HKD"), (3, TOKEN, {}))
+    r.enter("0001", "USD")
+
+
+def _line_for_a_block_left_behind() -> None:
+    r = above()
+    first = r.enter("0001", "HKD")
+    feed_where(r, first, (3, TOKEN, {W: 1}))
+    r.enter("0001", "USD")
+    feed_where(r, first, (None, TOKEN, {W: 1}))
+
+
+def _period(*rows: tuple[int, int], opening: int | None = 1, other_opening: int | None = None, **kwargs) -> None:  # fmt: skip
+    block = Block("0001", "HKD")
+    if opening is not None:
+        block.opening = (date(2030, 1, opening), Decimal(0))
+    block.rows = [Row(date(2030, month, day), [TOKEN], Decimal(1), None, Decimal(-1)) for month, day in rows]  # fmt: skip
+    other = Block("0001", "USD")
+    if other_opening is not None:
+        other.opening = (date(2030, 1, other_opening), Decimal(0))
+    statement_period([block, other], date(2030, 1, 31), FILE, **kwargs)
+
+
+def _split(*line: PdfCell) -> None:
+    split_line(list(line), columns(), FILE, where=WHERE)
+
+
+class TestMessagesQuoteNoText:
+    """Every error of the module fires on lines carrying a description token, which no message repeats."""
+
+    @pytest.mark.parametrize(
+        ("run", "message"),
+        [
+            (lambda: _split(cell(110, TOKEN), cell(400, TOKEN)), f"{FILE}: {WHERE}: the cell at x=400.0 is not an amount of any column"),
+            (lambda: _split(cell(110, TOKEN), amount(380, "1.00"), amount(390, "2.00")), f"{FILE}: {WHERE}: two deposit amounts on one line"),
+            (_enter_after_closing, f"{FILE}: block '0001 HKD' printed again after its closing row"),
+            (_enter_after_another, f"{FILE}: block '0001 HKD' printed again after block '0001 USD'"),
+            (_enter_while_lines_wait, f"{FILE}: 0001 HKD: 1 description lines without an amount before block '0001 USD'"),
+            (lambda: _default_lines((31, f"C/F {TOKEN}", {B: 0}), (None, TOKEN, {})), f"{FILE}: 0001 HKD, {WHERE}: line after the closing row of 2030-01-31"),
+            (lambda: _default_lines((None, TOKEN, {})), f"{FILE}: 0001 HKD, {WHERE}: undated line before the first row"),
+            (lambda: _default_lines((3, TOKEN, {W: 3}), (None, TOKEN, {B: 3})), f"{FILE}: 0001 HKD, {WHERE}: amounts on an undated line after row 1 (2030-01-03)"),
+            (lambda: _default_lines((1, f"B/F BALANCE {TOKEN}", {D: 3, B: 3})), f"{FILE}: 0001 HKD, {WHERE}: opening line of 2030-01-01 must print a balance and nothing else"),
+            (lambda: _default_lines((31, f"C/F {TOKEN}", {W: 3, B: 3})), f"{FILE}: 0001 HKD, {WHERE}: closing line of 2030-01-31 must print a balance and nothing else"),
+            (lambda: _default_lines((3, TOKEN, {W: 3}), (4, f"B/F BALANCE {TOKEN}", {B: 3})), f"{FILE}: 0001 HKD, {WHERE}: brought-forward row after the block began"),
+            (lambda: _default_lines((31, f"C/F {TOKEN}", {B: 3})), f"{FILE}: 0001 HKD, {WHERE}: closing balance of 2030-01-31 differs from the balance the rows add up to"),
+            (lambda: _default_lines((3, TOKEN, {W: 1}), (4, TOKEN, {B: 3})), f"{FILE}: 0001 HKD, {WHERE}: row 2 (2030-01-04) needs exactly one of deposit and withdrawal"),
+            (lambda: _default_lines((3, TOKEN, {W: 3, B: 3})), f"{FILE}: 0001 HKD, {WHERE}: balance printed after row 1 (2030-01-03) differs from the balance the rows add up to"),
+            (lambda: _above_lines((None, TOKEN, {})), f"{FILE}: 0001 HKD, {WHERE}: line before the block's first dated row"),
+            (lambda: _above_lines((3, TOKEN, {}), (4, TOKEN, {})), f"{FILE}: 0001 HKD, {WHERE}: line dated 2030-01-04 below 1 description lines without an amount"),
+            (lambda: _above_lines((3, TOKEN, {W: 1}), (None, "", {W: 2})), f"{FILE}: 0001 HKD, {WHERE}: row 2 (2030-01-03) has no description"),
+            (lambda: _above_lines((3, TOKEN, {W: 1}), (None, TOKEN, {W: 2, B: 9})), f"{FILE}: 0001 HKD, {WHERE}: balance printed after row 2 (2030-01-03) differs from the balance the rows add up to"),
+            (lambda: _above_lines((3, TOKEN, {}), (None, TOKEN, {})), f"{FILE}: 0001 HKD: 2 description lines without an amount after the last row"),
+            (_line_for_a_block_left_behind, f"{FILE}: 0001 HKD, {WHERE}: line after block '0001 USD' was entered"),
+            (lambda: _period((1, 5), opening=None), f"{FILE}: no brought-forward row, period start unknown"),
+            (lambda: _period((2, 5)), f"{FILE}: 0001 HKD: row 1 (2030-02-05) outside the period 2030-01-02 - 2030-01-31"),
+            (lambda: _period((2, 5), opening=None, start_without_opening=True), f"{FILE}: earliest row 2030-02-05 is after the statement date 2030-01-31"),
+            (lambda: _period(other_opening=2), f"{FILE}: brought-forward rows carry different dates"),
+            (lambda: _period(opening=31), f"{FILE}: brought-forward date 2030-01-31 is not before the statement date 2030-01-31"),
+        ],
+    )  # fmt: skip
+    def test_error_fires_without_the_line_text(self, run, message):
+        with pytest.raises(ValueError) as error:
+            run()
+
+        assert str(error.value).startswith(message)
+        for private in ("PAYEE-TOKEN-7Q", "5000111122220001"):
+            assert private not in str(error.value)
