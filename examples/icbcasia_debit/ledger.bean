@@ -1,0 +1,18 @@
+option "operating_currency" "HKD"
+
+2030-01-01 open Assets:Bank:ICBCAsia:HKDCurrent HKD
+2030-01-01 open Assets:Bank:ICBCAsia:HKDSavings HKD
+2030-01-01 open Assets:Bank:ICBCAsia:USDCurrent USD
+2030-01-01 open Assets:Bank:ICBCAsia:CNYCurrent CNY
+2030-01-01 open Assets:Bank:ICBCAsia:CNYSavings CNY
+2030-01-01 open Expenses:Shopping HKD
+2030-01-01 open Income:Bank:Interest
+2030-01-01 open Income:Transfer CNY
+
+2030-07-09 * "PAYEE A" "FPS transfer in"
+  Assets:Bank:ICBCAsia:CNYSavings  905.43 CNY
+  Income:Transfer
+
+2030-07-15 * "store-b" "recorded in the ledger, absent from the statement"
+  Assets:Bank:ICBCAsia:HKDSavings  -23.40 HKD
+  Expenses:Shopping

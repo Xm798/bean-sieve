@@ -278,6 +278,16 @@ providers:
       "0400": Assets:Bank:CCBAsia:Savings
     balance: true
 
+  icbcasia_debit:
+    # 工银亚洲 综合理财户口 PDF：键是综合户口账号后四位加「-」和子户口标题（繁体，照月结单原样）
+    accounts:
+      "0000-港元往來": Assets:Bank:ICBCAsia:HKDCurrent
+      "0000-港元儲蓄": Assets:Bank:ICBCAsia:HKDSavings
+      "0000-美元往來": Assets:Bank:ICBCAsia:USDCurrent
+      "0000-人民幣往來": Assets:Bank:ICBCAsia:CNYCurrent
+      "0000-人民幣儲蓄": Assets:Bank:ICBCAsia:CNYSavings
+    balance: true
+
   hsbchk_debit:
     # 汇丰香港 储蓄账户（CSV 不含账号，只配一个账户，键名随意）
     accounts:

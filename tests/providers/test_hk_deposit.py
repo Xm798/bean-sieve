@@ -717,3 +717,16 @@ def test_pdf_cell_right_edge(tmp_path: Path):
     assert cells[0].x1 == pytest.approx(
         50 + fitz.get_text_length("payee-a", fontname="helv", fontsize=8), abs=0.01
     )
+
+
+def test_pdf_cells_horizontal_only(tmp_path: Path):
+    path = tmp_path / "cells.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 100), "payee-a", fontname="helv", fontsize=8)
+    page.insert_text((300, 100), "margin-b", fontname="helv", fontsize=8, rotate=90)
+    doc.save(path)
+    doc.close()
+
+    assert sorted(c.text for c in pdf_cells(path)[0]) == ["margin-b", "payee-a"]
+    assert [c.text for c in pdf_cells(path, horizontal_only=True)[0]] == ["payee-a"]

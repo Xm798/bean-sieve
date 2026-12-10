@@ -1882,6 +1882,99 @@ def ccbasia_credit(out_dir: Path) -> None:
     pdf.save(out_dir / "2030-03_ccbasia_credit_statement.pdf")
 
 
+@generator("icbcasia_debit")
+def icbcasia_debit(out_dir: Path) -> None:
+    # china-s draws every glyph one em wide, so Latin-only cells use helv to
+    # keep their real width; amounts are placed by their right edge, which
+    # the parser reads.
+    pdf = PdfPage(font_size=8.0, fontname="china-s")
+    account = "000-000-00000-0"
+    customer = "000000000000000"
+    statement_date = "2030/07/23"
+    opening = "2030/06/24"
+
+    def put(x: float, top: float, text: str, size: float = 8.0) -> None:
+        font = "helv" if text.isascii() else "china-s"
+        pdf.put(x, top + size, text, size, font)
+
+    def right(x1: float, top: float, text: str) -> None:
+        put(x1 - fitz.get_text_length(text, "helv", 8.0), top, text)
+
+    def page_header(number: int) -> None:
+        put(368.5, 28.4, "中國工商銀行（亞洲）有限公司", 7.0)
+        put(368.5, 36.7, "BANK ADDRESS LINE", 6.5)
+        put(368.5, 82.8, "www.icbcasia.com", 6.5)
+        for x, text in [(56.7, "客户号码"), (170.1, customer), (353.8, "结单日期"), (389.8, statement_date), (521.7, "页数"), (541.7, str(number)), (549.7, "of"), (560.4, "2")]:  # fmt: skip
+            put(x, 136.5, text)
+
+    def columns(top: float) -> None:
+        for x, label in [(77.3, "日期"), (173.1, "摘要"), (251.1, "货币"), (308.7, "支出"), (401.0, "存入"), (493.4, "结余"), (553.6, "注")]:  # fmt: skip
+            put(x, top, label)
+
+    def row(top: float, day: str, text: str, currency: str, deposit: str = "", balance: str = "") -> None:  # fmt: skip
+        put(68.0, top, day)
+        x = 114.0
+        for word in text.split(" "):
+            put(x, top, word)
+            x += fitz.get_text_length(word + " ", "helv" if word.isascii() else "china-s", 8.0)  # fmt: skip
+        put(251.1, top, currency)
+        for x1, amount in [(451.7, deposit), (545.4, balance)]:
+            if amount:
+                right(x1, top, amount)
+
+    def quiet(top: float, name: str, currency: str, balance: str) -> None:
+        put(59.5, top, name)
+        row(top + 14.2, opening, "承上结余", currency, balance=balance)
+        row(top + 28.4, statement_date, "户口结余", currency, balance=balance)
+
+    page_header(1)
+    put(56.7, 150.7, "CUSTOMER NAME")
+    put(56.7, 159.8, "ADDRESS LINE 1")
+    put(56.7, 339.4, "户口摘要")
+    put(56.7, 360.5, "综合理财户口")
+    # A machine string printed up the right margin, as the bank does.
+    pdf.page.insert_text((585, 650), f"0-0+-E-N-000-{customer}", fontname="helv", fontsize=7, rotate=90)  # fmt: skip
+    put(56.7, 582.6, "户口进支")
+    put(56.7, 603.8, "综合理财户口")
+    columns(620.2)
+    put(59.5, 632.7, "綜合賬戶        账户号码：")
+    put(163.5, 632.7, account)
+    quiet(646.9, "港元往來", "HKD", "0.00")
+    put(59.5, 717.8, "港元儲蓄")
+    row(732.0, opening, "承上结余", "HKD", balance="65.26")
+
+    # The bank inserts a form between the two statement pages.
+    pdf.new_page()
+    put(29.2, 43.4, "更改地址通知书", 12.0)
+    put(29.2, 68.5, "请填妥下列表格并寄回", 10.0)
+    put(242.6, 257.8, "存户核对收支项目对账表", 10.0)
+    put(28.5, 522.5, "各种交易代码：", 12.0)
+    put(31.3, 700.9, "IND", 10.0)
+    put(92.3, 700.9, "利息存入", 10.0)
+
+    pdf.new_page()
+    page_header(2)
+    columns(156.5)
+    row(169.0, statement_date, "户口结余", "HKD", balance="65.26")
+    quiet(211.5, "美元往來", "USD", "0.00")
+    quiet(282.4, "人民幣往來", "CNY", "0.00")
+    put(59.5, 353.2, "人民幣儲蓄")
+    row(367.4, opening, "承上结余", "CNY", balance="4,182.56")
+    row(381.6, "2030/07/09", "FPS Transfer", "CNY", deposit="905.43", balance="5,087.99")  # fmt: skip
+    put(114.0, 390.7, "(FRN20300709PAYC0000000000005)")
+    row(398.7, "2030/07/20", "利息存入", "CNY", deposit="2.37", balance="5,090.36")
+    row(412.9, statement_date, "户口结余", "CNY", balance="5,090.36")
+    put(114.0, 441.2, "进支摘要")
+    right(360.6, 441.2, "0.00")
+    right(451.7, 441.2, "907.80")
+    put(56.7, 485.8, "备注：")
+    put(79.4, 513.2, "DR - 负结余")
+
+    # The bank appends a page without any text.
+    pdf.new_page()
+    pdf.save(out_dir / "icbcasia_203007.pdf")
+
+
 # Left edge of each 微众银行 column's text; amounts and balances are
 # right-aligned at the x1 of their column.
 _WEBANK_X = {

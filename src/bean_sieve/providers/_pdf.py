@@ -13,6 +13,10 @@ _LINE_TOLERANCE = 2.0
 _LETTER_RE = re.compile(r"[A-Za-z]")
 
 
+def _is_horizontal(line: dict[str, Any]) -> bool:
+    return tuple(line["dir"]) == (1.0, 0.0)
+
+
 def pdf_layouts(file_path: Path) -> Iterator[dict[str, Any]]:
     """Yield each page's ``rawdict`` layout, which keeps per-character boxes."""
     import fitz
@@ -132,7 +136,7 @@ def pdf_runs(file_path: Path) -> list[list[PdfRun]]:
                 PdfRun(run[0]["origin"][1], run[0]["bbox"][0], span["size"], text)
                 for block in layout["blocks"]
                 for line in block.get("lines", [])
-                if tuple(line["dir"]) == (1.0, 0.0)
+                if _is_horizontal(line)
                 for span in line["spans"]
                 for run in span_runs(span)
                 if run and not (text := "".join(char["c"] for char in run)).isspace()
@@ -143,8 +147,13 @@ def pdf_runs(file_path: Path) -> list[list[PdfRun]]:
     ]
 
 
-def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
-    """Return each page's cells, top to bottom, then left to right."""
+def pdf_cells(file_path: Path, *, horizontal_only: bool = False) -> list[list[PdfCell]]:
+    """Return each page's cells, top to bottom, then left to right.
+
+    ``horizontal_only`` leaves out rotated text, such as a machine string
+    printed up a page margin, which would otherwise join the printed lines
+    it crosses.
+    """
     return [
         sorted(
             (
@@ -157,6 +166,7 @@ def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
                 )
                 for block in layout["blocks"]
                 for line in block.get("lines", [])
+                if not horizontal_only or _is_horizontal(line)
                 for span in line["spans"]
                 for run in span_runs(span)
                 if run and (text := "".join(char["c"] for char in run).strip())
@@ -209,7 +219,7 @@ def word_lines(layout: dict[str, Any], gap: float = 2.0) -> list[list[PdfWord]]:
         word
         for block in layout["blocks"]
         for line in block.get("lines", [])
-        if tuple(line["dir"]) == (1.0, 0.0)
+        if _is_horizontal(line)
         for span in line["spans"]
         for word in _span_words(span, gap)
     )
