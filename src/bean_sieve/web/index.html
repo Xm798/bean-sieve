@@ -8,150 +8,232 @@
 <style>
   :root {
     color-scheme: light dark;
-    --page: #ffffff;
-    --ink: #1d232b;
-    --muted: #6a7380;
-    --line: #e4e7eb;
-    --field: #f6f7f8;
-    --accent: #2b4c7e;
+    --bg: #f6f8fa;
+    --card: #ffffff;
+    --ink: #1f2733;
+    --ink-2: #414b5a;
+    --muted: #6b7686;
+    --line: #e3e8ee;
+    --line-strong: #d5dbe3;
+    --head: #f8fafc;
+    --hover: #f6f8fb;
+    --accent: #2f5bd3;
+    --accent-hover: #264bb4;
     --on-accent: #ffffff;
-    --warn: #96600a;
-    --error: #a3302a;
+    --ok-bg: #e2f5e8; --ok-fg: #1c7443;
+    --warn-bg: #fdf0d4; --warn-fg: #8f5800;
+    --bad-bg: #fde7e5; --bad-fg: #b1291f;
+    --neutral-bg: #eef1f5; --neutral-fg: #4f5b6b;
+    --shadow: 0 1px 1px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .06);
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --page: #15191e;
-      --ink: #e3e7ec;
-      --muted: #8b94a1;
-      --line: #2c333c;
-      --field: #1c2128;
-      --accent: #8fb0e3;
-      --on-accent: #10161e;
-      --warn: #dba54a;
-      --error: #e58a7f;
+      --bg: #0f1318;
+      --card: #171c23;
+      --ink: #e6ebf1;
+      --ink-2: #c3cbd6;
+      --muted: #8a94a3;
+      --line: #262d37;
+      --line-strong: #323b47;
+      --head: #1b2129;
+      --hover: #1d242d;
+      --accent: #6d93ef;
+      --accent-hover: #87a7f3;
+      --on-accent: #0d1320;
+      --ok-bg: #16301f; --ok-fg: #7fd3a0;
+      --warn-bg: #33270f; --warn-fg: #f0bd5c;
+      --bad-bg: #3a1a18; --bad-fg: #f19a90;
+      --neutral-bg: #232a34; --neutral-fg: #aab3bf;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3);
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0;
-    background: var(--page);
-    color: var(--ink);
-    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-      "Microsoft YaHei", "Segoe UI", sans-serif;
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 1080px; margin: 0 auto; padding: 40px 32px 72px; }
-  h1 { font-size: 21px; font-weight: 650; margin: 0 0 28px; }
+  .topbar { background: var(--card); border-bottom: 1px solid var(--line); }
+  .topbar-inner { max-width: 1200px; margin: 0 auto; padding: 0 32px; height: 56px; display: flex; align-items: center; gap: 10px; }
+  .wordmark { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
 
-  form { display: grid; grid-template-columns: 64px 1fr; gap: 16px; align-items: baseline; max-width: 760px; }
-  form > .label { font-weight: 600; }
-  .files-field { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-  form.dragging .files-field { outline: 2px solid var(--accent); outline-offset: 6px; }
-  #files { display: none; }
-  .file-list { list-style: none; margin: 2px 0 0; padding: 0; font-size: 14px; }
-  .file-list li { display: flex; gap: 12px; align-items: baseline; }
-  .file-list .size { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-  .hint { color: var(--muted); font-size: 13px; }
-  input[type=text] {
-    width: 100%; font: 14px var(--mono); color: var(--ink);
-    padding: 8px 10px; background: var(--field);
-    border: 1px solid var(--line); border-radius: 4px;
+  main { max-width: 1200px; margin: 0 auto; padding: 28px 32px 80px; }
+  .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  .page-head h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+  .page-head p { margin: 4px 0 0; color: var(--muted); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+  .card + .card, .card + .section { margin-top: 20px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .card-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
+
+  form.card { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px 16px; align-items: end; }
+  .field label, .field .label { display: block; font-weight: 600; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+  .control {
+    min-height: 38px; width: 100%; background: var(--card); color: var(--ink);
+    border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 10px;
+    box-shadow: 0 1px 1px rgba(16, 24, 40, .03);
   }
-  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  .submit-row { grid-column: 2; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  .control:focus, .control:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  input.control { font: 13px var(--mono); }
+  .picker { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 4px 4px 6px; cursor: pointer; }
+  .picker.dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--card)); }
+  .picker .placeholder { color: var(--muted); padding: 0 4px; flex: 1; }
+  .picker #files { display: none; }
+  .token {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 8px;
+    background: var(--neutral-bg); color: var(--ink); border-radius: 4px; font-size: 13px; max-width: 100%;
+  }
+  .token span.size { color: var(--muted); font-size: 12px; }
+  .token button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 16px; line-height: 1; border-radius: 3px; }
+  .token button:hover { color: var(--ink); background: var(--line-strong); }
+  .picker .browse { margin-left: auto; }
 
-  button { font: inherit; cursor: pointer; border-radius: 4px; }
+  button { font: inherit; cursor: pointer; }
+  .btn {
+    height: 38px; padding: 0 16px; border-radius: 6px; font-weight: 600; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent;
+  }
+  .btn-primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 1px rgba(16, 24, 40, .12); }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { opacity: .65; cursor: progress; }
+  .btn-secondary { background: var(--card); color: var(--ink); border-color: var(--line-strong); box-shadow: 0 1px 1px rgba(16, 24, 40, .04); }
+  .btn-secondary:hover { background: var(--hover); }
+  .btn-sm { height: 30px; padding: 0 10px; font-size: 13px; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .primary { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); padding: 7px 18px; font-weight: 600; }
-  .primary:disabled { opacity: .6; cursor: progress; }
-  .plain { background: none; border: 1px solid var(--line); color: var(--ink); padding: 6px 12px; font-size: 14px; }
-  .plain:hover { border-color: var(--muted); }
-  .link { background: none; border: 0; padding: 0; color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
-  .link:hover { color: var(--ink); }
+  .form-foot { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; margin: 0; }
 
-  #error { margin: 20px 0 0; max-width: 760px; white-space: pre-wrap; }
-  #error strong { color: var(--error); margin-right: 8px; }
-
-  #result { margin-top: 44px; border-top: 1px solid var(--line); padding-top: 28px; }
-  .result-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 32px; flex-wrap: wrap; }
-  .tabs { display: flex; gap: 4px 36px; flex-wrap: wrap; align-items: flex-end; }
-  .tab {
-    background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-    color: var(--muted); padding: 0 0 8px; text-align: left;
+  .alert {
+    margin-top: 16px; padding: 12px 16px; border-radius: 8px; background: var(--card);
+    border: 1px solid var(--line); box-shadow: var(--shadow);
+    display: flex; gap: 10px; align-items: baseline; white-space: pre-wrap;
   }
-  .tab .n { display: block; font-size: 32px; line-height: 1.1; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-  .tab .name { font-size: 14px; }
-  .tab:hover .name { color: var(--ink); }
-  .tab[aria-selected=true] { border-bottom-color: var(--ink); }
-  .tab[aria-selected=true] .name { color: var(--ink); font-weight: 600; }
-  .tab.text-tab .name { font-size: 15px; }
-  .actions { display: flex; gap: 8px; padding-bottom: 8px; }
-  .aside { color: var(--muted); font-size: 14px; margin: 14px 0 0; }
 
-  .view { margin-top: 24px; }
-  .note { color: var(--muted); font-size: 14px; margin: 0 0 12px; max-width: 760px; }
-  .scroll { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  th { text-align: left; font-weight: 500; font-size: 13px; color: var(--muted); padding: 8px 12px 8px 0; border-bottom: 1px solid var(--ink); white-space: nowrap; }
-  td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  td.num, th.num { padding-right: 28px; }
-  td.date { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  td.acct { font: 13px var(--mono); white-space: nowrap; }
-  td.acct.fixme { color: var(--warn); font-weight: 600; }
-  td.src { color: var(--muted); font-size: 13px; white-space: nowrap; }
-  td.raw { font: 12.5px var(--mono); color: var(--muted); word-break: break-all; min-width: 280px; }
-  td.reason-error { color: var(--error); font-weight: 600; }
-  .sub { display: block; color: var(--muted); font-size: 13px; }
-  .empty { color: var(--muted); padding: 8px 0; }
-  pre.bean {
-    margin: 0; padding: 16px 18px; font: 13px/1.6 var(--mono);
-    background: var(--field); border: 1px solid var(--line); border-radius: 4px;
-    overflow: auto; max-height: 640px;
+  .section { margin-top: 28px; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .metric {
+    text-align: left; background: none; border: 0; border-right: 1px solid var(--line);
+    padding: 16px 20px 14px; position: relative; color: var(--ink);
   }
-  .footnote { color: var(--muted); font-size: 13px; margin-top: 16px; }
+  .metric:last-child { border-right: 0; }
+  .metric:hover { background: var(--hover); }
+  .metric:first-child { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
+  .metric .label { color: var(--muted); font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+  .metric .value { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .metric .meta { color: var(--muted); font-size: 12.5px; margin-top: 2px; min-height: 19px; }
+  .metric[aria-selected=true] .label { color: var(--accent); }
+  .metric[aria-selected=true]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  .toolbar h2 { font-size: 15px; font-weight: 600; margin: 0; }
+  .toolbar .desc { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .segmented { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  .segmented button { border: 0; background: var(--card); color: var(--ink-2); padding: 5px 12px; font-size: 13px; border-right: 1px solid var(--line-strong); }
+  .segmented button:last-child { border-right: 0; }
+  .segmented button[aria-pressed=true] { background: var(--neutral-bg); color: var(--ink); font-weight: 600; }
+  .segmented .c { color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th {
+    text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted);
+    background: var(--head); padding: 9px 16px; border-bottom: 1px solid var(--line); white-space: nowrap;
+  }
+  td { padding: 11px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: var(--hover); }
+  th:first-child, td:first-child { padding-left: 20px; }
+  th:last-child, td:last-child { padding-right: 20px; }
+  .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.amount { font-weight: 600; }
+  td.amount .cur { color: var(--muted); font-weight: 500; font-size: 12px; margin-left: 4px; }
+  td.amount.inflow { color: var(--ok-fg); }
+  .date { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .acct { font: 12.5px var(--mono); color: var(--ink-2); white-space: nowrap; }
+  .who { font-weight: 500; }
+  .sub { display: block; color: var(--muted); font-size: 12.5px; }
+  .src { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .raw { font: 12px var(--mono); color: var(--muted); word-break: break-all; min-width: 300px; }
+  .badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .badge.neutral { background: var(--neutral-bg); color: var(--neutral-fg); }
+  .acct-cell { display: flex; align-items: center; gap: 8px; }
+  .empty { padding: 48px 20px; text-align: center; color: var(--muted); }
+  .empty strong { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+
+  .code { margin: 0; font: 12.5px/1.65 var(--mono); max-height: 560px; overflow: auto; counter-reset: line; padding: 12px 0; }
+  .code span { display: block; padding: 0 20px 0 0; white-space: pre; }
+  .code span::before {
+    counter-increment: line; content: counter(line);
+    display: inline-block; width: 44px; padding-right: 16px; text-align: right;
+    color: var(--muted); opacity: .6; user-select: none;
+  }
+  .card-actions { display: flex; gap: 8px; }
+  .footnote { color: var(--muted); font-size: 12.5px; margin: 12px 2px 0; }
 
   [hidden] { display: none !important; }
-  @media (max-width: 640px) {
-    main { padding: 24px 16px 48px; }
-    form { grid-template-columns: 1fr; gap: 6px; }
-    .submit-row { grid-column: 1; margin-top: 10px; }
-    .tabs { gap: 4px 24px; }
-    .tab .n { font-size: 26px; }
+  @media (max-width: 860px) {
+    form.card { grid-template-columns: 1fr; }
+    .metric { border-right: 0; border-bottom: 1px solid var(--line); }
+    main, .topbar-inner { padding-left: 16px; padding-right: 16px; }
   }
 </style>
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <span class="wordmark">Bean-Sieve</span>
+  </div>
+</header>
+
 <main>
-  <h1>Bean-Sieve</h1>
-
-  <form id="form">
-    <span class="label">账单</span>
-    <div class="files-field">
-      <input id="files" type="file" multiple>
-      <button id="pick" class="plain" type="button">选择文件</button>
-      <ul class="file-list" id="file-list"></ul>
-      <span class="hint" id="drop-hint">也可以把文件拖进窗口。</span>
+  <div class="page-head">
+    <div>
+      <h1>对账</h1>
+      <p>选择账单和账本，找出账本缺的交易和多出的分录。</p>
     </div>
-    <label class="label" for="ledger">账本</label>
-    <input id="ledger" type="text" placeholder="~/books/main.bean" autocomplete="off" spellcheck="false">
-    <div class="submit-row">
-      <button id="run" class="primary" type="submit">对账</button>
-      <span class="hint">账单写进本机的临时目录，对账结束即删除。</span>
-    </div>
-  </form>
-  <p id="error" role="alert" hidden></p>
+  </div>
 
-  <section id="result" hidden>
-    <div class="result-head">
-      <div class="tabs" role="tablist" id="tabs"></div>
-      <div class="actions">
-        <button id="copy" class="plain" type="button">复制</button>
-        <button id="download" class="primary" type="button">下载 pending.bean</button>
+  <form id="form" class="card">
+    <div class="field">
+      <span class="label">账单文件</span>
+      <div class="control picker" id="picker" tabindex="0" role="button" aria-label="选择账单文件">
+        <input id="files" type="file" multiple>
+        <span class="placeholder" id="placeholder">选择或拖入文件，可多选</span>
+        <span id="tokens" style="display:contents"></span>
+        <button class="btn btn-secondary btn-sm browse" type="button" id="browse">浏览…</button>
       </div>
     </div>
-    <p class="aside" id="aside"></p>
-    <div class="view" id="view" role="tabpanel"></div>
+    <div class="field">
+      <label for="ledger">账本路径</label>
+      <input id="ledger" class="control" type="text" placeholder="~/books/main.bean" autocomplete="off" spellcheck="false">
+    </div>
+    <button id="run" class="btn btn-primary" type="submit">开始对账</button>
+    <p class="form-foot">账单写进本机的临时目录，对账结束即删除，不经过网络。</p>
+  </form>
+  <div id="error" class="alert" role="alert" hidden></div>
+
+  <section id="result" class="section" hidden>
+    <div class="card">
+      <div class="metrics" role="tablist" id="metrics"></div>
+    </div>
+
+    <div class="card" id="view"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>pending.bean</h2>
+        <div class="card-actions">
+          <button id="copy" class="btn btn-secondary btn-sm" type="button">复制</button>
+          <button id="download" class="btn btn-primary btn-sm" type="button">下载</button>
+        </div>
+      </div>
+      <pre class="code" id="output"></pre>
+    </div>
     <p class="footnote" id="footnote" hidden></p>
   </section>
 </main>
@@ -164,6 +246,7 @@ const MAX_UPLOAD = 180 * 1024 * 1024;
 const chosen = [];
 let result = null;
 let active = "missing";
+let filter = "all";
 
 fetch("/api/defaults").then((r) => r.json()).then((d) => {
   if (d.ledger && !$("ledger").value) $("ledger").value = d.ledger;
@@ -175,7 +258,7 @@ function el(tag, attrs = {}, ...children) {
     if (k === "class") node.className = v;
     else node.setAttribute(k, v);
   }
-  for (const c of children) if (c !== null && c !== undefined) node.append(c);
+  for (const c of children) if (c !== null && c !== undefined && c !== false) node.append(c);
   return node;
 }
 
@@ -193,22 +276,25 @@ function addFiles(list) {
 }
 
 function renderFiles() {
-  $("file-list").replaceChildren(...chosen.map((f, i) => {
-    const remove = el("button", { class: "link", type: "button" }, "移除");
-    remove.addEventListener("click", () => { chosen.splice(i, 1); renderFiles(); });
-    return el("li", {}, f.name, el("span", { class: "size" }, formatSize(f.size)), remove);
+  $("tokens").replaceChildren(...chosen.map((f, i) => {
+    const remove = el("button", { type: "button", "aria-label": `移除 ${f.name}` }, "×");
+    remove.addEventListener("click", (e) => { e.stopPropagation(); chosen.splice(i, 1); renderFiles(); });
+    return el("span", { class: "token" }, f.name, el("span", { class: "size" }, formatSize(f.size)), remove);
   }));
-  $("drop-hint").hidden = chosen.length > 0;
+  $("placeholder").hidden = chosen.length > 0;
 }
 
-$("pick").addEventListener("click", () => $("files").click());
+const picker = $("picker");
+const openPicker = () => $("files").click();
+picker.addEventListener("click", (e) => { if (e.target === picker || e.target.id === "placeholder") openPicker(); });
+picker.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(); } });
+$("browse").addEventListener("click", openPicker);
 $("files").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
-const form = $("form");
-document.addEventListener("dragover", (e) => { e.preventDefault(); form.classList.add("dragging"); });
-document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) form.classList.remove("dragging"); });
+document.addEventListener("dragover", (e) => { e.preventDefault(); picker.classList.add("dragging"); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) picker.classList.remove("dragging"); });
 document.addEventListener("drop", (e) => {
   e.preventDefault();
-  form.classList.remove("dragging");
+  picker.classList.remove("dragging");
   addFiles(e.dataTransfer.files);
 });
 
@@ -223,146 +309,169 @@ function readBase64(file) {
 
 function showError(message) {
   const box = $("error");
-  box.replaceChildren(...(message ? [el("strong", {}, "对账失败"), message] : []));
+  box.replaceChildren(...(message ? [el("span", { class: "badge bad" }, "对账失败"), el("span", {}, message)] : []));
   box.hidden = !message;
 }
 
+const isFixme = (account) => /FIXME/.test(account || "");
+
 function amountCell(amount, currency) {
-  return el("td", { class: "num" }, currency ? `${amount} ${currency}` : amount);
+  const inflow = String(amount).startsWith("-");
+  return el("td", { class: inflow ? "num amount inflow" : "num amount" },
+    amount, currency ? el("span", { class: "cur" }, currency) : null);
 }
 
-function accountCell(account) {
-  return el("td", { class: /FIXME/.test(account) ? "acct fixme" : "acct" }, account);
+function accountCell(account, { flagFixme = false } = {}) {
+  const fixme = flagFixme && isFixme(account);
+  return el("td", {}, el("div", { class: "acct-cell" },
+    el("span", { class: "acct" }, account), fixme ? el("span", { class: "badge warn" }, "待补") : null));
 }
 
-function textCell(main, sub) {
-  return el("td", {}, main, sub ? el("span", { class: "sub" }, sub) : null);
+function whoCell(main, sub) {
+  return el("td", {}, el("span", { class: "who" }, main), sub ? el("span", { class: "sub" }, sub) : null);
 }
 
 const VIEWS = {
   missing: {
-    name: "缺失",
+    label: "缺失",
+    title: "缺失的交易",
+    desc: "账本里没有，已写入 pending.bean。",
     count: (r) => r.summary.missing,
-    rows: (r) => r.missing,
-    note: (r) => {
+    meta: (r) => {
       const fixme = r.summary.categorization.fixme || 0;
-      const total = r.missing.length;
-      let text = fixme ? `${total} 条写入 pending.bean，其中 ${fixme} 条的对方账户待补（FIXME）。` : "";
-      // The summary counts as the CLI does: rows an ignore rule removed (listed
-      // under 丢弃) and entries a provider hook appended stay in it.
-      if (r.summary.missing !== total) {
-        text += `缺失数 ${r.summary.missing} 按命令行的口径计，包含被 ignore 规则排除的行和数据源追加的分录；下表列出写入 pending.bean 的 ${total} 条。`;
-      }
-      return text;
+      return fixme ? `${fixme} 条待补账户` : "全部已分类";
     },
-    empty: "账单里的交易账本都有记录。",
-    head: ["日期", "收付款方", "金额", "账户", "对方账户", "来源"],
+    filters: (r) => {
+      const fixme = r.missing.filter((x) => isFixme(x.contra_account)).length;
+      return [["all", "全部", r.missing.length], ["fixme", "待补账户", fixme], ["done", "已分类", r.missing.length - fixme]];
+    },
+    rows: (r) => r.missing.filter((x) =>
+      filter === "all" || (filter === "fixme") === isFixme(x.contra_account)),
+    empty: ["没有缺失的交易", "账单里的交易账本都已记录。"],
+    head: [["日期"], ["收付款方"], ["金额", "num"], ["账户"], ["对方账户"], ["来源"]],
     row: (x) => [
-      el("td", { class: "date" }, x.date), textCell(x.payee || x.description, x.payee ? x.description : ""),
-      amountCell(x.amount, x.currency), accountCell(x.account), accountCell(x.contra_account),
+      el("td", { class: "date" }, x.date), whoCell(x.payee || x.description, x.payee ? x.description : ""),
+      amountCell(x.amount, x.currency), accountCell(x.account), accountCell(x.contra_account, { flagFixme: true }),
       el("td", { class: "src" }, x.source),
     ],
   },
   extra: {
-    name: "Extra",
+    label: "Extra",
+    title: "账本多出的分录",
+    desc: "账本里有、账单里没有；只检查账单覆盖的账户和周期。",
     count: (r) => r.summary.extra,
+    meta: () => "账本有、账单无",
     rows: (r) => r.extra,
-    note: () => "账本里有、账单里没有的分录。只检查账单覆盖的账户和周期。",
-    empty: "账本里没有多出的分录。",
-    head: ["日期", "收付款方", "金额", "账户", "账本位置"],
-    row: (x) => [
-      el("td", { class: "date" }, x.date), textCell(x.payee || x.narration, x.payee ? x.narration : ""),
-      amountCell(x.amount), accountCell(x.account), el("td", { class: "src" }, x.source),
-    ],
+    empty: ["没有多出的分录", "账单覆盖范围内的账本分录都能对上。"],
+    head: [["日期"], ["收付款方"], ["金额", "num"], ["账户"], ["账本位置"]],
+    row: (x) => {
+      const [amount, currency] = x.amount.split(" ");
+      return [
+        el("td", { class: "date" }, x.date), whoCell(x.payee || x.narration, x.payee ? x.narration : ""),
+        amountCell(amount, currency), accountCell(x.account), el("td", { class: "src" }, x.source),
+      ];
+    },
   },
   matched: {
-    name: "已匹配",
+    label: "已匹配",
+    title: "已匹配的交易",
+    desc: "账单行与账本分录已经对上。",
     count: (r) => r.summary.matched,
+    meta: (r) => r.summary.ignored_refund_pairs ? `另有 ${r.summary.ignored_refund_pairs} 对退款抵消` : "",
     rows: (r) => r.matched,
-    note: () => "",
-    empty: "没有匹配上的交易。",
-    head: ["日期", "账单", "金额", "账本账户", "账本分录", "账本日期"],
+    empty: ["没有匹配上的交易", ""],
+    head: [["日期"], ["账单"], ["金额", "num"], ["账本账户"], ["账本分录"], ["状态"]],
     row: (x) => [
-      el("td", { class: "date" }, x.date), textCell(x.payee || x.description, x.payee ? x.description : ""),
+      el("td", { class: "date" }, x.date), whoCell(x.payee || x.description, x.payee ? x.description : ""),
       amountCell(x.amount, x.currency), accountCell(x.ledger.account),
-      textCell(x.ledger.payee || x.ledger.narration, x.ledger.payee ? x.ledger.narration : ""),
-      el("td", { class: "date src" }, x.ledger.date),
+      whoCell(x.ledger.payee || x.ledger.narration, x.ledger.date),
+      el("td", {}, el("span", { class: "badge ok" }, "已匹配")),
     ],
   },
   ambiguous: {
-    name: "歧义",
+    label: "歧义",
+    title: "歧义匹配",
+    desc: "匹配时有多条同样合适的账本分录，请核对选中的那条。",
     count: (r) => r.summary.ambiguous,
+    meta: () => "需要核对",
     rows: (r) => r.ambiguous,
-    note: () => "匹配时有多条同样合适的账本分录，请核对选中的那条。",
-    empty: "没有歧义匹配。",
-    head: ["位置", "选中账户", "候选", "说明"],
+    empty: ["没有歧义匹配", ""],
+    head: [["位置"], ["选中账户"], ["候选", "num"], ["说明"]],
     row: (x) => [
       el("td", { class: "src" }, x.source), accountCell(x.chosen_account),
       el("td", { class: "num" }, String(x.alternatives)), el("td", {}, x.message),
     ],
   },
   dropped: {
-    name: "丢弃",
+    label: "丢弃",
+    title: "丢弃的行",
+    desc: "解析时跳过或被 ignore 规则排除，不参与对账。",
     count: (r) => r.dropped.length,
+    meta: (r) => {
+      const errors = r.dropped.filter((x) => x.error).length;
+      return errors ? `${errors} 条解析错误` : "均为预期过滤";
+    },
     rows: (r) => r.dropped,
-    note: () => "解析时跳过或被 ignore 规则排除的行。",
-    empty: "没有被丢弃的行。",
-    head: ["原因", "位置", "说明", "原始内容"],
+    empty: ["没有丢弃的行", ""],
+    head: [["原因"], ["位置"], ["说明"], ["原始内容"]],
     row: (x) => [
-      el("td", { class: x.error ? "reason-error" : "" }, x.reason), el("td", { class: "src" }, x.source),
-      el("td", {}, x.detail), el("td", { class: "raw" }, x.raw),
+      el("td", {}, el("span", { class: x.error ? "badge bad" : "badge neutral" }, x.reason)),
+      el("td", { class: "src" }, x.source), el("td", {}, x.detail), el("td", { class: "raw" }, x.raw),
     ],
   },
-  output: { name: "pending.bean" },
 };
 
-function renderTabs(r) {
-  const keys = Object.keys(VIEWS).filter((k) =>
-    !["ambiguous", "dropped"].includes(k) || VIEWS[k].count(r) > 0);
+function renderMetrics(r) {
+  const keys = Object.keys(VIEWS).filter((k) => !["ambiguous", "dropped"].includes(k) || VIEWS[k].count(r) > 0);
   if (!keys.includes(active)) active = "missing";
-  $("tabs").replaceChildren(...keys.map((key) => {
+  $("metrics").replaceChildren(...keys.map((key) => {
     const v = VIEWS[key];
-    const tab = el("button", {
-      class: v.count ? "tab" : "tab text-tab", type: "button", role: "tab",
-      "aria-selected": String(key === active),
-    }, v.count ? el("span", { class: "n" }, String(v.count(r))) : null, el("span", { class: "name" }, v.name));
-    tab.addEventListener("click", () => { active = key; renderTabs(r); renderView(r); });
-    return tab;
+    const metric = el("button", { class: "metric", type: "button", role: "tab", "aria-selected": String(key === active) },
+      el("div", { class: "label" }, v.label),
+      el("div", { class: "value" }, String(v.count(r))),
+      el("div", { class: "meta" }, v.meta(r)));
+    metric.addEventListener("click", () => { active = key; filter = "all"; renderMetrics(r); renderView(r); });
+    return metric;
   }));
 }
 
 function renderView(r) {
-  const view = $("view");
   const v = VIEWS[active];
-  if (!v.rows) {
-    view.replaceChildren(el("pre", { class: "bean" }, r.output));
-    return;
+  const heading = el("div", {}, el("h2", {}, v.title), el("p", { class: "desc" }, v.desc));
+  const toolbar = el("div", { class: "toolbar" }, heading);
+  if (v.filters) {
+    const seg = el("div", { class: "segmented", role: "group", "aria-label": "筛选" });
+    for (const [key, name, n] of v.filters(r)) {
+      const b = el("button", { type: "button", "aria-pressed": String(filter === key) }, name, el("span", { class: "c" }, String(n)));
+      b.addEventListener("click", () => { filter = key; renderView(r); });
+      seg.append(b);
+    }
+    toolbar.append(seg);
+  }
+  const children = [toolbar];
+  // The summary counts as the CLI does, keeping rows an ignore rule removed
+  // and entries a provider hook appended; the table lists what was written.
+  if (active === "missing" && r.summary.missing !== r.missing.length) {
+    children.push(el("p", { class: "footnote", style: "margin:12px 20px 0" },
+      `缺失数 ${r.summary.missing} 按命令行口径计，包含被 ignore 规则排除的行和数据源追加的分录；下表列出写入 pending.bean 的 ${r.missing.length} 条。`));
   }
   const rows = v.rows(r);
-  const note = v.note(r);
-  const children = note ? [el("p", { class: "note" }, note)] : [];
   if (!rows.length) {
-    children.push(el("p", { class: "empty" }, v.empty));
+    const [title, sub] = v.empty;
+    children.push(el("div", { class: "empty" }, el("strong", {}, title), sub));
   } else {
-    const head = v.head.map((h) => el("th", { class: h === "金额" || h === "候选" ? "num" : "" }, h));
-    children.push(el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...head)),
+    children.push(el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...v.head.map(([h, cls]) => el("th", cls ? { class: cls } : {}, h)))),
       el("tbody", {}, ...rows.map((x) => el("tr", {}, ...v.row(x)))))));
   }
-  view.replaceChildren(...children);
+  $("view").replaceChildren(...children);
 }
 
 function render(r) {
   result = r;
-  const s = r.summary;
-  const aside = [];
-  if (s.ignored_refund_pairs) aside.push(`${s.ignored_refund_pairs} 对全额退款与原交易相互抵消，未写入。`);
-  const cats = Object.entries(s.categorization);
-  if (cats.length) aside.push("分类：" + cats.map(([k, n]) => `${k} ${n}`).join("，") + "。");
-  $("aside").textContent = aside.join(" ");
-  $("aside").hidden = !aside.length;
-  renderTabs(r);
+  renderMetrics(r);
   renderView(r);
+  $("output").replaceChildren(...r.output.replace(/\n$/, "").split("\n").map((line) => el("span", {}, line)));
   const fn = $("footnote");
   fn.hidden = !r.unreported_providers.length;
   fn.textContent = r.unreported_providers.length
@@ -371,7 +480,7 @@ function render(r) {
   $("result").hidden = false;
 }
 
-form.addEventListener("submit", async (event) => {
+$("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   showError("");
   if (!chosen.length) return showError("还没有选择账单文件。");
@@ -391,12 +500,13 @@ form.addEventListener("submit", async (event) => {
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || resp.statusText);
+    filter = "all";
     render(data);
   } catch (e) {
     showError(String(e.message || e));
   } finally {
     run.disabled = false;
-    run.textContent = "对账";
+    run.textContent = "开始对账";
   }
 });
 
