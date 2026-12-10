@@ -294,15 +294,23 @@ class BlockReader:
 
 
 def statement_period(
-    blocks: Sequence[Block], statement_date: date, file_path: Path
+    blocks: Sequence[Block],
+    statement_date: date,
+    file_path: Path,
+    *,
+    opening_in_period: bool = False,
 ) -> tuple[date, date]:
     """(day after the brought-forward date, statement date).
+
+    With ``opening_in_period`` the period starts on the brought-forward date
+    itself, for a bank that dates the brought-forward row on the period's
+    first day.
 
     Every block with an opening row must carry the same opening date; a
     block without one (a currency first used in the period) shares it.
     Raises when no block has an opening row, when opening dates differ, when
-    the opening date is not before the statement date, or when a row's
-    printed date falls outside the period.
+    the period would start after the statement date, or when a row's printed
+    date falls outside the period.
     """
     openings = sorted({block.opening[0] for block in blocks if block.opening})
     if not openings:
@@ -311,10 +319,11 @@ def statement_period(
         raise ValueError(
             f"{file_path}: brought-forward rows carry different dates: {openings}"
         )
-    start = openings[0] + timedelta(days=1)
+    start = openings[0] if opening_in_period else openings[0] + timedelta(days=1)
     if start > statement_date:
+        relation = "is after" if opening_in_period else "is not before"
         raise ValueError(
-            f"{file_path}: brought-forward date {openings[0]} is not before the"
+            f"{file_path}: brought-forward date {openings[0]} {relation} the"
             f" statement date {statement_date}"
         )
     for block in blocks:

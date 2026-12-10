@@ -377,6 +377,45 @@ class TestStatementPeriod:
             statement_period([_block("HKD", 1, 5)], date(2030, 1, 4), FILE)
 
 
+class TestStatementPeriodOpeningInPeriod:
+    END = date(2030, 1, 31)
+
+    def test_starts_on_the_brought_forward_date(self):
+        blocks = [_block("HKD", 1, 1, 31), _block("CNY", None, 1), _block("USD", 1)]
+
+        assert statement_period(blocks, self.END, FILE, opening_in_period=True) == (
+            date(2030, 1, 1),
+            self.END,
+        )
+
+    def test_opening_on_the_statement_date(self):
+        blocks = [_block("HKD", 31, 31)]
+
+        assert statement_period(blocks, self.END, FILE, opening_in_period=True) == (
+            self.END,
+            self.END,
+        )
+
+    @pytest.mark.parametrize(
+        ("blocks", "message"),
+        [
+            ([_block("HKD", None, 5)], "no brought-forward row"),
+            ([_block("HKD", 1), _block("USD", 2)], "different dates"),
+            ([_block("HKD", 2, 1)], "outside the period"),
+        ],
+    )
+    def test_raises_naming_file(self, blocks, message):
+        with pytest.raises(ValueError, match=str(FILE)) as error:
+            statement_period(blocks, self.END, FILE, opening_in_period=True)
+        assert message in str(error.value)
+
+    def test_opening_after_statement_date_raises(self):
+        blocks = [Block("HKD", "HKD", opening=(date(2030, 2, 1), Decimal(0)))]
+
+        with pytest.raises(ValueError, match="2030-02-01 is after the statement date"):
+            statement_period(blocks, self.END, FILE, opening_in_period=True)
+
+
 class TestCoverages:
     def test_one_per_block_with_its_rows(self):
         period = (date(2030, 1, 2), date(2030, 1, 31))

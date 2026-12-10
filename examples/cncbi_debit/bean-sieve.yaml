@@ -11,15 +11,19 @@ defaults:
 providers:
   cncbi_debit:
     accounts:
-      "default": Assets:Bank:CNCBI:HKD
+      "0900": Assets:Bank:CNCBI:HKD
     balance: true
 
 rules:
-  - payee: "employer-a"
+  - payee: "employer-a|EMPLOYER A"
     contra_account: Income:Salary
   - payee: "landlord-b"
     contra_account: Expenses:Housing:Rent
   - description: "本行内部转账"
     contra_account: Assets:Bank:CNCBI:Savings
-  - description: "利息存入"
+  - description: "利息存入|^Interest Credit"
     contra_account: Income:Bank:Interest
+  - description: "^Int\\. Transfer W/D"
+    contra_account: Assets:Bank:CNCBI:Savings
+  - description: "^Cash Rebate"
+    contra_account: Income:Bank:Rebate

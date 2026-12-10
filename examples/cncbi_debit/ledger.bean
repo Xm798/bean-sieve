@@ -7,11 +7,22 @@ option "operating_currency" "HKD"
 2030-01-01 open Expenses:Shopping HKD
 2030-01-01 open Income:Salary HKD
 2030-01-01 open Income:Bank:Interest HKD
+2030-01-01 open Income:Bank:Rebate HKD
+
+2030-08-06 * "MERCHANT C" "午餐"
+  Assets:Bank:CNCBI:HKD  -314.27 HKD
+  Expenses:Food:Meal
+
+2030-08-21 * "store-g" "recorded in the ledger, absent from the PDF statement"
+  Assets:Bank:CNCBI:HKD  -33.85 HKD
+  Expenses:Shopping
 
 2030-09-15 * "shop-d" "晚餐"
   Assets:Bank:CNCBI:HKD  -120.00 HKD
   Expenses:Food:Meal
 
+; Not reported as Extra: in a run that also reads a PDF, Extra is limited to
+; the PDF's statement periods, and CSV rows carry none.
 2030-09-20 * "store-h" "recorded in the ledger, absent from the statement"
   Assets:Bank:CNCBI:HKD  -42.00 HKD
   Expenses:Shopping

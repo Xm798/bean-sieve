@@ -1627,6 +1627,113 @@ def ccbasia_debit(out_dir: Path) -> None:
     pdf.save(out_dir / "ccbasia_203003.pdf")
 
 
+@generator("cncbi_debit")
+def cncbi_debit(out_dir: Path) -> None:
+    # Only the PDF is generated; CNCBI_2030_09.csv is hand-written. Its period
+    # ends before the CSV's begins, as the two sources are not deduplicated.
+    pdf = PdfPage(font_size=7.0, fontname="helv")
+
+    def put(x: float, top: float, text: str, size: float = 7.0) -> None:
+        font = "china-t" if any(ord(char) > 0xFF for char in text) else "helv"
+        pdf.put(x, top + size, text, size, font)
+
+    def right(x1: float, top: float, text: str, size: float = 7.0) -> None:
+        put(x1 - fitz.get_text_length(text, "helv", size), top, text, size)
+
+    def page(number: int) -> None:
+        put(56.7, 88.1, "綜合月結單", 11.0)
+        put(56.7, 102.7, "CONSOLIDATED STATEMENT", 11.0)
+        put(389.8, 105.7, "截數及發出", 8.0)
+        put(442.9, 105.7, "Statement and", 8.0)
+        right(565.5, 105.7, "30 Aug, 2030", 8.0)
+        put(389.8, 116.3, "日期", 8.0)
+        put(442.9, 116.3, "Issue Date", 8.0)
+        put(389.8, 129.5, "頁數", 8.0)
+        put(442.9, 129.5, "Page Number", 8.0)
+        right(565.5, 129.5, f"{number} of 2", 8.0)
+        put(56.7, 785.8, "FORM-CODE-0", 6.0)
+        put(248.9, 785.8, "00000000", 6.0)
+
+    def title(top: float, cn: str, en: str) -> None:
+        put(56.7, top, cn, 10.0)
+        put(56.7 + 10.0 * len(cn), top, en, 10.0)
+
+    def block(top: float, number: str, currency: str) -> float:
+        put(58.7, top, "綜合貨幣結單儲蓄戶口", 8.0)
+        put(58.7, top + 12.0, "Multi-currencies Statement Savings Account", 8.0)
+        put(58.7, top + 40.7, "賬戶號碼")
+        put(86.7, top + 40.7, f"Account No: {number}")
+        put(204.1, top + 40.7, "貨幣")
+        put(218.1, top + 40.7, f"CCY : {currency}")
+        put(280.3, top + 40.7, "賬戶持有人")
+        put(315.3, top + 40.7, "Account Holder(s) : CUSTOMER NAME")
+        for x, label in [(75.2, "日期"), (194.0, "進支詳情"), (344.2, "支出"), (430.2, "存入"), (516.6, "結餘")]:  # fmt: skip
+            put(x, top + 54.0, label)
+        for x, label in [(74.8, "Date"), (178.0, "Transaction Details"), (333.9, "Withdrawal"), (425.3, "Deposit"), (510.9, "Balance")]:  # fmt: skip
+            put(x, top + 63.4, label)
+        return top + 75.8
+
+    def row(top: float, day: str, cn: str, en: str, withdrawal: str = "", deposit: str = "", balance: str = "") -> float:  # fmt: skip
+        put(58.7, top, day)
+        put(109.7, top, cn)
+        put(218.4, top, en)
+        for x1, amount in [(388.5, withdrawal), (474.5, deposit), (561.3, balance)]:
+            if amount:
+                right(x1, top, amount)
+        return top + 11.2
+
+    def line(top: float, x: float, text: str) -> float:
+        put(x, top, text)
+        return top + 10.8
+
+    def summary(top: float, withdrawal: str, deposit: str) -> float:
+        put(109.7, top, "進支摘要")
+        put(137.7, top, "Transaction Summary")
+        right(388.5, top, withdrawal)
+        right(474.5, top, deposit)
+        return top + 29.4
+
+    page(1)
+    put(56.7, 140.0, "CUSTOMER NAME", 8.0)
+    title(249.6, "您的財務概況", "Your Portfolio Summary")
+    put(84.9, 447.6, "Deposits")
+    right(303.9, 447.6, "12,827.15")
+
+    pdf.new_page()
+    page(2)
+    title(159.8, "賬戶進支記錄", "Account Activities")
+    title(185.9, "存款", "Deposits")
+    top = block(215.3, "000-0-00000900", "HKD")
+    top = row(top, "01/08/2030", "承上結餘", "B/F BALANCE", balance="7,346.91")
+    top = row(top, "01/08/2030", "轉數快", "FPS Local/Overseas", deposit="5,927.48", balance="13,274.39")  # fmt: skip
+    top = line(top, 218.4, "TRF CR")
+    top = line(top, 109.7, "FICT3008010000000011 EMPLOYER A")
+    top = row(top, "07/08/2030", "多幣扣賬卡", "MCY Debit Card", withdrawal="314.27", balance="12,960.12")  # fmt: skip
+    top = line(top, 109.7, "(Apple Pay: 0000)")
+    top = line(top, 110.5, "MERCHANT C CITY D HKG TRAN DATE 06/08/2030")
+    top = row(top, "07/08/2030", "現金回贈", "Cash Rebate", deposit="3.14", balance="12,963.26")  # fmt: skip
+    top = line(top, 110.5, "MERCHANT C CITY D HKG")
+    top = row(top, "15/08/2030", "本行內部轉賬支出", "Int. Transfer W/D", withdrawal="869.53", balance="12,093.73")  # fmt: skip
+    top = row(top, "30/08/2030", "利息存入", "Interest Credit", deposit="1.97", balance="12,095.70")  # fmt: skip
+    top = row(top, "30/08/2030", "賬戶結餘", "C/F BALANCE", balance="12,095.70")
+    top = summary(top + 1.5, "1,183.80", "5,932.59")
+    top = block(top, "000-0-00000700", "CNY")
+    top = row(top, "01/08/2030", "承上結餘", "B/F BALANCE", balance="731.45")
+    top = row(top, "30/08/2030", "賬戶結餘", "C/F BALANCE", balance="731.45")
+    top = summary(top + 1.5, "0.00", "0.00")
+    title(top, "信用卡", "Credit Cards")
+    put(58.7, top + 25.6, "Credit Card Account", 8.0)
+    put(87.5, top + 65.4, "Account No: 0000-0000-0000-0000")
+    put(229.4, top + 65.4, "CCY : HKD")
+    title(top + 116.0, "", "Relationship Balance")
+    put(260.7, top + 176.0, "***** END OF STATEMENT *****")
+    put(59.5, top + 196.0, "Bank Service Fees & Charges posted at our website www.cncbinternational.com")  # fmt: skip
+
+    pdf.new_page()
+    put(56.7, 100.0, "Important notices placeholder www.cncbinternational.com")
+    pdf.save(out_dir / "CNCBI_2030-08_statement.pdf")
+
+
 # Left edge of each 微众银行 column's text; amounts and balances are
 # right-aligned at the x1 of their column.
 _WEBANK_X = {

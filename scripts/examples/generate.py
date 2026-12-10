@@ -9,9 +9,9 @@ statement file is written; ``bean-sieve.yaml``, ``ledger.bean`` and
 content changed.
 
 The output is deterministic: rerunning on an unchanged generator reproduces
-the committed bytes. Examples whose statement was written by hand (cncbi_debit,
-hsbchk_debit, wechat) have no generator; their committed file is the source of
-truth. hsbchk_credit generates only its PDF statement and keeps its
+the committed bytes. Examples whose statement was written by hand (hsbchk_debit,
+wechat) have no generator; their committed file is the source of truth.
+hsbchk_credit and cncbi_debit generate only their PDF statement and keep their
 hand-written CSV.
 """
 
