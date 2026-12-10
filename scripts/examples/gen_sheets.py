@@ -228,8 +228,8 @@ def cib_debit(out_dir: Path) -> None:
     wb.save(out_dir / "测试用户的交易明细 20300701-20300731.xls")
 
 
-@generator("cncb_credit")
-def cncb_credit(out_dir: Path) -> None:
+# Called by gen_pdf.cncb_credit: one generator per provider writes all of its statements.
+def cncb_credit_xls(out_dir: Path) -> None:
     header = [
         "交易日期",
         "入账日期",

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import fitz
 from _common import PdfPage, generator
-from gen_sheets import spdb_credit_xls
+from gen_sheets import cncb_credit_xls, spdb_credit_xls
 
 
 @generator("boc_credit")
@@ -1835,3 +1835,108 @@ def boc_debit_statement(
         ]:
             put(x, 585.5, text, 9)
     pdf.save(out)
+
+
+# x0 of trade date, post date, card, description, transaction and settlement
+# amount on the CITIC statement's detail rows.
+_CNCB_ROW_X = (18.0, 84.5, 168.6, 224.0, 380.0, 492.5)
+
+
+def _cncb_statement(
+    pdf: PdfPage,
+    closing: str,
+    due: str,
+    summary: tuple[str, ...],
+    rows: list[tuple[str, str, str, str, list[str]]],
+) -> None:
+    """One single-page statement for card 1234; text sits on its baseline."""
+    helv = "helv"
+    put = pdf.put
+    put(267.5, 118.1, "账单日")
+    put(543.6, 125.7, closing, fontname=helv)
+    put(267.5, 134.7, "Statement Date", fontname=helv)
+    put(267.5, 173.6, "到期还款日")
+    put(543.6, 181.2, due, fontname=helv)
+    put(267.5, 190.2, "Payment Due Date", fontname=helv)
+    put(267.5, 229.1, "本期应还款总额")
+    put(437.7, 236.7, "CNY", fontname=helv)
+    put(544.4, 236.7, summary[3], fontname=helv)
+    put(267.5, 245.7, "Total Payment", fontname=helv)
+    put(5.0, 346.3, "【", 15)
+    put(20.0, 346.3, "卡片账单金额明细】", 15)
+    for x, text in ((210.3, "-"), (298.8, "+"), (389.2, "=")):
+        put(x, 396.5, text, 11.25, helv)
+    for x, text in ((17.0, "卡号"), (130.2, "上期应还款额"), (226.7, "上期已还款额"),
+                    (310.0, "本期新增金额"), (413.2, "账户账单金额"), (513.3, "最低还款额")):  # fmt: skip
+        put(x, 397.8, text, 11.25)
+    for x, text in ((17.0, "Card Number"), (141.6, "Previous Balance"), (240.5, "Payments"),
+                    (308.1, "New Charge"), (379.4, "Acct. Statement Balance"),
+                    (500.2, "Acct. Min. Payment")):  # fmt: skip
+        put(x, 410.7, text, 9, helv)
+    for x, text in zip((17.0, 155.7, 185.7, 264.5, 343.2, 434.0, 524.7),
+                       ("0000-00**-****-1234", "CNY", *summary), strict=True):  # fmt: skip
+        put(x, 439.5, text, fontname=helv)
+    put(188.5, 534.7, "【", 15)
+    put(203.5, 534.7, "本期账务明细】", 15)
+    put(17.0, 560.4, "卡号 ")
+    put(44.3, 560.4, "0000-00**-****-1234", fontname=helv)
+    for x, text in zip(_CNCB_ROW_X, ("交易日", "银行记账日", "卡号后四位", "交易描述",
+                                     "交易货币/金额", "记账货币/金额"), strict=True):  # fmt: skip
+        put(x if x != 224.0 else 269.4, 585.3, text, 11.25)
+    for x, text in zip(_CNCB_ROW_X, ("Trans Date", "Post Date", "Card Number", "Description",
+                                     "Trx.Amt", "Setl.Amt"), strict=True):  # fmt: skip
+        put(x if x != 224.0 else 269.4, 598.2, text, 9, helv)
+    put(106.4, 621.6, "CNY", 11.25, helv)
+    put(130.1, 621.6, "交易", 11.25)
+    put(17.0, 622.3, "主卡：客户甲")
+    cursor = 639.3
+    for trade, post, trx, settle, description in rows:
+        # The description cell is centred on its row, one line every 17.4pt.
+        half = (len(description) - 1) * 8.7
+        y = cursor + 9.4 + half
+        for x, text in zip(_CNCB_ROW_X[:3] + _CNCB_ROW_X[4:],
+                           (trade, post, "1234", trx, settle), strict=True):  # fmt: skip
+            put(x, y, text, fontname=helv)
+        for index, line in enumerate(description):
+            put(224.0, y + 1.4 - half + index * 17.4, line)
+        cursor = y + half + 10.1
+    put(26.0, cursor + 20, "【", 15)
+    put(41.0, cursor + 20, "温馨提示】", 15)
+    put(42.5, cursor + 47, "本期应还款总额：是您本期账单的应还款合计金额。", 13.5)
+    put(269.2, 883.3, "第 1 页 共 1 页")
+
+
+@generator("cncb_credit")
+def cncb_credit(out_dir: Path) -> None:
+    cncb_credit_xls(out_dir)
+
+    # Two statements in one file: March, which the XLS export lacks, and
+    # April, listing the export's rows, so the PDF month displaces it.
+    pdf = PdfPage(font_size=12, width=610, height=900)
+    _cncb_statement(
+        pdf,
+        "2030-03-20",
+        "2030-04-08",
+        ("486.30", "486.30", "31.40", "31.40", "3.10"),
+        [
+            ("20300305", "20300306", "CNY 31.40", "CNY 31.40", ["消费 store-a"]),
+            ("20300312", "20300312", "CNY -486.30", "CNY -486.30",
+             ["自助还款－示例银行借记卡", "代扣"]),
+        ],
+    )  # fmt: skip
+    pdf.new_page()
+    _cncb_statement(
+        pdf,
+        "2030-04-20",
+        "2030-05-09",
+        ("31.40", "1072.00", "317.00", "-723.60", "0.00"),
+        [
+            ("20300403", "20300404", "CNY 45.00", "CNY 45.00", ["消费 store-a"]),
+            ("20300406", "20300407", "CNY 200.00", "CNY 200.00", ["网上消费 shop-b"]),
+            ("20300409", "20300410", "CNY -200.00", "CNY -200.00", ["退货 shop-b"]),
+            ("20300412", "20300414", "USD 10.00", "CNY 72.00", ["境外消费 merchant-x"]),
+            ("20300416", "20300416", "CNY -72.00", "CNY -72.00", ["活动返还"]),
+            ("20300418", "20300418", "CNY -800.00", "CNY -800.00", ["还款"]),
+        ],
+    )
+    pdf.save(out_dir / "statement_2030.pdf")

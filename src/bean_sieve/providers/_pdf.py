@@ -109,6 +109,40 @@ class _Placed(Protocol):
 _PlacedT = TypeVar("_PlacedT", bound=_Placed)
 
 
+@dataclass(frozen=True)
+class PdfRun:
+    """One span run placed by its baseline, its text unstripped."""
+
+    baseline: float
+    x0: float
+    size: float
+    text: str
+
+
+def pdf_runs(file_path: Path) -> list[list[PdfRun]]:
+    """Return each page's horizontal span runs, top to bottom, then left to right.
+
+    Unlike ``pdf_cells``, a run sits on its baseline, which every font on one
+    printed line shares while their tops differ, and keeps the edge spaces a
+    wrapped phrase may end on. Whitespace-only runs are left out.
+    """
+    return [
+        sorted(
+            (
+                PdfRun(run[0]["origin"][1], run[0]["bbox"][0], span["size"], text)
+                for block in layout["blocks"]
+                for line in block.get("lines", [])
+                if tuple(line["dir"]) == (1.0, 0.0)
+                for span in line["spans"]
+                for run in span_runs(span)
+                if run and not (text := "".join(char["c"] for char in run)).isspace()
+            ),
+            key=lambda run: (run.baseline, run.x0),
+        )
+        for layout in pdf_layouts(file_path)
+    ]
+
+
 def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
     """Return each page's cells, top to bottom, then left to right."""
     return [
