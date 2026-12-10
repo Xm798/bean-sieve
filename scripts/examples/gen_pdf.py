@@ -616,15 +616,7 @@ def icbc_credit_export(out: Path) -> None:
     page.set_rotation(90)
 
     def put(x: float, y: float, text: str, size: float = 5) -> None:
-        # Cells are centred on their column, as in the bank's export; china-s
-        # advances every character, ASCII included, by one em.
-        page.insert_text(
-            (x, y + len(text) * size / 2),
-            text,
-            fontname="china-s",
-            fontsize=size,
-            rotate=90,
-        )
+        _put_rotated(page, x, y, text, size)
 
     put(30, 400, "中国工商银行信用卡历史明细（电子版）", 12)
     put(55, 760, "卡号: 6222000000001111")
@@ -730,6 +722,134 @@ def icbc_credit_export(out: Path) -> None:
     doc.set_metadata({})
     doc.save(out, garbage=4, deflate=True, no_new_id=True)
     doc.close()
+
+
+# Column label and the y its cells centre on, as icbc_debit's history PDF prints them.
+ICBC_DEBIT_COLUMNS = {
+    "交易日期": 733.4,
+    "账号": 669.9,
+    "储种": 614.6,
+    "序号": 582.1,
+    "币种": 549.5,
+    "钞汇": 521.1,
+    "摘要": 488.5,
+    "地区": 451.9,
+    "收入/支出金额": 391.75,
+    "余额": 303.8,
+    "对方户名": 231.5,
+    "对方账号": 163.9,
+    "渠道": 104.5,
+}
+
+
+def icbc_debit_history(
+    out: Path,
+    pages: list[list[tuple[str, str, str, str, str, str, str, str]]],
+    *,
+    card: str,
+    period: str,
+) -> None:
+    """Write a 借记账户历史明细（电子版）, one list of rows per page.
+
+    A row is (date, time, 摘要, signed amount, balance, 对方户名, 对方账号,
+    渠道); "|" marks where a cell wraps. Each page's footer is computed from
+    its rows.
+    """
+    doc = fitz.open()
+    for number, rows in enumerate(pages, start=1):
+        # The PDF prints a landscape table on a portrait page turned a quarter:
+        # every line runs up the page, rows advance along x, columns along y.
+        page = doc.new_page(width=595, height=842)
+        page.set_rotation(90)
+
+        def put(x: float, y: float, text: str, size: float = 7, page=page) -> None:
+            _put_rotated(page, x, y, text, size)
+
+        put(10.2, 421.0, "中国工商银行借记账户历史明细（电子版）", 16)
+        put(21.0, 148.5, "请扫描二维码")
+        put(28.0, 148.5, "识别明细真伪")
+        put(33.7, 683.8, f"卡号 {card}", 12)
+        put(33.7, 552.1, "户名：holder-a", 12)
+        put(33.7, 303.5, f"起止日期：{period}", 12)
+        # The QR code and the logo.
+        page.insert_image(fitz.Rect(20, 40, 60, 80), pixmap=_blank_pixmap())
+        page.insert_image(fitz.Rect(10, 760, 40, 820), pixmap=_blank_pixmap())
+        for label, y in ICBC_DEBIT_COLUMNS.items():
+            put(57.0, y, label)
+        xs = [71.5 + 18 * i for i in range(len(rows))]
+        # Column-major writes keep each cell its own span, as in the bank's PDF.
+        for x, row in zip(xs, rows, strict=True):
+            put(x, ICBC_DEBIT_COLUMNS["交易日期"], row[0])
+            put(x + 7, ICBC_DEBIT_COLUMNS["交易日期"], row[1])
+        # Long digit runs shrink to 4pt so china-s keeps them off their
+        # neighbours; the bank prints them half as wide at 7pt.
+        cells = [
+            ("账号", None, "6222000000000000101", 4),
+            ("储种", None, "活期", 7),
+            ("序号", None, "00000", 7),
+            ("币种", None, "人民币", 7),
+            ("钞汇", None, "钞", 7),
+            ("摘要", 2, "", 7),
+            ("地区", None, "9917", 7),
+            ("收入/支出金额", 3, "", 7),
+            ("余额", 4, "", 7),
+            ("对方户名", 5, "", 6.5),
+            ("对方账号", 6, "", 4),
+            ("渠道", 7, "", 7),
+        ]
+        for label, col, fixed, size in cells:
+            y = ICBC_DEBIT_COLUMNS[label]
+            for x, row in zip(xs, rows, strict=True):
+                lines = [fixed] if col is None else row[col].split("|")
+                if len(lines) == 1:
+                    put(x + 3.5, y, lines[0], size)
+                else:
+                    for i, line in enumerate(lines):
+                        put(x + 7 * i, y, line, size)
+        amounts = [Decimal(row[3].replace(",", "")) for row in rows]
+        x = (xs[-1] if xs else 53.5) + 22.5
+        put(x, 710.3, f"本页支出算术合计：{-sum(a for a in amounts if a < 0):,.2f}")
+        put(x, 137.0, "下单时间：2030-12-01 08:00:00")
+        put(x, 407.2, f"本页收入算术合计：{sum(a for a in amounts if a > 0):,.2f}")
+        put(x + 14, 729.6, f"本页交易笔数：{len(rows)}")
+        put(x + 14, 98.5, f"第 {number} 页")
+        put(x + 14, 142.3, f"共 {len(pages)} 页")
+        for i in range(4):
+            # The watermark runs at a slant across the page.
+            _put_slanted(
+                page,
+                300 + 120 * i,
+                150 + 160 * i,
+                "中国工商银行 87654321 2030-12-01 08:00:00 0123456789AB",
+            )
+    doc.set_metadata({})
+    doc.save(out, garbage=4, deflate=True, no_new_id=True)
+    doc.close()
+
+
+def _put_rotated(page: fitz.Page, x: float, y: float, text: str, size: float) -> None:
+    # Centred on y, as ICBC centres its cells; china-s advances every
+    # character, ASCII included, by one em.
+    page.insert_text(
+        (x, y + len(text) * size / 2),
+        text,
+        fontname="china-s",
+        fontsize=size,
+        rotate=90,
+    )
+
+
+def _put_slanted(page: fitz.Page, x: float, y: float, text: str) -> None:
+    pivot = fitz.Point(x, y)
+    page.insert_text(
+        pivot, text, fontname="china-s", fontsize=20, morph=(pivot, fitz.Matrix(120))
+    )
+
+
+def _blank_pixmap() -> fitz.Pixmap:
+    pixmap = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 8, 8), False)
+    pixmap.clear_with(0)
+    return pixmap
 
 
 @generator("cmbc_debit")

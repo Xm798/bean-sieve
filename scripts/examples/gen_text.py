@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from _common import generator, write_text
+from gen_pdf import icbc_debit_history
 
 
 @generator("alipay")
@@ -151,6 +152,29 @@ def icbc_debit(out_dir: Path) -> None:
         )
     lines += ["", "人民币合计,,,,,,,,"]
     write_text(out_dir / "hisdetail20301130.csv", "\n".join(lines))
+
+    # The history PDF ends on 11-01, so it outranks the download that day and
+    # the download fills the rest of November.
+    # date, time, summary, amount, balance, counterparty, counter_account, channel
+    pages = [
+        [
+            ("2030-10-20", "09:00:00", "开户", "+0.00", "0.00", "（空）", "（空）", "柜面"),
+            ("2030-10-22", "10:20:31", "他行汇入", "+800.00", "800.00", "payer-a", "6222****0011", "其他"),
+            ("2030-10-25", "12:01:02", "消费", "-47.30", "752.70", "示例商户甲乙丙丁|戊", "3100****0031", "快捷支付"),
+            ("2030-10-28", "19:30:45", "微信零钱提|现", "+150.00", "902.70", "示例支付科技服务有限责任公司", "3100****0037", "快捷支付"),
+        ],
+        [
+            ("2030-10-30", "07:07:07", "小额费", "-2.00", "900.70", "（空）", "（空）", "中间业务后|台方式"),
+            ("2030-10-31", "14:00:00", "跨行汇款", "-900.70", "0.00", "测试用户", "6222****5678", "手机银行"),
+            ("2030-11-01", "08:30:00", "工资", "+6,000.00", "6,000.00", "employer-a", "1100****0001", "批量业务"),
+        ],
+    ]  # fmt: skip
+    icbc_debit_history(
+        out_dir / "中国工商银行借记账户历史明细.pdf",
+        pages,
+        card="6222000000000001234",
+        period="2030-10-20 — 2030-11-01",
+    )
 
 
 @generator("jd")

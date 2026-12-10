@@ -13,7 +13,7 @@ providers:
       "1234": Assets:Bank:ICBC
 
 rules:
-  - description: "代发工资"
+  - description: "工资"
     contra_account: Income:Salary
   - description: "^利息"
     contra_account: Income:Bank:Interest
@@ -21,5 +21,7 @@ rules:
     contra_account: Expenses:Food:Meal
   - description: "水电燃气"
     contra_account: Expenses:Housing:Utilities
+  - description: "^小额费"
+    contra_account: Expenses:Bank:Fee
   - description: "跨行汇款"
     contra_account: Assets:Bank:CMB

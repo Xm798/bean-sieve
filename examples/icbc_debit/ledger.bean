@@ -5,8 +5,13 @@ option "operating_currency" "CNY"
 2030-01-01 open Expenses:Food:Meal CNY
 2030-01-01 open Expenses:Housing:Utilities CNY
 2030-01-01 open Expenses:Shopping CNY
+2030-01-01 open Expenses:Bank:Fee CNY
 2030-01-01 open Income:Salary CNY
 2030-01-01 open Income:Bank:Interest CNY
+
+2030-10-25 * "示例商户甲乙丙丁戊" "消费"
+  Assets:Bank:ICBC  -47.30 CNY
+  Expenses:Shopping
 
 2030-11-26 * "shop-d" "晚餐"
   Assets:Bank:ICBC  -29.00 CNY
