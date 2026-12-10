@@ -152,6 +152,11 @@ providers:
     accounts:
       "8888": Liabilities:CreditCard:HSBCHK:8888
 
+  cncbi_credit:
+    # 港币和人民币两个账户的号码末四位相同，指向同一个负债账户即可
+    accounts:
+      "1234": Liabilities:CreditCard:CNCBI
+
   cgb_credit:
     accounts:
       "1234": Liabilities:CreditCard:CGB:1234

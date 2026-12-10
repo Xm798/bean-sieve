@@ -1046,3 +1046,120 @@ def capitalone_credit(out_dir: Path) -> None:
     put(38.2, top + 118.0, "Purchases", 8)
     put(494.4, 759.7, "Continued on next page", 8)
     pdf.save(out_dir / "capitalone_203101.pdf")
+
+
+@generator("cncbi_credit")
+def cncbi_credit(out_dir: Path) -> None:
+    # Courier at 8.5pt advances 5.1pt per character, the pitch of the bank's
+    # fixed-width body, so each body line is one string padded to its columns.
+    size = 8.5
+    pitch = 5.1
+    origin = 45.5
+    ascender = {name: fitz.Font(name).ascender for name in ("cour", "helv")}
+
+    def put(x: float, top: float, text: str, font: str = "cour", sz: float = size):
+        pdf.put(x, top + ascender[font] * sz, text, sz, fontname=font)
+
+    def right(x1: float, top: float, text: str) -> None:
+        put(x1 - pitch * len(text), top, text)
+
+    def row(
+        post: str,
+        trans: str,
+        description: str,
+        amount: str,
+        city: str = "",
+        country: str = "",
+        reference: str = "",
+    ) -> str:
+        cells = [" "] * 98
+        for col, text in (
+            (0, post),
+            (10, trans),
+            (19, description),
+            (44, city),
+            (56, country),
+            (60, reference),
+        ):
+            cells[col : col + len(text)] = text
+        number = amount.removesuffix("CR")
+        cells[96 - len(number) : 96 + len(amount) - len(number)] = amount
+        return "".join(cells).rstrip()
+
+    rates = [
+        f"{'':19}*** FINANCE CHARGE ***",
+        f"{'':42}ANNUAL RATE{'':10}APR",
+        f"{'':19}RETAIL PURCHASE{'':11}31.20%{'':11}35.60%",
+        f"{'':19}CASH ADVANCE{'':14}26.70%{'':11}35.10%",
+        f"{'':19}*-*-*-*-*-*-* LAST ITEM *-*-*-*-*-*-*",
+    ]
+    pages = [
+        [
+            "HKD ACCOUNT NUMBER 6200-0000-1111-3006",
+            row("12/02/31", "11/02/31", "SHOP ALPHA LTD", "83.70", "HONG KONG", "HKG", "100000021131000001"),
+            row("20/02/31", "20/02/31", "IBANKING PAYMENT FROM 000011112222", "136.80CR"),
+            row("09/03/31", "09/03/31", "Card Welcome Offer", "260.00CR"),
+            row("09/03/31", "09/03/31", "LAST STATEMENT MONTHLY CASH REBATE", "3.15CR"),
+            *rates,
+            f"{'':10}{'*' * 73}",
+            f"{'':10}*{'':8}PROMO NOTICE A{'':42}7,777  *",
+            f"{'':10}{'*' * 73}",
+            f"{'':19}CUSTOMER ALERT: PROMO MESSAGE B",
+            "RMB ACCOUNT NUMBER 8800-0000-1111-3006",
+            row("15/02/31", "14/02/31", "MERCHANT B", "268.40", "CITY-D", "CHN", "100000021431000002"),
+            row("28/02/31", "28/02/31", "FPS FUND TRANSFER PAYER-A", "455.09CR"),
+            row("03/03/31", "02/03/31", "MERCHANTCWITHAVERYLONGNAMEINCITYXYZ", "1,236.55", "", "CHN", "100000030231000003"),
+            row("09/03/31", "09/03/31", "ODD DOLLARS", "1.26CR"),
+            f"{'':30}CONTINUE TO NEXT PAGE",
+        ],
+        rates,
+    ]  # fmt: skip
+    summaries = [
+        ("HKD Account", "6200-0000-1111-3006", 278.5, ["136.80", "399.95", "83.70", "0.00", "0.00", "179.45CR"]),
+        ("RMB Account", "8800-0000-1111-3006", 333.0, ["0.00", "456.35", "1,504.95", "0.00", "0.00", "1,048.60"]),
+    ]  # fmt: skip
+    labels = ["Previous Balance", "Payments/Credits", "Purchases/Debits", "Cash Advance", "Finance Charges", "Statement Balance"]  # fmt: skip
+    label_x = [50.0, 150.0, 230.0, 315.0, 395.0, 480.0]
+    right_edges = [111.0, 208.5, 290.1, 371.2, 452.9, 535.0]
+
+    pdf = PdfPage(font_size=size)
+    for number, body in enumerate(pages, start=1):
+        if number > 1:
+            pdf.new_page()
+        put(220.5, 36.0, "CNCBI GBA DUAL CURRENCY", "helv", 9)
+        put(220.5, 46.3, "CREDIT CARD MONTHLY STATEMENT", "helv", 9)
+        put(485.2, 63.9, "www.cncbinternational.com", "helv", 7)
+        put(500.1, 72.1, f"Page {number} OF {len(pages)}")
+        put(377.3, 113.0, "6200000011113006")
+        put(474.2, 113.0, "8800000011113006")
+        put(101.3, 150.0, "CARDHOLDER A")
+        put(335.7, 217.6, "Statement", "helv", 7)
+        put(335.7, 224.0, "Date", "helv", 7)
+        put(437.9, 215.0, "9 MAR 2031")
+        put(335.7, 244.9, "Payment Due Date", "helv", 7)
+        put(432.8, 242.3, "30 MAR 2031")
+        put(443.0, 269.5, "HKD30000")
+        for label, account, top, amounts in summaries:
+            put(73.3, top + 3.0, label, "helv", 7)
+            put(126.7, top, account)
+            for x, text in zip(label_x, labels, strict=True):
+                put(x, top + 23.2, text, "helv", 5.4)
+            for x1, amount in zip(right_edges, amounts, strict=True):
+                # CR prints past the column's right edge.
+                right(x1 + pitch * 2 * amount.endswith("CR"), top + 36.3, amount)
+        for x, text in ((50.6, "Post Date"), (103.1, "Trans Date"), (237.0, "Description"), (391.0, "Transaction Reference"), (511.4, "Debit/Credit")):  # fmt: skip
+            put(x, 394.0, text, "helv", 7)
+        for index, text in enumerate(body):
+            put(origin, 414.6 + 18.1 * index, text)
+
+    pdf.new_page()
+    for index, text in enumerate(
+        [
+            "Information regarding making minimum payments",
+            "MINIMUM PAYMENT",
+            "Payment made before 5:00 p.m. is credited on the same day.",
+            "12/03/31 A credit limit of HK$9,999 applies to example cards.",
+        ]
+    ):
+        put(45.5, 60.0 + 14.0 * index, text, "helv", 7)
+    pdf.save(out_dir / "CNCBI_3006_statement.pdf")

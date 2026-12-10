@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: HKD
+  date_tolerance: 1
+  flag: "!"
+
+providers:
+  cncbi_credit:
+    # The HKD and RMB accounts end in the card's last four digits; one
+    # liability holds both currencies.
+    accounts:
+      "3006": Liabilities:CreditCard:CNCBI
+
+rules:
+  - description: "IBANKING PAYMENT"
+    contra_account: Assets:Bank:CNCBI:HKD
+  - description: "FPS FUND TRANSFER"
+    contra_account: Assets:Bank:Checking
+  - description: "(CASH REBATE|Welcome Offer|ODD DOLLARS)"
+    contra_account: Income:Rebate:CNCBI
+  - description: "SHOP ALPHA"
+    target_payee: shop-alpha
+    contra_account: Expenses:Shopping

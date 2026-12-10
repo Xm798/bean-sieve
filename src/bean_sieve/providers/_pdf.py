@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, TypeVar, cast
 
 # A cell whose top lies within this many points of a line's first cell joins that line.
 _LINE_TOLERANCE = 2.0
@@ -66,6 +66,27 @@ class PdfCell:
     text: str
 
 
+@dataclass(frozen=True)
+class PdfWord:
+    """One printed word, as word_lines() cuts it."""
+
+    top: float
+    x0: float
+    text: str
+
+
+class _Placed(Protocol):
+    @property
+    def top(self) -> float: ...
+    @property
+    def x0(self) -> float: ...
+    @property
+    def text(self) -> str: ...
+
+
+_PlacedT = TypeVar("_PlacedT", bound=_Placed)
+
+
 def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
     """Return each page's cells, top to bottom, then left to right."""
     return [
@@ -84,13 +105,13 @@ def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
     ]
 
 
-def cell_lines(cells: Iterable[PdfCell]) -> list[list[PdfCell]]:
-    """Group one page's cells into printed lines, each read left to right.
+def cell_lines(cells: Iterable[_PlacedT]) -> list[list[_PlacedT]]:
+    """Group one page's cells (or words) into printed lines, each read left to right.
 
     Filtering the cells first keeps a column whose cells sit a hair off this
     page's other lines from merging into them.
     """
-    lines: list[list[PdfCell]] = []
+    lines: list[list[_PlacedT]] = []
     for cell in sorted(cells, key=_reading_order):
         if not lines or cell.top - lines[-1][0].top > _LINE_TOLERANCE:
             lines.append([])
@@ -114,9 +135,44 @@ def pdf_page_lines(file_path: Path) -> list[list[list[str]]]:
     ]
 
 
-def _reading_order(cell: PdfCell) -> tuple[float, float, str]:
+def word_lines(layout: dict[str, Any], gap: float = 2.0) -> list[list[PdfWord]]:
+    """Return a page's horizontal text as printed lines of words, top to bottom.
+
+    A word ends at whitespace or at a gap wider than ``gap`` between two
+    characters, so a fixed-pitch body whose columns are one blank apart still
+    splits into its fields; ``pdf_lines`` would join them, as it only cuts at
+    gaps wider than the font size. Words are ordered left to right.
+    """
+    return cell_lines(
+        word
+        for block in layout["blocks"]
+        for line in block.get("lines", [])
+        if tuple(line["dir"]) == (1.0, 0.0)
+        for span in line["spans"]
+        for word in _span_words(span, gap)
+    )
+
+
+def _span_words(span: dict[str, Any], gap: float) -> list[PdfWord]:
+    top = span["bbox"][1]
+    runs: list[list[dict[str, Any]]] = [[]]
+    for char in span["chars"]:
+        if char["c"].isspace():
+            runs.append([])
+            continue
+        if runs[-1] and char["bbox"][0] - runs[-1][-1]["bbox"][2] > gap:
+            runs.append([])
+        runs[-1].append(char)
+    return [
+        PdfWord(top, run[0]["bbox"][0], "".join(char["c"] for char in run))
+        for run in runs
+        if run
+    ]
+
+
+def _reading_order(cell: _Placed) -> tuple[float, float, str]:
     return cell.top, cell.x0, cell.text
 
 
-def _cell_x(cell: PdfCell) -> float:
+def _cell_x(cell: _Placed) -> float:
     return cell.x0

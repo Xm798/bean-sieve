@@ -121,9 +121,19 @@ class PdfPage:
     def new_page(self) -> None:
         self.page = self.doc.new_page(width=self.width, height=self.height)
 
-    def put(self, x: float, y: float, text: str, size: float | None = None) -> None:
+    def put(
+        self,
+        x: float,
+        y: float,
+        text: str,
+        size: float | None = None,
+        fontname: str | None = None,
+    ) -> None:
         self.page.insert_text(
-            (x, y), text, fontname=self.fontname, fontsize=size or self.font_size
+            (x, y),
+            text,
+            fontname=fontname or self.fontname,
+            fontsize=size or self.font_size,
         )
 
     def save(self, out: Path) -> None:
