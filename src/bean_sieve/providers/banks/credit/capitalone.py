@@ -66,13 +66,6 @@ _HEADING_MIN_SIZE = 12.0
 
 
 @dataclass(frozen=True)
-class _Statement:
-    cycle: tuple[date, date]
-    card: str
-    section_cards: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class _Row:
     section: str
     card: str
@@ -101,10 +94,6 @@ class CapitalOneCreditProvider(BaseProvider):
     # Other Capital One products print other hosts; the file name is the user's.
     content_keywords = ["discover.capitalone.com"]
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._statements: dict[Path, _Statement] = {}
-
     def parse(self, file_path: Path) -> list[Transaction]:
         pages = pdf_cells(file_path)
         if not pages:
@@ -120,9 +109,8 @@ class CapitalOneCreditProvider(BaseProvider):
         ]
         transactions.sort(key=lambda txn: txn.date)
         self.stamp_cycle(transactions, cycle)
-        self._statements[file_path] = _Statement(
-            cycle, card, tuple(dict.fromkeys(row.card for row in rows))
-        )
+        cards = dict.fromkeys((card, *(row.card for row in rows)))
+        self._keep_coverages(file_path, (Coverage(c, *cycle) for c in cards))
         return transactions
 
     def coverage(
@@ -136,18 +124,7 @@ class CapitalOneCreditProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the statement
         it kept.
         """
-        if file_path not in self._statements:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        statement = self._statements[file_path]
-        cards = dict.fromkeys((statement.card, *statement.section_cards))
-        return [
-            Coverage(
-                card,
-                *statement.cycle,
-                rows=[txn for txn in transactions if txn.card_last4 == card],
-            )
-            for card in cards
-        ]
+        return self._kept_coverages(file_path, transactions)
 
     def _build(
         self, row: _Row, index: int, cycle: tuple[date, date], file_path: Path

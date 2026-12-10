@@ -10,7 +10,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, is_size, pdf_cells, pdf_text
+from ..._pdf import PdfCell, cell_lines, is_size, pdf_cells, pdf_text
 from ..._tabular import ENGLISH_MONTHS, read_csv_rows, to_decimal
 from ...base import BaseProvider
 from .._hk_deposit import (
@@ -21,9 +21,9 @@ from .._hk_deposit import (
     LineKind,
     block_coverages,
     line_at,
+    right_of,
     split_line,
     statement_period,
-    with_rows,
 )
 
 # Stripped, lowercased header text per column, in Simplified Chinese,
@@ -116,15 +116,6 @@ def _statement_day(text: str) -> date | None:
         return None
 
 
-def _right_of(lines: list[list[PdfCell]], label: str) -> list[str]:
-    return [
-        line[i + 1].text
-        for line in lines
-        for i, cell in enumerate(line[:-1])
-        if cell.text == label
-    ]
-
-
 class _Reader:
     """Reads the deposit accounts of one consolidated statement, page by page.
 
@@ -185,7 +176,7 @@ class _Reader:
                 return
 
     def read_header(self, number: int, header: list[list[PdfCell]]) -> None:
-        dates = _right_of(header, _DATE_LABEL)
+        dates = right_of(header, _DATE_LABEL)
         day = _statement_day(dates[0]) if len(dates) == 1 else None
         if day is None:
             raise self.error(f"page {number} prints no statement date")
@@ -195,7 +186,7 @@ class _Reader:
             raise self.error(
                 f"page {number} statement date {day} differs from {self.statement_date}"
             )
-        pages = _right_of(header, _PAGE_LABEL)
+        pages = right_of(header, _PAGE_LABEL)
         match = _PAGE_RE.match(pages[0]) if len(pages) == 1 else None
         if (
             match is None
@@ -437,10 +428,6 @@ class CNCBIDebitProvider(BaseProvider):
         "Post Date,Trans.Date,Description",
     ]
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_filename(cls, file_path: Path) -> bool:
         # The bank's credit card statements share the file-name token, so a
@@ -453,13 +440,10 @@ class CNCBIDebitProvider(BaseProvider):
     def _match_content(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() != ".pdf":
             return super()._match_content(file_path)
+        if cls._first_page_with(file_path, (_PDF_TITLE, _PDF_SUMMARY)) is None:
+            return False
         try:
-            first = first_page_text(file_path)
-            return (
-                _PDF_TITLE in first
-                and _PDF_SUMMARY in first
-                and _PDF_SITE in pdf_text(file_path)
-            )
+            return _PDF_SITE in pdf_text(file_path)
         except Exception:
             return False
 
@@ -491,9 +475,7 @@ class CNCBIDebitProvider(BaseProvider):
         """
         if file_path.suffix.lower() != ".pdf":
             return []
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return with_rows(self._coverages[file_path], transactions)
+        return self._kept_coverages(file_path, transactions)
 
     def _parse_pdf(self, file_path: Path) -> list[Transaction]:
         blocks, type_lines, statement_date = _read_blocks(file_path)
@@ -532,7 +514,7 @@ class CNCBIDebitProvider(BaseProvider):
         for line, txn in enumerate(transactions, start=1):
             txn.source_line = line
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = block_coverages(blocks, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
 
     @staticmethod

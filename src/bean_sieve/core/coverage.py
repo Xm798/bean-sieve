@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -58,6 +58,16 @@ class Coverage:
     clip: bool = False
     start_at: datetime | None = None
     end_at: datetime | None = None
+
+
+def with_rows(
+    kept: Sequence[Coverage], transactions: Sequence[Transaction]
+) -> list[Coverage]:
+    """``kept``, each given the transactions whose card_last4 is its account."""
+    return [
+        replace(cov, rows=[t for t in transactions if t.card_last4 == cov.account])
+        for cov in kept
+    ]
 
 
 @dataclass(eq=False)
@@ -229,38 +239,39 @@ def _classes(rows: list[Transaction]) -> list[tuple[Transaction, list[int]]]:
     return [(rows[ix[0]], ix) for ix in groups.values()]
 
 
-# Every winner row _pairs() accepts for a row shares one of the row's query
-# keys among its index keys, so candidates come from a few buckets instead of
-# every row.
-
-
-def _index_keys(row: Transaction) -> list[tuple]:
+def _exact_keys(row: Transaction) -> list[tuple]:
     money = (row.amount, row.currency)
     keys: list[tuple] = []
     if row.order_id:
         keys.append(("order", *money, row.order_id))
     if row.time:
         keys.append(("time", *money, row.date, row.time))
-    flags = (bool(row.order_id), bool(row.time))
-    keys.extend(("day", *money, *flags, d) for d in {row.date, row.booked_date})
     return keys
 
 
-def _query_keys(row: Transaction) -> list[tuple]:
+def _index_keys(row: Transaction) -> list[tuple]:
+    flags = (bool(row.order_id), bool(row.time))
+    days = {row.date, row.booked_date}
     money = (row.amount, row.currency)
-    keys: list[tuple] = []
-    if row.order_id:
-        keys.append(("order", *money, row.order_id))
-    if row.time:
-        keys.append(("time", *money, row.date, row.time))
-    # Outside the two keys above, a winner pairs only on what one side lacks.
+    return _exact_keys(row) + [("day", *money, *flags, d) for d in days]
+
+
+def _query_keys(row: Transaction) -> list[tuple]:
+    """Keys of the buckets the winner rows _pairs() accepts for ``row`` sit in.
+
+    Every such winner shares one of these among its _index_keys(), so
+    candidates come from a few buckets instead of every row.
+    """
+    # Outside the exact keys, a winner pairs only on what one side lacks.
     orders = (False,) if row.order_id else (False, True)
     times = (False,) if row.time else (False, True)
     days = sorted(
         {d + k * _PAIR_SLACK for d in (row.date, row.booked_date) for k in (-1, 0, 1)}
     )
-    keys.extend(("day", *money, o, t, d) for o in orders for t in times for d in days)
-    return keys
+    money = (row.amount, row.currency)
+    return _exact_keys(row) + [
+        ("day", *money, o, t, d) for o in orders for t in times for d in days
+    ]
 
 
 def _augmenting_path(

@@ -146,8 +146,8 @@ class PdfCell:
 _SIZE_TOLERANCE = 0.25
 
 
-def is_size(cell: PdfCell, size: float) -> bool:
-    return abs(cell.size - size) <= _SIZE_TOLERANCE
+def is_size(cell: PdfCell, size: float, tolerance: float = _SIZE_TOLERANCE) -> bool:
+    return abs(cell.size - size) <= tolerance
 
 
 @dataclass(frozen=True)
@@ -192,17 +192,31 @@ def pdf_runs(file_path: Path) -> list[list[PdfRun]]:
         sorted(
             (
                 PdfRun(run[0]["origin"][1], run[0]["bbox"][0], span["size"], text)
-                for block in layout["blocks"]
-                for line in block.get("lines", [])
-                if _is_horizontal(line)
-                for span in line["spans"]
-                for run in span_runs(span)
-                if run and not (text := "".join(char["c"] for char in run)).isspace()
+                for span, run, text in _page_runs(layout, horizontal_only=True)
+                if not text.isspace()
             ),
-            key=lambda run: (run.baseline, run.x0),
+            key=_baseline_order,
         )
         for layout in pdf_layouts(file_path)
     ]
+
+
+def run_lines(runs: Iterable[PdfRun], tolerance: float) -> list[list[PdfRun]]:
+    """Group runs into printed lines by baseline, each read left to right.
+
+    A run more than ``tolerance`` below the first run of the current line
+    starts the next one, as ``cell_lines`` does by top.
+    """
+    lines: list[list[PdfRun]] = []
+    for run in sorted(runs, key=_baseline_order):
+        if not lines or run.baseline - lines[-1][0].baseline > tolerance:
+            lines.append([])
+        lines[-1].append(run)
+    return [sorted(line, key=lambda run: run.x0) for line in lines]
+
+
+def _baseline_order(run: PdfRun) -> tuple[float, float]:
+    return run.baseline, run.x0
 
 
 def pdf_cells(file_path: Path, *, horizontal_only: bool = False) -> list[list[PdfCell]]:
@@ -219,20 +233,32 @@ def pdf_cells(file_path: Path, *, horizontal_only: bool = False) -> list[list[Pd
                     span["bbox"][1],
                     run[0]["bbox"][0],
                     span["size"],
-                    text,
+                    stripped,
                     next(c["bbox"][2] for c in reversed(run) if not c["c"].isspace()),
                 )
-                for block in layout["blocks"]
-                for line in block.get("lines", [])
-                if not horizontal_only or _is_horizontal(line)
-                for span in line["spans"]
-                for run in span_runs(span)
-                if run and (text := "".join(char["c"] for char in run).strip())
+                for span, run, text in _page_runs(
+                    layout, horizontal_only=horizontal_only
+                )
+                if (stripped := text.strip())
             ),
             key=_reading_order,
         )
         for layout in pdf_layouts(file_path)
     ]
+
+
+def _page_runs(
+    layout: dict[str, Any], *, horizontal_only: bool
+) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]], str]]:
+    """Each span run of a page, with its span and its unstripped text."""
+    for block in layout["blocks"]:
+        for line in block.get("lines", []):
+            if horizontal_only and not _is_horizontal(line):
+                continue
+            for span in line["spans"]:
+                for run in span_runs(span):
+                    if run:
+                        yield span, run, "".join(char["c"] for char in run)
 
 
 def cell_lines(cells: Iterable[_PlacedT]) -> list[list[_PlacedT]]:

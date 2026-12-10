@@ -18,15 +18,15 @@ from ....core.metadata_keys import (
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import join_wrapped, pdf_layouts
-from ..._tabular import currency_code, first_masked_card_last4
+from ..._tabular import currency_code, first_masked_card_last4, grouped_decimal
 from ...base import BaseProvider
 from .._icbc import (
     HISTORY_RANGE_RE,
-    ROTATED_DIR,
     history_cells,
     history_table,
     icbc_detail_layout,
     read_icbc_detail,
+    rotated_cells,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,12 +115,6 @@ class ICBCCreditProvider(BaseProvider):
     per_card_statement = True  # ICBC bills, and is repaid, per card
     coverage_priority = ("statement", "reissue", "export")
 
-    def __init__(self) -> None:
-        super().__init__()
-        # What parse() read from each file beyond its rows; coverage() needs
-        # it for cards whose rows are all 0.00 or that list no rows at all.
-        self._reports: dict[Path, _Report] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() not in _DETAIL_FORMATS:
@@ -136,7 +130,23 @@ class ICBCCreditProvider(BaseProvider):
             else:
                 label = "起止日期" if report.source == "export" else "账单周期"
             logger.warning("No %s in %s; it covers no period", label, file_path)
-        self._reports[file_path] = report
+        # Cards come from the report, not the rows: a card's rows may all be
+        # 0.00 or absent.
+        period = report.period
+        self._keep_coverages(
+            file_path,
+            []
+            if period is None
+            else [
+                Coverage(
+                    card,
+                    *period,
+                    source=report.source,
+                    clip=report.source == "export",
+                )
+                for card in report.cards
+            ],
+        )
         # The period comes from every row's 记账日期 before zero-amount rows (such
         # as a waived annual fee) are dropped, so a dropped row's date stays inside it.
         transactions = [txn for txn in transactions if txn.amount]
@@ -153,21 +163,7 @@ class ICBCCreditProvider(BaseProvider):
         statement outranks its reissue, and the export only fills days no
         statement speaks for.
         """
-        if file_path not in self._reports:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        report = self._reports[file_path]
-        if report.period is None:
-            return []
-        return [
-            Coverage(
-                card,
-                *report.period,
-                rows=[txn for txn in transactions if txn.card_last4 == card],
-                source=report.source,
-                clip=report.source == "export",
-            )
-            for card in report.cards
-        ]
+        return self._kept_coverages(file_path, transactions)
 
     def is_refund(self, tx: Transaction) -> bool:
         return tx.is_income and (
@@ -280,10 +276,7 @@ class ICBCCreditProvider(BaseProvider):
         period = None
         transactions: list[Transaction] = []
         for page in pages:
-            lines = sorted(
-                (line for line in history_cells(page) if line.direction == ROTATED_DIR),
-                key=lambda line: line.x0,
-            )
+            lines = rotated_cells(page)
             if period is None:
                 text = " ".join(line.text for line in lines)
                 if match := HISTORY_RANGE_RE.search(text):
@@ -435,7 +428,7 @@ class _Report:
 
 def _decimal(text: str) -> Decimal | None:
     try:
-        return Decimal(text.replace(",", ""))
+        return grouped_decimal(text)
     except InvalidOperation:
         return None
 

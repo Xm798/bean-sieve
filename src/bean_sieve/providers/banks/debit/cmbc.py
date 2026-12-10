@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import re
 from bisect import bisect_right
@@ -155,24 +154,14 @@ class CMBCDebitProvider(BaseProvider):
     refund_by_description = True
     REFUND_DESCRIPTION_RE = re.compile("退款")
 
-    def __init__(self) -> None:
-        super().__init__()
-        # Each file's coverage as parse() read it, rows left to coverage();
-        # None when the file covers no period.
-        self._coverages: dict[Path, Coverage | None] = {}
-
     @classmethod
     def can_handle(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() not in cls.supported_formats:
             return False
-        try:
-            text = cls._read_pdf_first_page(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _MARKERS)
+        return cls._first_page_with(file_path, _MARKERS) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        self._coverages[file_path] = None
+        self._keep_coverages(file_path, [])
         with open_pdf(file_path) as doc:
             if not doc.page_count:
                 return []
@@ -225,8 +214,15 @@ class CMBCDebitProvider(BaseProvider):
         period = _parse_period(header)
         self.assign_statement_periods(transactions, period)
         if period:
-            self._coverages[file_path] = Coverage(
-                card_last4 or "", *period, source="partial" if skipped else "statement"
+            self._keep_coverages(
+                file_path,
+                [
+                    Coverage(
+                        card_last4 or "",
+                        *period,
+                        source="partial" if skipped else "statement",
+                    )
+                ],
             )
         return transactions
 
@@ -238,10 +234,7 @@ class CMBCDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the period it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        kept = self._coverages[file_path]
-        return [dataclasses.replace(kept, rows=transactions)] if kept else []
+        return self._kept_coverages(file_path, transactions, by_card=False)
 
     def _build(
         self,

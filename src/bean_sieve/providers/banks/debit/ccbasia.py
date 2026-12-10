@@ -10,20 +10,22 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
+from ..._pdf import PdfCell, cell_lines, pdf_cells
 from ..._tabular import ENGLISH_MONTH_NAMES, ENGLISH_MONTHS
 from ...base import BaseProvider
 from .._hk_deposit import (
+    X_TOLERANCE,
     AmountColumns,
     Block,
     BlockReader,
     Column,
     LineKind,
+    at,
     block_coverages,
     line_at,
+    right_of,
     split_line,
     statement_period,
-    with_rows,
 )
 
 _DETECTION_MARKERS = (
@@ -63,8 +65,6 @@ _DESCRIPTION_X = 177.0
 # The Value Date column header starts at 290.5; description cells end well
 # before it.
 _VALUE_DATE_X = 260.0
-# Cells of one column start within this many points of each other.
-_X_TOLERANCE = 3.0
 
 _STATEMENT_DATE_RE = re.compile(r"^([A-Z][a-z]+) (\d{1,2}), (\d{4})$")
 _ROW_DATE_RE = re.compile(r"^([A-Z][a-z]{2}) (\d{1,2}), (\d{2})$")
@@ -77,10 +77,6 @@ _TYPE_RE = re.compile(r"^[一-鿿]+[A-Za-z][A-Za-z ]*$")
 def _normalised(cells: list[PdfCell]) -> list[PdfCell]:
     """The bank pads labels and dates with runs of spaces inside one cell."""
     return [replace(cell, text=" ".join(cell.text.split())) for cell in cells]
-
-
-def _at(cell: PdfCell, x: float) -> bool:
-    return abs(cell.x0 - x) <= _X_TOLERANCE
 
 
 class _Reader:
@@ -161,12 +157,7 @@ class _Reader:
                 raise self.error(f"activity table continues on page {number}")
 
     def read_date(self, number: int, lines: list[list[PdfCell]]) -> None:
-        found = [
-            line[i + 1].text
-            for line in lines
-            for i, cell in enumerate(line[:-1])
-            if cell.text == _DATE_LABEL
-        ]
+        found = right_of(lines, _DATE_LABEL)
         if len(found) != 1:
             raise self.error(f"page {number} prints no {_DATE_LABEL}")
         match = _STATEMENT_DATE_RE.match(found[0])
@@ -220,10 +211,10 @@ class _Reader:
         if len(line) == 1 and (match := _BLOCK_RE.match(first.text)):
             self.enter(*match.groups())
             return
-        if _at(first, _DATE_X) and _ROW_DATE_RE.match(first.text):
+        if at(first, _DATE_X) and _ROW_DATE_RE.match(first.text):
             self.dated(line)
             return
-        if _at(first, _DESCRIPTION_X) and self.block is not None:
+        if at(first, _DESCRIPTION_X) and self.block is not None:
             self.continuation(line)
             return
         raise self.error(f"{self.where(line)}: unexpected line in the activity table")
@@ -269,7 +260,7 @@ class _Reader:
         for cell in cells:
             if cell.x0 >= _VALUE_DATE_X:
                 raise self.error(f"{self.where(line)}: text in the Value Date column")
-            if cell.x0 < _DESCRIPTION_X - _X_TOLERANCE:
+            if cell.x0 < _DESCRIPTION_X - X_TOLERANCE:
                 raise self.error(
                     f"{self.where(line)}: unexpected line in the activity table"
                 )
@@ -354,17 +345,9 @@ class CCBAsiaDebitProvider(BaseProvider):
     supported_formats = [".pdf"]
     coverage_priority = ("statement",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _DETECTION_MARKERS)
+        return cls._first_page_with(file_path, _DETECTION_MARKERS) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
         blocks, statement_date = _read_blocks(file_path)
@@ -395,7 +378,7 @@ class CCBAsiaDebitProvider(BaseProvider):
                     )
                 )
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = block_coverages(blocks, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
 
     def coverage(
@@ -406,6 +389,4 @@ class CCBAsiaDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the blocks it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return with_rows(self._coverages[file_path], transactions)
+        return self._kept_coverages(file_path, transactions)

@@ -9,12 +9,17 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from ....core.coverage import Coverage
+from ....core.coverage import Coverage, with_rows
 from ....core.metadata_keys import IS_REFUND
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import PdfCell, cell_lines, pdf_cells
-from ..._tabular import header_columns, read_csv_rows
+from ..._tabular import (
+    ENGLISH_MONTHS_UPPER,
+    grouped_decimal,
+    header_columns,
+    read_csv_rows,
+)
 from ...base import BaseProvider, ClosingStatement
 
 logger = logging.getLogger(__name__)
@@ -26,27 +31,7 @@ CARD_LAST4_PATTERN = re.compile(r"_(\d{4})(?:\s*\(\d+\))?\.csv$", re.IGNORECASE)
 DATE_PATTERN = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 
 _PDF_MARKERS = ("Statement of HSBC", "Description of transaction")
-_MONTHS = {
-    name: number
-    for number, name in enumerate(
-        (
-            "JAN",
-            "FEB",
-            "MAR",
-            "APR",
-            "MAY",
-            "JUN",
-            "JUL",
-            "AUG",
-            "SEP",
-            "OCT",
-            "NOV",
-            "DEC",
-        ),
-        start=1,
-    )
-}
-_MONTH_ALT = "|".join(_MONTHS)
+_MONTH_ALT = "|".join(ENGLISH_MONTHS_UPPER)
 _DAY_MONTH = re.compile(rf"(\d{{2}})({_MONTH_ALT})")
 _AMOUNT = re.compile(r"([\d,]+\.\d{2})(CR)?")
 _STATEMENT_DATE = re.compile(rf"(\d{{1,2}}) ?({_MONTH_ALT}) ?(\d{{4}})")
@@ -159,11 +144,7 @@ class HSBCHKCreditProvider(BaseProvider):
     def _match_content(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() != ".pdf":
             return super()._match_content(file_path)
-        try:
-            text = cls._read_pdf_first_page(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _PDF_MARKERS)
+        return cls._first_page_with(file_path, _PDF_MARKERS) is not None
 
     def is_refund(self, tx: Transaction) -> bool:
         return super().is_refund(tx) or (
@@ -197,15 +178,9 @@ class HSBCHKCreditProvider(BaseProvider):
         statement, keys = self._statements[file_path]
         assert statement.cycle is not None
         start = statement.coverage_start(statement.rows)
-        return [
-            Coverage(
-                key,
-                start,
-                statement.cycle[1],
-                rows=[t for t in transactions if t.card_last4 == key],
-            )
-            for key in keys
-        ]
+        return with_rows(
+            [Coverage(key, start, statement.cycle[1]) for key in keys], transactions
+        )
 
     def parse(self, file_path: Path) -> list[Transaction]:
         if file_path.suffix.lower() == ".pdf":
@@ -468,7 +443,9 @@ def _statement_dates(
         if not match:
             raise ValueError(f"Unreadable statement date {value!r} in {file_path}")
         try:
-            found.append(date(int(match[3]), _MONTHS[match[2]], int(match[1])))
+            found.append(
+                date(int(match[3]), ENGLISH_MONTHS_UPPER[match[2]], int(match[1]))
+            )
         except ValueError as err:
             raise ValueError(
                 f"Invalid statement date {value!r} in {file_path}"
@@ -519,9 +496,9 @@ def _read_table(
             target = block.previous if balance[1] == "PREVIOUS" else block.closing
             target.append(_signed(balance[2], balance[3]))
         elif summary := _SUMMARY_CREDIT.fullmatch(text):
-            block.summary_credits.append(_decimal(summary[1]))
+            block.summary_credits.append(grouped_decimal(summary[1]))
         elif summary := _SUMMARY_DEBIT.fullmatch(text):
-            block.summary_debits.append(_decimal(summary[1]))
+            block.summary_debits.append(grouped_decimal(summary[1]))
 
 
 def _parse_row(line: list[PdfCell], file_path: Path) -> _PdfRow:
@@ -549,7 +526,7 @@ def _parse_row(line: list[PdfCell], file_path: Path) -> _PdfRow:
             if text == "CR":
                 credits += 1
             elif amount := _AMOUNT.fullmatch(text):
-                amounts.append(_decimal(amount[1]))
+                amounts.append(grouped_decimal(amount[1]))
                 credits += bool(amount[2])
             else:
                 raise invalid()
@@ -564,8 +541,8 @@ def _parse_row(line: list[PdfCell], file_path: Path) -> _PdfRow:
     if len(amounts) != 1 or credits > 1:
         raise invalid()
     return _PdfRow(
-        post=(_MONTHS[post[2]], int(post[1])),
-        trans=(_MONTHS[trans[2]], int(trans[1])),
+        post=(ENGLISH_MONTHS_UPPER[post[2]], int(post[1])),
+        trans=(ENGLISH_MONTHS_UPPER[trans[2]], int(trans[1])),
         merchant=" ".join(merchant),
         place=" ".join(city + country),
         amount=amounts[0],
@@ -608,10 +585,6 @@ def _joined(line: list[PdfCell]) -> str:
     return " ".join(" ".join(cell.text for cell in line).split())
 
 
-def _decimal(text: str) -> Decimal:
-    return Decimal(text.replace(",", ""))
-
-
 def _signed(amount: str, credit: str | None) -> Decimal:
-    value = _decimal(amount)
+    value = grouped_decimal(amount)
     return -value if credit else value

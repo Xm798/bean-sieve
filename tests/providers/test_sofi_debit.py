@@ -13,7 +13,7 @@ import fitz
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
-from bean_sieve.providers.banks.debit.sofi import SoFiDebitProvider
+from bean_sieve.providers.banks.debit.sofi import SoFiDebitProvider, _Reader
 from tests.helpers import select_coverage
 
 FOOTER = "SoFi Checking and Savings accounts are offered through SoFi Bank, N.A., Member FDIC"  # fmt: skip
@@ -576,3 +576,26 @@ class TestCoverage:
         assert {t.source_file for t in kept} == {first}
         assert len(kept) == 8
         assert len(selection.adopted) == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "day"),
+    [
+        ("Mar 5, 2030", date(2030, 3, 5)),
+        ("Mar 05, 2030", date(2030, 3, 5)),
+        ("Mar 31, 2030", date(2030, 3, 31)),
+        ("Mar 1٥, 2030", date(2030, 3, 15)),
+        ("Mar 5, ٢٠٣٠", date(2030, 3, 5)),
+    ],
+)
+def test_reads_dates_as_strptime_does(text: str, day: date):
+    assert _Reader(Path("s.pdf")).day(text) == day
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Mar 0, 2030", "Mar 00, 2030", "Feb 30, 2030", "Mar ٥, 2030"],
+)
+def test_rejects_dates_strptime_rejects(text: str):
+    with pytest.raises(ValueError, match=f"unreadable date {text!r}"):
+        _Reader(Path("s.pdf")).day(text)

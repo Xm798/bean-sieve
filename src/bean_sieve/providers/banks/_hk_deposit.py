@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 
 from ...core.coverage import Coverage
-from ...core.types import Transaction
 from .._pdf import PdfCell
+from .._tabular import grouped_decimal
 
 AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}")
+# Cells of one column line up within this many points of each other or of
+# their header.
+X_TOLERANCE = 3.0
 
 
 class Column(Enum):
@@ -88,6 +91,21 @@ class LineParts:
     amounts: dict[Column, Decimal]
 
 
+def at(cell: PdfCell, x: float) -> bool:
+    """Whether the cell starts in the column starting at x."""
+    return abs(cell.x0 - x) <= X_TOLERANCE
+
+
+def right_of(lines: Sequence[Sequence[PdfCell]], label: str) -> list[str]:
+    """The text of each cell printed next right of a cell reading ``label``."""
+    return [
+        line[i + 1].text
+        for line in lines
+        for i, cell in enumerate(line[:-1])
+        if cell.text == label
+    ]
+
+
 def line_at(page: int, line: Sequence[PdfCell]) -> str:
     """Where a line sits, for messages that place it without quoting its text."""
     return f"page {page}, line at y={line[0].top:.1f}"
@@ -121,7 +139,7 @@ def split_line(
         elif column in amounts:
             raise ValueError(f"{place}: two {column.value} amounts on one line")
         else:
-            amounts[column] = Decimal(cell.text.replace(",", ""))
+            amounts[column] = grouped_decimal(cell.text)
     return LineParts(text, amounts)
 
 
@@ -500,14 +518,4 @@ def block_coverages(
     return [
         Coverage(key, *period, source="statement")
         for key in dict.fromkeys(block.key for block in blocks)
-    ]
-
-
-def with_rows(
-    kept: Sequence[Coverage], transactions: Sequence[Transaction]
-) -> list[Coverage]:
-    """``kept``, each given the transactions whose card_last4 is its account."""
-    return [
-        replace(cov, rows=[t for t in transactions if t.card_last4 == cov.account])
-        for cov in kept
     ]

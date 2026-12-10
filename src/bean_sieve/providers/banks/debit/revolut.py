@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,7 +14,7 @@ from ....core.coverage import Coverage
 from ....core.metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
+from ..._pdf import PdfCell, cell_lines, is_size, pdf_cells
 from ..._tabular import ENGLISH_MONTH_NAMES, ENGLISH_MONTHS
 from ...base import BaseProvider
 
@@ -205,12 +205,8 @@ def _near(value: float, target: float) -> bool:
     return abs(value - target) <= _X_TOLERANCE
 
 
-def _has_size(cell: PdfCell, size: float) -> bool:
-    return abs(cell.size - size) <= _SIZE_TOLERANCE
-
-
 def _sized(cells: list[PdfCell], size: float) -> bool:
-    return all(_has_size(cell, size) for cell in cells)
+    return all(is_size(cell, size, _SIZE_TOLERANCE) for cell in cells)
 
 
 def _texts(line: list[PdfCell]) -> list[str]:
@@ -345,7 +341,8 @@ class _Reader:
         titles = [
             match[1]
             for cell in cells
-            if _has_size(cell, _TITLE_SIZE) and (match := _TITLE_RE.match(cell.text))
+            if is_size(cell, _TITLE_SIZE, _SIZE_TOLERANCE)
+            and (match := _TITLE_RE.match(cell.text))
         ]
         if len(titles) != 1:
             raise self.error("no '<currency> Statement' title", page)
@@ -766,20 +763,11 @@ class RevolutProvider(BaseProvider):
     per_card_statement = True
     coverage_priority = ("statement", "export")
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, Coverage] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         """Accept any currency's statement, so parse() can name the currency it rejects."""
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _MARKERS) and bool(
-            _DETECTION_TITLE_RE.search(text)
-        )
+        text = cls._first_page_with(file_path, _MARKERS)
+        return text is not None and bool(_DETECTION_TITLE_RE.search(text))
 
     def parse(self, file_path: Path) -> list[Transaction]:
         statement = _read_statement(file_path)
@@ -822,12 +810,17 @@ class RevolutProvider(BaseProvider):
         # by its last day may still lack that day's later rows, so either only
         # fills days no monthly statement covers.
         complete = _is_whole_month(start, end) and statement.generated > end
-        self._coverages[file_path] = Coverage(
-            currency,
-            start,
-            end,
-            source="statement" if complete else "export",
-            clip=not complete,
+        self._keep_coverages(
+            file_path,
+            [
+                Coverage(
+                    currency,
+                    start,
+                    end,
+                    source="statement" if complete else "export",
+                    clip=not complete,
+                )
+            ],
         )
         return transactions
 
@@ -838,11 +831,4 @@ class RevolutProvider(BaseProvider):
 
         Requires parse() of file_path on this provider: reads the range it kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        kept = self._coverages[file_path]
-        return [
-            replace(
-                kept, rows=[t for t in transactions if t.card_last4 == kept.account]
-            )
-        ]
+        return self._kept_coverages(file_path, transactions)

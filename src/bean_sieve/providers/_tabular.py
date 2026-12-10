@@ -34,6 +34,15 @@ def to_decimal(value: object) -> Decimal | None:
         return None
 
 
+def grouped_decimal(text: str) -> Decimal:
+    """Read an amount printed with "," thousands separators.
+
+    Every comma is dropped without checking the grouping, so callers match
+    the shape first; InvalidOperation when the rest is no number.
+    """
+    return Decimal(text.replace(",", ""))
+
+
 def parse_stamp(value: str, fmt: str) -> datetime | None:
     """Parse a date or time cell with ``fmt``; None when it does not fit."""
     try:
@@ -195,23 +204,6 @@ def first_masked_card_last4(lines: Iterable[str]) -> str | None:
     return None
 
 
-# English month abbreviations, matched case-sensitively; strptime's %b follows
-# the process locale.
-ENGLISH_MONTHS: dict[str, int] = {
-    "Jan": 1,
-    "Feb": 2,
-    "Mar": 3,
-    "Apr": 4,
-    "May": 5,
-    "Jun": 6,
-    "Jul": 7,
-    "Aug": 8,
-    "Sep": 9,
-    "Oct": 10,
-    "Nov": 11,
-    "Dec": 12,
-}
-
 # Full English month names, matched case-sensitively; strptime's %B follows
 # the process locale.
 ENGLISH_MONTH_NAMES: dict[str, int] = {
@@ -227,6 +219,16 @@ ENGLISH_MONTH_NAMES: dict[str, int] = {
     "October": 10,
     "November": 11,
     "December": 12,
+}
+
+# English month abbreviations ("Jan"), matched case-sensitively; strptime's %b
+# follows the process locale.
+ENGLISH_MONTHS: dict[str, int] = {
+    name[:3]: month for name, month in ENGLISH_MONTH_NAMES.items()
+}
+
+ENGLISH_MONTHS_UPPER: dict[str, int] = {
+    abbr.upper(): month for abbr, month in ENGLISH_MONTHS.items()
 }
 
 

@@ -21,9 +21,11 @@ from .metadata_keys import (
     REFERENCE,
 )
 from .types import (
+    MatchDiagnosticKind,
     MatchSource,
     ReconcileResult,
     Transaction,
+    diagnostics_by_kind,
 )
 
 if TYPE_CHECKING:
@@ -333,17 +335,18 @@ class BeancountWriter:
 
         # Match diagnostics are not gated by check_scope: the chosen account
         # (e.g. a clearing account) often falls outside the meta_check scope.
-        match_diagnostics = sorted(
-            result.match_result.match_diagnostics, key=lambda d: (d.file, d.line)
+        by_kind = diagnostics_by_kind(
+            sorted(
+                result.match_result.match_diagnostics, key=lambda d: (d.file, d.line)
+            )
         )
-        for kind, title in (
-            ("ambiguous", "Ambiguous matches"),
-            ("other_account", "Order ids booked on another account"),
-        ):
+        titles: dict[MatchDiagnosticKind, str] = {
+            "ambiguous": "Ambiguous matches",
+            "other_account": "Order ids booked on another account",
+        }
+        for kind, title in titles.items():
             self._write_comment_section(
-                output,
-                title,
-                [d.message for d in match_diagnostics if d.kind == kind],
+                output, title, [d.message for d in by_kind[kind]]
             )
 
         return output.getvalue()

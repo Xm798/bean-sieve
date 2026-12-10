@@ -9,19 +9,21 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, is_size, pdf_cells
+from ..._pdf import PdfCell, cell_lines, is_size, pdf_cells
 from ...base import BaseProvider
 from .._hk_deposit import (
+    X_TOLERANCE,
     AmountColumns,
     Block,
     BlockReader,
     Column,
     LineKind,
+    at,
     block_coverages,
     line_at,
+    right_of,
     split_line,
     statement_period,
-    with_rows,
 )
 
 _TITLE = "綜合月結單"
@@ -49,8 +51,6 @@ _AMOUNT_LABELS = {
 _CATEGORY_SIZE = 13.0
 _SUBCATEGORY_SIZE = 11.5
 _HEADING_SIZE = 10.5
-# Cells of one column start within this many points of each other.
-_X_TOLERANCE = 3.0
 
 _DATE_RE = re.compile(r"^\d{4}/\d{2}/\d{2}$")
 _HEADING_RE = re.compile(r"^(\S+) \((\d{3}-\d{3}-\d-\d{6}-\d)\)$")
@@ -125,12 +125,7 @@ class _Reader:
             self.line(line)
 
     def read_date(self, number: int, header: list[list[PdfCell]]) -> None:
-        found = [
-            line[i + 1].text
-            for line in header
-            for i, cell in enumerate(line[:-1])
-            if cell.text == _DATE_LABEL
-        ]
+        found = right_of(header, _DATE_LABEL)
         if len(found) != 1 or not _DATE_RE.match(found[0]):
             raise self.error(f"page {number} prints no {_DATE_LABEL}")
         day = self.day(found[0])
@@ -170,7 +165,7 @@ class _Reader:
         if (
             len(line) == 1
             and _CURRENCY_RE.match(first.text)
-            and abs(first.x0 - self.description_x) <= _X_TOLERANCE
+            and at(first, self.description_x)
             and self.prev_kind in ("header", "closing")
             and not self.resumed_hkd()
         ):
@@ -249,9 +244,7 @@ class _Reader:
             self.table.add(block, day, description, parts.amounts, where=where)
             self.prev_kind = kind.value
             return
-        if not text or any(
-            cell.x0 < self.description_x - _X_TOLERANCE for cell in text
-        ):
+        if not text or any(cell.x0 < self.description_x - X_TOLERANCE for cell in text):
             raise self.error(f"{where}: unexpected line")
         self.table.add(
             block,
@@ -311,17 +304,9 @@ class BOCHKDebitProvider(BaseProvider):
     supported_formats = [".pdf"]
     coverage_priority = ("statement",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return _TITLE in text and _SITE in text
+        return cls._first_page_with(file_path, (_TITLE, _SITE)) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
         blocks, statement_date = _read_blocks(file_path)
@@ -360,7 +345,7 @@ class BOCHKDebitProvider(BaseProvider):
                     )
                 )
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = block_coverages(blocks, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
 
     def coverage(
@@ -371,6 +356,4 @@ class BOCHKDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the blocks it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return with_rows(self._coverages[file_path], transactions)
+        return self._kept_coverages(file_path, transactions)

@@ -8,11 +8,12 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from ....core.coverage import Coverage
+from ....core.coverage import Coverage, with_rows
 from ....core.metadata_keys import REFERENCE
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import PdfWord, pdf_layouts, word_lines
+from ..._tabular import ENGLISH_MONTHS_UPPER
 from ...base import BaseProvider, ClosingStatement
 
 _DETECTION_MARKERS = (
@@ -21,7 +22,6 @@ _DETECTION_MARKERS = (
     "DUAL CURRENCY",
 )
 
-_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")  # fmt: skip
 _DAY_RE = re.compile(r"^\d{1,2}$")
 _YEAR_RE = re.compile(r"^\d{4}$")
 _ROW_DATE_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{2})$")
@@ -100,11 +100,7 @@ class CNCBICreditProvider(BaseProvider):
         # The bank's consolidated account statement shares the file-name token
         # and mentions credit cards on later pages, so all markers must be on
         # the first page.
-        try:
-            text = cls._read_pdf_first_page(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _DETECTION_MARKERS)
+        return cls._first_page_with(file_path, _DETECTION_MARKERS) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
         pages = [word_lines(layout) for layout in pdf_layouts(file_path)]
@@ -156,14 +152,9 @@ class CNCBICreditProvider(BaseProvider):
             raise RuntimeError(f"coverage() of {file_path} before parse()")
         statement, cards = self._statements[file_path]
         assert statement.cycle is not None
-        return [
-            Coverage(
-                card,
-                *statement.cycle,
-                rows=[t for t in transactions if t.card_last4 == card],
-            )
-            for card in cards
-        ]
+        return with_rows(
+            [Coverage(card, *statement.cycle) for card in cards], transactions
+        )
 
     @staticmethod
     def _statement_pages(
@@ -186,7 +177,8 @@ class CNCBICreditProvider(BaseProvider):
     @staticmethod
     def _statement_date(header: list[list[PdfWord]], file_path: Path) -> date:
         # The optional Payment Due Date prints the same shape one row below,
-        # so the row is pinned too: a missing Statement Date must not read it.
+        # so the row is pinned too, which leaves a statement without a
+        # Statement Date unmatched rather than dated by its due date.
         for line in header:
             texts = [w.text for w in line]
             if (
@@ -194,12 +186,12 @@ class CNCBICreditProvider(BaseProvider):
                 and len(texts) == 3
                 and _STATEMENT_DATE_X[0] <= line[0].x0 <= _STATEMENT_DATE_X[1]
                 and _DAY_RE.match(texts[0])
-                and texts[1] in _MONTHS
+                and texts[1] in ENGLISH_MONTHS_UPPER
                 and _YEAR_RE.match(texts[2])
             ):
                 try:
                     return date(
-                        int(texts[2]), _MONTHS.index(texts[1]) + 1, int(texts[0])
+                        int(texts[2]), ENGLISH_MONTHS_UPPER[texts[1]], int(texts[0])
                     )
                 except ValueError as exc:
                     raise ValueError(

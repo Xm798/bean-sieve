@@ -479,12 +479,12 @@ def full_reconcile(
             config,
             statement_paths,
             ledger_path,
-            output_path,
-            provider_id,
-            date_range,
-            account_filter,
-            keep_overlap,
-            strict,
+            output_path=output_path,
+            provider_id=provider_id,
+            date_range=date_range,
+            account_filter=account_filter,
+            keep_overlap=keep_overlap,
+            strict=strict,
         )
 
 
@@ -492,6 +492,7 @@ def _full_reconcile(
     config: Config,
     statement_paths: list[Path],
     ledger_path: Path,
+    *,
     output_path: Path | None,
     provider_id: str | None,
     date_range: tuple[date, date] | None,

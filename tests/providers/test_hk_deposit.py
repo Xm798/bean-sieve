@@ -12,6 +12,7 @@ from pathlib import Path
 import fitz
 import pytest
 
+from bean_sieve.core.coverage import with_rows
 from bean_sieve.core.types import Transaction
 from bean_sieve.providers._pdf import PdfCell, pdf_cells
 from bean_sieve.providers.banks._hk_deposit import (
@@ -24,7 +25,6 @@ from bean_sieve.providers.banks._hk_deposit import (
     block_coverages,
     split_line,
     statement_period,
-    with_rows,
 )
 from tests.helpers import AMOUNT_RE
 

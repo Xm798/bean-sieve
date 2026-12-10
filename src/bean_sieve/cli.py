@@ -32,7 +32,7 @@ from .config.wizard import (
     load_accounts_from_ledger,
     smart_sort_accounts,
 )
-from .core.types import DropReason
+from .core.types import DropReason, diagnostics_by_kind
 from .providers import list_providers
 from .providers._pdf import PdfPasswordError, pdf_locked, pdf_passwords
 
@@ -972,13 +972,13 @@ def _print_match_counts(match_result):
             f"  [cyan]↩️  Ignored refund pairs:[/cyan] "
             f"{len(match_result.ignored_refund_pairs)}"
         )
-    kinds = Counter(d.kind for d in match_result.match_diagnostics)
-    if kinds["ambiguous"]:
-        console.print(f"  [yellow]⚠️  Ambiguous:[/yellow] {kinds['ambiguous']}")
-    if kinds["other_account"]:
+    by_kind = diagnostics_by_kind(match_result.match_diagnostics)
+    if by_kind["ambiguous"]:
+        console.print(f"  [yellow]⚠️  Ambiguous:[/yellow] {len(by_kind['ambiguous'])}")
+    if by_kind["other_account"]:
         console.print(
             f"  [yellow]⚠️  Order id on another account:[/yellow] "
-            f"{kinds['other_account']}"
+            f"{len(by_kind['other_account'])}"
         )
 
 

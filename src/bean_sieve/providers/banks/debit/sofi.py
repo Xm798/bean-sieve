@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import first_page_text, pdf_page_lines
+from ..._pdf import pdf_page_lines
+from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,8 @@ _INTEREST_TYPE = "Interest Earned"
 _DATE = r"[A-Z][a-z]{2} \d{1,2}, \d{4}"
 _PERIOD_RE = re.compile(rf"^({_DATE}) - ({_DATE})$")
 _DATE_RE = re.compile(rf"^{_DATE}$")
+# The day alternatives are strptime's %d, whose first digit is ASCII.
+_DATE_PARTS_RE = re.compile(r"([A-Z][a-z]{2}) (3[01]|[12]\d|0[1-9]|[1-9]), (\d{4})")
 _TITLE_RE = re.compile(r"^(Checking|Savings) Account - (\d{4})$")
 _ACCOUNT_NUMBER_RE = re.compile(r"^\d{4,}$")
 _AMOUNT_RE = re.compile(r"^(-?)\$(\d{1,3}(?:,\d{3})*\.\d{2})$")
@@ -81,8 +84,12 @@ class _Reader:
         return ValueError(f"{self.file_path}: {message}")
 
     def day(self, text: str) -> date:
+        match = _DATE_PARTS_RE.fullmatch(text)
+        month = ENGLISH_MONTHS.get(match[1]) if match else None
+        if match is None or month is None:
+            raise self.error(f"unreadable date {text!r}")
         try:
-            return datetime.strptime(text, "%b %d, %Y").date()
+            return date(int(match[3]), month, int(match[2]))
         except ValueError:
             raise self.error(f"unreadable date {text!r}") from None
 
@@ -284,17 +291,9 @@ class SoFiDebitProvider(BaseProvider):
     per_card_statement = True
     coverage_priority = ("statement",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _MARKERS)
+        return cls._first_page_with(file_path, _MARKERS) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
         blocks = _read_blocks(file_path)
@@ -323,9 +322,10 @@ class SoFiDebitProvider(BaseProvider):
                 )
         period = blocks[0].period
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = [
-            Coverage(block.suffix, *period, source="statement") for block in blocks
-        ]
+        self._keep_coverages(
+            file_path,
+            (Coverage(block.suffix, *period, source="statement") for block in blocks),
+        )
         return transactions
 
     def coverage(
@@ -336,11 +336,4 @@ class SoFiDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the accounts it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return [
-            replace(
-                kept, rows=[t for t in transactions if t.card_last4 == kept.account]
-            )
-            for kept in self._coverages[file_path]
-        ]
+        return self._kept_coverages(file_path, transactions)

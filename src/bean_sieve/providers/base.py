@@ -10,7 +10,7 @@ import re
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from email.header import decode_header
 from email.message import Message
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, ClassVar
 from bs4 import BeautifulSoup
 
 from ..config import Config
-from ..core.coverage import Coverage
+from ..core.coverage import Coverage, with_rows
 from ..core.metadata_keys import ORIGINAL_DESCRIPTION, SECTION, STATEMENT_CYCLE
 from ..core.types import (
     DroppedRow,
@@ -108,6 +108,7 @@ class BaseProvider(ABC):
         # belongs to one run, as resolve_providers creates it.
         self._closing_statements: list[ClosingStatement] = []
         self._dropped_rows: list[DroppedRow] = []
+        self._coverages_kept: dict[Path, list[Coverage]] = {}
 
     @abstractmethod
     def parse(self, file_path: Path) -> list[Transaction]:
@@ -215,6 +216,19 @@ class BaseProvider(ABC):
         return first_page_text(file_path)
 
     @classmethod
+    def _first_page_with(cls, file_path: Path, markers: Iterable[str]) -> str | None:
+        """The PDF's first page text if it holds every marker, else None.
+
+        A file that cannot be read, a locked one included, is None too, so
+        detection moves on to the next provider.
+        """
+        try:
+            text = cls._read_pdf_first_page(file_path)
+        except Exception:
+            return None
+        return text if all(marker in text for marker in markers) else None
+
+    @classmethod
     def _read_eml_text(cls, file_path: Path) -> str:
         """Return an EML's decoded subject and body.
 
@@ -313,6 +327,33 @@ class BaseProvider(ABC):
         returning none keeps every row of every file.
         """
         return []
+
+    def _keep_coverages(self, file_path: Path, coverages: Iterable[Coverage]) -> None:
+        """Record what parse() read of file_path's coverages, rows left empty."""
+        self._coverages_kept[file_path] = list(coverages)
+
+    def _forget_coverages(self, file_path: Path) -> None:
+        self._coverages_kept.pop(file_path, None)
+
+    def _kept_coverages(
+        self,
+        file_path: Path,
+        transactions: list[Transaction],
+        *,
+        by_card: bool = True,
+    ) -> list[Coverage]:
+        """The coverages kept for file_path, given their rows.
+
+        Each takes the transactions whose card_last4 is its account, or with
+        ``by_card=False`` all of them. Requires parse() of file_path on this
+        instance.
+        """
+        if file_path not in self._coverages_kept:
+            raise RuntimeError(f"coverage() of {file_path} before parse()")
+        kept = self._coverages_kept[file_path]
+        if by_card:
+            return with_rows(kept, transactions)
+        return [replace(cov, rows=transactions) for cov in kept]
 
     @staticmethod
     def cycle_coverages(

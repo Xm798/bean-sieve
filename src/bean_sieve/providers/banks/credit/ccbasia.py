@@ -8,12 +8,12 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from ....core.coverage import Coverage
+from ....core.coverage import Coverage, with_rows
 from ....core.metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY, REFERENCE
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import PdfCell, cell_lines, pdf_cells, pdf_text
-from ..._tabular import ENGLISH_MONTHS
+from ..._tabular import ENGLISH_MONTHS, grouped_decimal
 from ...base import BaseProvider, ClosingStatement
 
 _FIRST_PAGE_MARKERS = (
@@ -135,10 +135,6 @@ def _at(cell: PdfCell, x: float) -> bool:
     return abs(cell.x0 - x) <= _X_TOLERANCE
 
 
-def _amount(text: str) -> Decimal:
-    return Decimal(text.replace(",", ""))
-
-
 class _Reader:
     """Reads one statement and checks it against its own printed totals."""
 
@@ -254,9 +250,9 @@ class _Reader:
         ]
         if len(rmb) != 1:
             raise self.error("no RMB Total Outstanding Balance")
-        if _amount(rmb[0].group(1)) != 0:
+        if grouped_decimal(rmb[0].group(1)) != 0:
             raise self.error("an RMB card account with a balance is not supported")
-        return _amount(hkd.group(1))
+        return grouped_decimal(hkd.group(1))
 
     def account_summary(self, block: list[_Line]) -> Decimal:
         """Check the single card account entry and return its Statement Balance.
@@ -284,7 +280,7 @@ class _Reader:
         if number is None:
             raise self.error("no card number in the account summary")
         self.match_card("".join(number.groups()), "account summary")
-        balance, to_be_paid = _amount(texts[1]), _amount(texts[2])
+        balance, to_be_paid = grouped_decimal(texts[1]), grouped_decimal(texts[2])
         if balance != to_be_paid:
             raise self.error("Statement Balance differs from Balance to be paid")
         return balance
@@ -357,7 +353,7 @@ class _Reader:
                         f"foreign-currency line out of place on page {page}"
                     )
                 currency, amount, credit = foreign.groups()
-                current.foreign = (currency, _amount(amount), bool(credit))
+                current.foreign = (currency, grouped_decimal(amount), bool(credit))
             elif rate := self.rate_line(line):
                 if (
                     current is None
@@ -428,7 +424,7 @@ class _Reader:
             raise self.error(
                 f"row {number} is not dated Trans Date <= Post Date <= Statement Date"
             )
-        value = _amount(amount.group(1))
+        value = grouped_decimal(amount.group(1))
         if value == 0:
             raise self.error(f"row {number} has a zero amount")
         return _Row(
@@ -502,7 +498,7 @@ class _Reader:
             for cell, text, centre in zip(line.cells, line.texts, _SUMMARY_CENTRES)
         ):
             raise self.error("unrecognised Transaction Summary values")
-        return _Summary(*(_amount(text) for text in line.texts))
+        return _Summary(*(grouped_decimal(text) for text in line.texts))
 
     def check_totals(
         self,
@@ -555,10 +551,9 @@ class CCBAsiaCreditProvider(BaseProvider):
 
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
+        if cls._first_page_with(file_path, _FIRST_PAGE_MARKERS) is None:
+            return False
         try:
-            first = cls._read_pdf_first_page(file_path)
-            if not all(marker in first for marker in _FIRST_PAGE_MARKERS):
-                return False
             return _BANK_MARKER in pdf_text(file_path)
         except Exception:
             return False
@@ -590,8 +585,7 @@ class CCBAsiaCreditProvider(BaseProvider):
         statement, card = self._statements[file_path]
         assert statement.cycle is not None
         start = statement.coverage_start(statement.rows)
-        rows = [t for t in transactions if t.card_last4 == card]
-        return [Coverage(card, start, statement.cycle[1], rows=rows)]
+        return with_rows([Coverage(card, start, statement.cycle[1])], transactions)
 
     def _transaction(self, row: _Row, card: str, file_path: Path) -> Transaction:
         assert row.foreign is not None

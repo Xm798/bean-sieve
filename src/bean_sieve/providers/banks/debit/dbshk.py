@@ -12,19 +12,20 @@ from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import PdfCell, cell_lines, is_size, open_pdf, pdf_cells, pdf_text
-from ..._tabular import ENGLISH_MONTHS
+from ..._tabular import ENGLISH_MONTHS_UPPER
 from ...base import BaseProvider
 from .._hk_deposit import (
+    X_TOLERANCE,
     AmountColumns,
     Block,
     BlockReader,
     Column,
     LineKind,
+    at,
     block_coverages,
     line_at,
     split_line,
     statement_period,
-    with_rows,
 )
 
 _DETECTION_MARKERS = ("DBS Bank (Hong Kong) Limited", "Consolidated Statement Overview")
@@ -70,8 +71,6 @@ _TITLE_SIZE = 13.0
 _PART_SIZE = 11.0
 _ACCOUNT_SIZE = 10.0
 _TABLE_SIZE = 7.0
-# Cells of one column start (or centre) within this many points of each other.
-_X_TOLERANCE = 3.0
 # The bank writes one span per word; words of one token touch.
 _TOUCHING_GAP = 1.0
 
@@ -87,7 +86,7 @@ def _join(cells: Sequence[PdfCell]) -> str:
 
 def _day(text: str) -> date | None:
     match = _DATE_RE.match(text)
-    month = ENGLISH_MONTHS.get(match[2].capitalize()) if match else None
+    month = ENGLISH_MONTHS_UPPER.get(match[2]) if match else None
     if match is None or month is None:
         return None
     try:
@@ -263,23 +262,19 @@ class _Reader:
             c
             for c in parts.text
             if _CURRENCY_RE.match(c.text)
-            and abs((c.x0 + c.x1) / 2 - self.cur_centre) <= _X_TOLERANCE
+            and abs((c.x0 + c.x1) / 2 - self.cur_centre) <= X_TOLERANCE
         ]
         if len(currencies) > 1:
             raise self.error(f"{where}: two currencies on one line")
         currency = currencies[0].text if currencies else None
         text = [c for c in parts.text if c not in currencies]
         day: date | None = None
-        if (
-            text
-            and abs(text[0].x0 - self.date_x) <= _X_TOLERANCE
-            and _DATE_RE.match(text[0].text)
-        ):
+        if text and at(text[0], self.date_x) and _DATE_RE.match(text[0].text):
             day = _day(text[0].text)
             if day is None:
                 raise self.error(f"{where}: unreadable date")
             text = text[1:]
-        if any(c.x0 >= self.cur_centre - _X_TOLERANCE for c in text):
+        if any(c.x0 >= self.cur_centre - X_TOLERANCE for c in text):
             raise self.error(f"{where}: text in the currency column")
 
         if day is None and currency is not None:
@@ -291,7 +286,7 @@ class _Reader:
             if (
                 not text
                 or self.anchor_x is None
-                or abs(text[0].x0 - self.anchor_x) > _X_TOLERANCE
+                or abs(text[0].x0 - self.anchor_x) > X_TOLERANCE
             ):
                 raise self.error(f"{where}: unexpected line")
             if self.block is None:
@@ -460,10 +455,6 @@ class DBSHKDebitProvider(BaseProvider):
     supported_formats = [".pdf"]
     coverage_priority = ("statement",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         # The cover names no bank (its logo is an image), so page 2 is read.
@@ -496,7 +487,7 @@ class DBSHKDebitProvider(BaseProvider):
                     )
                 )
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = block_coverages(blocks, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
 
     def coverage(
@@ -507,6 +498,4 @@ class DBSHKDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the blocks it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return with_rows(self._coverages[file_path], transactions)
+        return self._kept_coverages(file_path, transactions)

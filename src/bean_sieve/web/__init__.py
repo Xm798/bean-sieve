@@ -27,6 +27,7 @@ from ..core.types import (
     MatchResult,
     ReconcileResult,
     Transaction,
+    diagnostics_by_kind,
 )
 
 HOST = "127.0.0.1"
@@ -118,29 +119,29 @@ def reconcile_request(body: dict[str, Any], config_path: Path | None) -> dict[st
 
 def describe_result(result: ReconcileResult) -> dict[str, Any]:
     mr = result.match_result
+    diagnostics = {
+        kind: [_match_diagnostic(d) for d in found]
+        for kind, found in diagnostics_by_kind(mr.match_diagnostics).items()
+    }
     return {
-        "summary": _summary(result),
+        "summary": _summary(result, diagnostics),
         "matched": [
             {**_transaction(txn), "ledger": _posting(posting)}
             for txn, posting in mr.matched
         ],
         "missing": [_transaction(txn) for txn in result.processed],
         "extra": [_posting(posting) for posting in mr.extra],
-        "ambiguous": [
-            _match_diagnostic(d) for d in mr.match_diagnostics if d.kind == "ambiguous"
-        ],
-        "other_account": [
-            _match_diagnostic(d)
-            for d in mr.match_diagnostics
-            if d.kind == "other_account"
-        ],
+        "ambiguous": diagnostics["ambiguous"],
+        "other_account": diagnostics["other_account"],
         "dropped": [_dropped(row) for row in result.dropped_rows],
         "unreported_providers": list(result.unreported_providers),
         "selection": _selection(result.coverage) if result.coverage else None,
     }
 
 
-def _summary(result: ReconcileResult) -> dict[str, Any]:
+def _summary(
+    result: ReconcileResult, diagnostics: dict[str, list[dict[str, Any]]]
+) -> dict[str, Any]:
     mr: MatchResult = result.match_result
     categorization = Counter(
         t.match_source.value if t.match_source else "unknown" for t in result.processed
@@ -150,8 +151,8 @@ def _summary(result: ReconcileResult) -> dict[str, Any]:
         "missing": len(mr.missing),
         "extra": len(mr.extra),
         "ignored_refund_pairs": len(mr.ignored_refund_pairs),
-        "ambiguous": sum(d.kind == "ambiguous" for d in mr.match_diagnostics),
-        "other_account": sum(d.kind == "other_account" for d in mr.match_diagnostics),
+        "ambiguous": len(diagnostics["ambiguous"]),
+        "other_account": len(diagnostics["other_account"]),
         "dropped": dict(Counter(row.reason.value for row in result.dropped_rows)),
         "categorization": dict(sorted(categorization.items())),
     }

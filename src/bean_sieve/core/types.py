@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from beancount.core.data import Directive, TxnPosting
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf, computed_field
@@ -179,6 +180,9 @@ class MetaDiagnostic(BaseModel):
     message: str
 
 
+MatchDiagnosticKind = Literal["ambiguous", "other_account"]
+
+
 class MatchDiagnostic(BaseModel):
     """A doubt about the ledger posting a statement row matched.
 
@@ -188,12 +192,24 @@ class MatchDiagnostic(BaseModel):
     transaction without a posting on the row's account, so the row matched a
     posting on another account."""
 
-    kind: Literal["ambiguous", "other_account"] = "ambiguous"
+    kind: MatchDiagnosticKind = "ambiguous"
     file: str
     line: int
     chosen_account: str
     alternatives: int
     message: str
+
+
+def diagnostics_by_kind(
+    diagnostics: Iterable[MatchDiagnostic],
+) -> dict[MatchDiagnosticKind, list[MatchDiagnostic]]:
+    """Group ``diagnostics`` by kind in their given order; every kind is a key."""
+    grouped: dict[MatchDiagnosticKind, list[MatchDiagnostic]] = {
+        kind: [] for kind in get_args(MatchDiagnosticKind)
+    }
+    for diagnostic in diagnostics:
+        grouped[diagnostic.kind].append(diagnostic)
+    return grouped
 
 
 class MatchResult(BaseModel):

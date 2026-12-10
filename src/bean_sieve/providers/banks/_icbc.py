@@ -134,6 +134,14 @@ def history_cells(page: dict[str, Any]) -> list[HistoryCell]:
     return [cell for cell in cells if cell.text]
 
 
+def rotated_cells(page: dict[str, Any]) -> list[HistoryCell]:
+    """Cells of the page's rotated table, sorted by x for history_table()."""
+    return sorted(
+        (cell for cell in history_cells(page) if cell.direction == ROTATED_DIR),
+        key=lambda cell: cell.x0,
+    )
+
+
 def _cell(
     chars: list[dict[str, Any]], size: float, direction: tuple[float, float]
 ) -> HistoryCell:

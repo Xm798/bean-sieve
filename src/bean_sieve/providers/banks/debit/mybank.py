@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -91,10 +90,6 @@ class MYBankDebitProvider(BaseProvider):
     per_card_statement = True  # Each export covers one account
     coverage_priority = ("export",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, Coverage] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         # Alipay and WeChat exports may name 网商银行 in a counterparty cell, so
@@ -102,7 +97,7 @@ class MYBankDebitProvider(BaseProvider):
         return sheet_head_contains(file_path, (_TITLE, "明细区间"), nrows=10)
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        self._coverages.pop(file_path, None)
+        self._forget_coverages(file_path)
         sheet = load_openpyxl_workbook(file_path).worksheets[0]
         rows: list[list[object]] = [
             list(row) for row in sheet.iter_rows(values_only=True)
@@ -207,13 +202,18 @@ class MYBankDebitProvider(BaseProvider):
         transactions.reverse()
         period = (start.date(), last_day)
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = Coverage(
-            card_last4,
-            *period,
-            source="export",
-            clip=True,
-            start_at=start,
-            end_at=end,
+        self._keep_coverages(
+            file_path,
+            [
+                Coverage(
+                    card_last4,
+                    *period,
+                    source="export",
+                    clip=True,
+                    start_at=start,
+                    end_at=end,
+                )
+            ],
         )
         return transactions
 
@@ -228,9 +228,7 @@ class MYBankDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the range it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return [dataclasses.replace(self._coverages[file_path], rows=transactions)]
+        return self._kept_coverages(file_path, transactions, by_card=False)
 
     @staticmethod
     def _find_header(rows: list[list[object]], file_path: Path) -> int:

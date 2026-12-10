@@ -16,18 +16,18 @@ from ..._pdf import join_wrapped, pdf_layouts
 from ..._tabular import (
     currency_code,
     first_masked_card_last4,
+    grouped_decimal,
     join_description,
     to_decimal,
 )
 from ...base import BaseProvider
 from .._icbc import (
     HISTORY_RANGE_RE,
-    ROTATED_DIR,
     HistoryCell,
-    history_cells,
     history_table,
     icbc_detail_layout,
     read_icbc_detail,
+    rotated_cells,
 )
 
 _HISTORY_TITLE = "中国工商银行借记账户历史明细（电子版）"
@@ -116,12 +116,6 @@ class ICBCDebitProvider(BaseProvider):
         "counter_account": "对方账户",
     }
 
-    def __init__(self) -> None:
-        super().__init__()
-        # The card suffix and range each history PDF printed; coverage() needs
-        # them for a file whose rows were all dropped.
-        self._histories: dict[Path, tuple[str, tuple[date, date]]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() == ".pdf":
@@ -162,10 +156,7 @@ class ICBCDebitProvider(BaseProvider):
             return self.cycle_coverages(
                 transactions, source="export", clip=True, uncycled_span=True
             )
-        if file_path not in self._histories:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        card, period = self._histories[file_path]
-        return [Coverage(card, *period, rows=transactions, source="history", clip=True)]
+        return self._kept_coverages(file_path, transactions, by_card=False)
 
     def _parse_row(
         self,
@@ -243,13 +234,7 @@ class ICBCDebitProvider(BaseProvider):
                 f"Unrecognised ICBC debit history PDF {file_path}: {reason}"
             )
 
-        pages = [
-            sorted(
-                (cell for cell in history_cells(page) if cell.direction == ROTATED_DIR),
-                key=lambda cell: cell.x0,
-            )
-            for page in pdf_layouts(file_path)
-        ]
+        pages = [rotated_cells(page) for page in pdf_layouts(file_path)]
         if not pages:
             raise reject("no pages")
         headers = [
@@ -268,7 +253,9 @@ class ICBCDebitProvider(BaseProvider):
         card_last4 = card[-4:]
         _check_history(rows, period, reject)
 
-        self._histories[file_path] = (card_last4, period)
+        self._keep_coverages(
+            file_path, [Coverage(card_last4, *period, source="history", clip=True)]
+        )
         transactions = [
             self._history_transaction(row, card_last4, file_path, index)
             for index, row in enumerate(rows, start=1)
@@ -318,10 +305,6 @@ class _HistoryRow:
     counter_account: str
     channel: str
     sub_account: tuple[str, ...]
-
-
-def _decimal(text: str) -> Decimal:
-    return Decimal(text.replace(",", ""))
 
 
 def _page_header(
@@ -375,8 +358,8 @@ def _history_page(
     income = sum((-row.amount for row in rows if row.amount < 0), Decimal(0))
     checks = [
         ("本页交易笔数", int(footer["count"]), len(rows)),
-        ("本页支出算术合计", _decimal(footer["expense"]), expense),
-        ("本页收入算术合计", _decimal(footer["income"]), income),
+        ("本页支出算术合计", grouped_decimal(footer["expense"]), expense),
+        ("本页收入算术合计", grouped_decimal(footer["income"]), income),
         ("第 N 页", int(footer["page"]), number),
         ("共 M 页", int(footer["pages"]), page_count),
     ]
@@ -413,8 +396,8 @@ def _history_row(
         date=date.fromisoformat(stamp[0]),
         time=time.fromisoformat(stamp[1]),
         # The bank signs income "+"; Transaction.amount counts income negative.
-        amount=-_decimal(amount),
-        balance=_decimal(balance),
+        amount=-grouped_decimal(amount),
+        balance=grouped_decimal(balance),
         currency=currency,
         summary=cell("summary"),
         counterparty=cell("counterparty"),

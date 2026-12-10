@@ -77,44 +77,44 @@ class ZABankProvider(BaseProvider):
         return _TITLE in header and any(kw in header for kw in cls.content_keywords)
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        doc = open_pdf(file_path)
-        statement_period = self._extract_statement_period(doc)
-        transactions: list[Transaction] = []
-        row_counter = 0
-        last_currency: str | None = None
+        with open_pdf(file_path) as doc:
+            statement_period = self._extract_statement_period(doc)
+            transactions: list[Transaction] = []
+            row_counter = 0
+            last_currency: str | None = None
 
-        for page_num in range(doc.page_count):
-            page = doc[page_num]
-            section_positions = self._find_section_positions(page)
+            for page_num in range(doc.page_count):
+                page = doc[page_num]
+                section_positions = self._find_section_positions(page)
 
-            # A section continued from the previous page has no marker on this page.
-            if last_currency:
-                section_positions.insert(0, (0.0, last_currency))
+                # A section continued from the previous page has no marker on this page.
+                if last_currency:
+                    section_positions.insert(0, (0.0, last_currency))
 
-            table_finder = page.find_tables()
-            if table_finder is None:
-                continue
-            for table in table_finder.tables:
-                table_y = table.bbox[1]
-
-                if page_num == 0 and self._is_summary_table(table):
+                table_finder = page.find_tables()
+                if table_finder is None:
                     continue
+                for table in table_finder.tables:
+                    table_y = table.bbox[1]
 
-                currency = self._get_currency_for_position(table_y, section_positions)
-                if not currency:
-                    continue
+                    if page_num == 0 and self._is_summary_table(table):
+                        continue
 
-                last_currency = currency
-
-                for row in table.extract():
-                    txn = self._parse_row(
-                        row, row_counter, currency, file_path, statement_period
+                    currency = self._get_currency_for_position(
+                        table_y, section_positions
                     )
-                    if txn:
-                        transactions.append(txn)
-                        row_counter += 1
+                    if not currency:
+                        continue
 
-        doc.close()
+                    last_currency = currency
+
+                    for row in table.extract():
+                        txn = self._parse_row(
+                            row, row_counter, currency, file_path, statement_period
+                        )
+                        if txn:
+                            transactions.append(txn)
+                            row_counter += 1
         return transactions
 
     def pre_reconcile(

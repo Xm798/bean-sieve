@@ -11,7 +11,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
+from ..._pdf import PdfCell, cell_lines, pdf_cells
 from ...base import BaseProvider
 from .._hk_deposit import (
     AmountColumns,
@@ -19,11 +19,11 @@ from .._hk_deposit import (
     BlockReader,
     Column,
     LineKind,
+    at,
     block_coverages,
     line_at,
     split_line,
     statement_period,
-    with_rows,
 )
 
 _BANK_NAME = "中國工商銀行（亞洲）有限公司"
@@ -57,8 +57,6 @@ _SUB_ACCOUNTS = {
 
 _HEADING_X = 59.5
 _DESCRIPTION_X = 114.0
-# Cells of one column start within this many points of each other.
-_X_TOLERANCE = 3.0
 # Every sample is two statement pages; a longer statement has not been seen.
 _MAX_PAGES = 2
 
@@ -83,10 +81,6 @@ class _State(Enum):
 
 def _texts(line: list[PdfCell]) -> list[str]:
     return [cell.text for cell in line]
-
-
-def _near(cell: PdfCell, x: float) -> bool:
-    return abs(cell.x0 - x) <= _X_TOLERANCE
 
 
 def _name(block: Block) -> str:
@@ -239,7 +233,7 @@ class _Reader:
             raise self.error(f"page {self.page_number}: second integrated account")
         elif texts and texts[0] == _TOTALS:
             self.totals_line(line)
-        elif len(line) == 1 and _near(line[0], _HEADING_X):
+        elif len(line) == 1 and at(line[0], _HEADING_X):
             self.heading(line[0].text)
         else:
             self.table_line(line)
@@ -274,7 +268,7 @@ class _Reader:
         if (
             len(text) == 1
             and not parts.amounts
-            and _near(text[0], _DESCRIPTION_X)
+            and at(text[0], _DESCRIPTION_X)
             and (match := _REFERENCE_RE.match(text[0].text))
         ):
             if self.prev_kind != LineKind.ROW.value:
@@ -299,7 +293,7 @@ class _Reader:
         if (
             len(text) < 3
             or not _CURRENCY_RE.match(currency.text)
-            or not _near(currency, self.currency_x)
+            or not at(currency, self.currency_x)
         ):
             raise self.error(
                 f"page {self.page_number}: {_name(block)}: line of {day} needs a"
@@ -437,19 +431,10 @@ class ICBCAsiaDebitProvider(BaseProvider):
     supported_formats = [".pdf"]
     coverage_priority = ("statement",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return all(
-            marker in text for marker in (_BANK_NAME, _SUMMARY_TITLE, _DATE_LABEL)
-        )
+        markers = (_BANK_NAME, _SUMMARY_TITLE, _DATE_LABEL)
+        return cls._first_page_with(file_path, markers) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
         blocks, statement_date = _read_blocks(file_path)
@@ -477,7 +462,7 @@ class ICBCAsiaDebitProvider(BaseProvider):
                     )
                 )
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = block_coverages(blocks, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
 
     def coverage(
@@ -488,6 +473,4 @@ class ICBCAsiaDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the blocks it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return with_rows(self._coverages[file_path], transactions)
+        return self._kept_coverages(file_path, transactions)

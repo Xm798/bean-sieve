@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,8 +20,9 @@ from ..._pdf import (
     join_wrapped,
     pdf_cells,
     pdf_runs,
+    run_lines,
 )
-from ..._tabular import join_description
+from ..._tabular import grouped_decimal, join_description
 from ...base import BaseProvider
 
 _EXPORT_TITLE = "东亚中国个人交易明细"
@@ -45,10 +45,6 @@ def _period(first: str, last: str) -> tuple[date, date] | None:
     if start is None or end is None or start > end:
         return None
     return start, end
-
-
-def _amount(text: str) -> Decimal:
-    return Decimal(text.replace(",", ""))
 
 
 def _rejecter(layout: str, file_path: Path) -> _Reject:
@@ -187,13 +183,9 @@ class BEAChinaDebitProvider(BaseProvider):
     refund_by_description = True
     REFUND_DESCRIPTION_RE = re.compile(r"^冲正")
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, Coverage] = {}
-
     def parse(self, file_path: Path) -> list[Transaction]:
         """Read the rows oldest first, after checking the layout and balances."""
-        self._coverages.pop(file_path, None)
+        self._forget_coverages(file_path)
         text = first_page_text(file_path)
         titles = [title for title in self.content_keywords if title in text]
         if len(titles) != 1:
@@ -213,9 +205,7 @@ class BEAChinaDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the coverage it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return [dataclasses.replace(self._coverages[file_path], rows=transactions)]
+        return self._kept_coverages(file_path, transactions, by_card=False)
 
     def _parse_export(self, file_path: Path) -> list[Transaction]:
         reject = _rejecter("个人交易明细", file_path)
@@ -284,7 +274,7 @@ class BEAChinaDebitProvider(BaseProvider):
 
     def _parse_statement(self, file_path: Path) -> list[Transaction]:
         reject = _rejecter("个人账户综合月结单", file_path)
-        pages = [_baseline_lines(runs) for runs in pdf_runs(file_path)]
+        pages = [run_lines(runs, _BASELINE_TOLERANCE) for runs in pdf_runs(file_path)]
         periods = [
             match
             for line in pages[0]
@@ -334,7 +324,7 @@ class BEAChinaDebitProvider(BaseProvider):
             for index, row in enumerate(rows, start=1)
         ]
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = coverage
+        self._keep_coverages(file_path, [coverage])
         return transactions
 
 
@@ -433,7 +423,7 @@ def _check_export_rows(
         amount_text = row.text("amount")
         if not _SIGNED_RE.match(amount_text):
             raise reject(f"{position} has an unreadable 交易金额 {amount_text!r}")
-        signed = _amount(amount_text)
+        signed = grouped_decimal(amount_text)
         if not signed:
             raise reject(f"{position} moves 0.00")
         balance_text = row.text("balance")
@@ -452,7 +442,7 @@ def _check_export_rows(
                     date=row_date,
                     # Expenses are positive; the export signs inflows "+".
                     amount=-signed,
-                    balance=_amount(balance_text),
+                    balance=grouped_decimal(balance_text),
                     description=join_description(kind, summary),
                     payee=row.text("counterparty") or None,
                     summary=summary,
@@ -464,16 +454,6 @@ def _check_export_rows(
         if newer.balance != older.balance - newer.amount:
             raise reject(f"balance of {position} does not follow from the row below")
     return [row for _, row in printed]
-
-
-def _baseline_lines(runs: list[PdfRun]) -> list[list[PdfRun]]:
-    """Group a page's runs into printed lines by baseline, each read left to right."""
-    lines: list[list[PdfRun]] = []
-    for run in sorted(runs, key=lambda r: (r.baseline, r.x0)):
-        if not lines or run.baseline - lines[-1][0].baseline > _BASELINE_TOLERANCE:
-            lines.append([])
-        lines[-1].append(run)
-    return [sorted(line, key=lambda r: r.x0) for line in lines]
 
 
 def _line_text(line: list[PdfRun]) -> str:
@@ -580,11 +560,11 @@ def _check_statement_rows(
                 raise reject(
                     f"{position} has an unreadable {_BAND_LABEL[name]} {text[name]!r}"
                 )
-        deposit = _amount(text["deposit"])
-        withdrawal = _amount(text["withdrawal"])
+        deposit = grouped_decimal(text["deposit"])
+        withdrawal = grouped_decimal(text["withdrawal"])
         if bool(deposit) == bool(withdrawal):
             raise reject(f"{position} needs exactly one of 存入 and 支出")
-        balance = _amount(text["balance"])
+        balance = grouped_decimal(text["balance"])
         if previous_balance is not None and balance != (
             previous_balance + deposit - withdrawal
         ):

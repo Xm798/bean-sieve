@@ -13,7 +13,7 @@ from ....core.coverage import Coverage
 from ....core.metadata_keys import REFERENCE
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
+from ..._pdf import PdfCell, cell_lines, pdf_cells
 from ...base import BaseProvider
 
 # N26 Bank's own BIC, printed after the holder's IBAN in every footer. A
@@ -402,21 +402,12 @@ class N26Provider(BaseProvider):
     per_card_statement = True
     coverage_priority = ("statement", "preliminary")
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._statements: dict[Path, _Statement] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         # The text runs footer first and the title last, often past the
         # leading characters content_keywords would search.
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return all(m in text for m in _MARKERS) and any(
-            m in text for m in _TITLE_MARKERS
-        )
+        text = cls._first_page_with(file_path, _MARKERS)
+        return text is not None and any(m in text for m in _TITLE_MARKERS)
 
     def parse(self, file_path: Path) -> list[Transaction]:
         statement = _Reader(file_path).read()
@@ -443,7 +434,17 @@ class N26Provider(BaseProvider):
             for index, row in enumerate(statement.rows, 1)
         ]
         self.assign_statement_periods(transactions, statement.period)
-        self._statements[file_path] = statement
+        self._keep_coverages(
+            file_path,
+            [
+                Coverage(
+                    statement.suffix,
+                    *statement.period,
+                    source="statement" if statement.final else "preliminary",
+                    clip=not statement.final,
+                )
+            ],
+        )
         return transactions
 
     def coverage(
@@ -458,15 +459,4 @@ class N26Provider(BaseProvider):
         Requires parse() of file_path on this provider: reads the statement
         it kept.
         """
-        if file_path not in self._statements:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        statement = self._statements[file_path]
-        return [
-            Coverage(
-                statement.suffix,
-                *statement.period,
-                rows=[t for t in transactions if t.card_last4 == statement.suffix],
-                source="statement" if statement.final else "preliminary",
-                clip=not statement.final,
-            )
-        ]
+        return self._kept_coverages(file_path, transactions)

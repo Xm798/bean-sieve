@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -90,7 +89,9 @@ class _Row:
 class _Checked:
     position: str
     date: date
-    amount_text: str
+    amount: Decimal
+    balance: Decimal
+    # As printed, for the metadata.
     balance_text: str
     summary: str
     remark: str
@@ -124,17 +125,13 @@ class WeBankDebitProvider(BaseProvider):
     per_card_statement = True  # Each export covers one account
     coverage_priority = ("export",)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, Coverage] = {}
-
     def parse(self, file_path: Path) -> list[Transaction]:
         """Read the rows oldest first, after checking every page and row.
 
         A 0.00 row yields no transaction; the period is the printed range
         either way.
         """
-        self._coverages.pop(file_path, None)
+        self._forget_coverages(file_path)
 
         def reject(reason: str) -> ValueError:
             return ValueError(
@@ -160,7 +157,7 @@ class WeBankDebitProvider(BaseProvider):
             Transaction(
                 date=row.date,
                 # 交易金额 prints inflows unsigned; income is negative here.
-                amount=-Decimal(row.amount_text),
+                amount=-row.amount,
                 currency="CNY",
                 description=join_description(row.summary, row.remark),
                 payee=row.counterparty or None,
@@ -181,13 +178,13 @@ class WeBankDebitProvider(BaseProvider):
                 },
             )
             for index, row in enumerate(checked, start=1)
-            if Decimal(row.amount_text)
+            if row.amount
         ]
         transactions.reverse()
         period = (header.start, header.end)
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = Coverage(
-            card_last4, *period, source="export", clip=True
+        self._keep_coverages(
+            file_path, [Coverage(card_last4, *period, source="export", clip=True)]
         )
         return transactions
 
@@ -199,9 +196,7 @@ class WeBankDebitProvider(BaseProvider):
         Requires parse() of file_path on this provider: reads the range it
         kept.
         """
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return [dataclasses.replace(self._coverages[file_path], rows=transactions)]
+        return self._kept_coverages(file_path, transactions, by_card=False)
 
 
 def _read_page(
@@ -331,8 +326,9 @@ def _check_rows(rows: list[_Row], header: _Header, reject: _Reject) -> list[_Che
             row_date = date(int(printed[:4]), int(printed[4:6]), int(printed[6:]))
         except ValueError:
             raise reject(f"{position} has an unreadable 交易日期") from None
-        amount_text = _single(row, "amount", _AMOUNT_RE, position, reject)
+        amount = Decimal(_single(row, "amount", _AMOUNT_RE, position, reject))
         balance_text = _single(row, "balance", _BALANCE_RE, position, reject)
+        balance = Decimal(balance_text)
         summary = row.text("summary")
         if not summary:
             raise reject(f"{position} has no 摘要")
@@ -347,9 +343,7 @@ def _check_rows(rows: list[_Row], header: _Header, reject: _Reject) -> list[_Che
                 raise reject(f"{position} is newer than the row above it")
             # The row above is the next booking, which also orders rows of
             # one date.
-            if Decimal(newer.balance_text) != Decimal(balance_text) + Decimal(
-                newer.amount_text
-            ):
+            if newer.balance != balance + newer.amount:
                 raise reject(
                     f"balance of {newer.position} does not follow from {position}"
                 )
@@ -357,7 +351,8 @@ def _check_rows(rows: list[_Row], header: _Header, reject: _Reject) -> list[_Che
             _Checked(
                 position=position,
                 date=row_date,
-                amount_text=amount_text,
+                amount=amount,
+                balance=balance,
                 balance_text=balance_text,
                 summary=summary,
                 remark=row.text("remark"),

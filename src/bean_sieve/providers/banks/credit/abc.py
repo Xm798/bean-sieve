@@ -20,6 +20,7 @@ from ....core.coverage import Coverage
 from ....core.types import ReconcileContext, ReconcileResult, Transaction
 from ... import register_provider
 from ..._pdf import pdf_lines
+from ..._tabular import grouped_decimal
 from ...base import BaseProvider
 
 logger = logging.getLogger(__name__)
@@ -803,7 +804,8 @@ def _closing_balance(
 def _amount_after(cells: list[str], label: str) -> Decimal | None:
     following = dropwhile(lambda cell: not cell.startswith(label), cells)
     return next(
-        (_decimal(cell) for cell in following if _SUMMARY_AMOUNT_RE.match(cell)), None
+        (grouped_decimal(cell) for cell in following if _SUMMARY_AMOUNT_RE.match(cell)),
+        None,
     )
 
 
@@ -818,12 +820,8 @@ def _marked_amount_after(cells: list[str], label: str) -> tuple[Decimal | None, 
         if marker := _CURRENCY_RE.search(cell):
             currency = marker.group(1)
         if _SUMMARY_AMOUNT_RE.match(cell):
-            return _decimal(cell), currency
+            return grouped_decimal(cell), currency
     return None, "CNY"
-
-
-def _decimal(cell: str) -> Decimal:
-    return Decimal(cell.replace(",", ""))
 
 
 def _read_formula(
@@ -864,5 +862,5 @@ def _read_formula(
 def _formula_value(formula: list[tuple[str, str]], label: str) -> Decimal | None:
     for name, value in formula:
         if name.startswith(label) and _SUMMARY_AMOUNT_RE.match(value):
-            return _decimal(value)
+            return grouped_decimal(value)
     return None

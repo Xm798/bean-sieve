@@ -11,25 +11,27 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, first_page_text, is_size, pdf_cells
+from ..._pdf import PdfCell, cell_lines, is_size, pdf_cells
 from ..._tabular import (
     ENGLISH_MONTH_NAMES,
     ENGLISH_MONTHS,
+    grouped_decimal,
     header_columns,
     read_csv_rows,
 )
 from ...base import BaseProvider
 from .._hk_deposit import (
     AMOUNT_RE,
+    X_TOLERANCE,
     AmountColumns,
     Block,
     BlockReader,
     Column,
+    at,
     block_coverages,
     line_at,
     split_line,
     statement_period,
-    with_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,8 +76,6 @@ _DEPOSITS_GROUP = " - Deposits"
 _TIER = "HSBC Premier"
 
 _HEADING_SIZE = 7.68
-# Cells of one column start within this many points of their header.
-_X_TOLERANCE = 3.0
 
 _STATEMENT_DATE_RE = re.compile(
     rf"^(\d{{1,2}}) ({'|'.join(ENGLISH_MONTH_NAMES)}) (\d{{4}})$"
@@ -87,10 +87,6 @@ _RATE_RE = re.compile(r"^\d+\.\d{6}$")
 
 def _texts(line: list[PdfCell]) -> list[str]:
     return [cell.text for cell in line]
-
-
-def _amount(text: str) -> Decimal:
-    return Decimal(text.replace(",", ""))
 
 
 class _Reader:
@@ -264,18 +260,18 @@ class _Reader:
                     f"overdrawn balance in the {_SUMMARY_TITLE} at {self.where(line)}"
                 )
             if columns.column(cell) is Column.BALANCE and balance is None:
-                balance = _amount(cell.text)
+                balance = grouped_decimal(cell.text)
             elif AMOUNT_RE.fullmatch(cell.text) and cell.x1 > equivalent_x:
                 continue
             elif (
                 _CURRENCY_RE.match(cell.text)
-                and abs(cell.x0 - currency_x) <= _X_TOLERANCE
+                and at(cell, currency_x)
                 and currency is None
             ):
                 currency = cell.text
-            elif cell.x0 < account_x - _X_TOLERANCE:
+            elif cell.x0 < account_x - X_TOLERANCE:
                 product.append(cell.text)
-            elif cell.x0 < currency_x - _X_TOLERANCE:
+            elif cell.x0 < currency_x - X_TOLERANCE:
                 continue  # the account number
             else:
                 raise self.error(
@@ -357,14 +353,14 @@ class _Reader:
             "CCY" in self.header_x
             and text
             and _CURRENCY_RE.match(text[0].text)
-            and abs(text[0].x0 - self.header_x["CCY"]) <= _X_TOLERANCE
+            and at(text[0], self.header_x["CCY"])
         ):
             currency = text.pop(0).text
         day: date | None = None
         if (
             text
             and (match := _ROW_DATE_RE.match(text[0].text))
-            and abs(text[0].x0 - self.header_x["Date"]) <= _X_TOLERANCE
+            and at(text[0], self.header_x["Date"])
         ):
             text.pop(0)
             try:
@@ -373,7 +369,7 @@ class _Reader:
                 )
             except ValueError as err:
                 raise self.error(f"{err} at {where}") from err
-        description_x = self.header_x["Transaction Details"] - _X_TOLERANCE
+        description_x = self.header_x["Transaction Details"] - X_TOLERANCE
         if any(cell.x0 < description_x for cell in text):
             raise self.error(f"unexpected line at {where}")
         if currency is not None:
@@ -486,19 +482,11 @@ class HSBCHKDebitProvider(BaseProvider):
         "Balance currency",
     )
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._coverages: dict[Path, list[Coverage]] = {}
-
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() != ".pdf":
             return super()._match_content(file_path)
-        try:
-            text = first_page_text(file_path)
-        except Exception:
-            return False
-        return all(marker in text for marker in _PDF_MARKERS)
+        return cls._first_page_with(file_path, _PDF_MARKERS) is not None
 
     def coverage(
         self, file_path: Path, transactions: list[Transaction]
@@ -510,9 +498,7 @@ class HSBCHKDebitProvider(BaseProvider):
         """
         if file_path.suffix.lower() != ".pdf":
             return []
-        if file_path not in self._coverages:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        return with_rows(self._coverages[file_path], transactions)
+        return self._kept_coverages(file_path, transactions)
 
     def parse(self, file_path: Path) -> list[Transaction]:
         if file_path.suffix.lower() == ".pdf":
@@ -561,7 +547,7 @@ class HSBCHKDebitProvider(BaseProvider):
         # Blocks are printed one after the other, each oldest first.
         transactions.sort(key=lambda t: t.date)
         self.assign_statement_periods(transactions, period)
-        self._coverages[file_path] = block_coverages(blocks, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
 
     def _parse_row(

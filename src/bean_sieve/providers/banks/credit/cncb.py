@@ -14,7 +14,7 @@ import xlrd
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfRun, pdf_runs
+from ..._pdf import PdfRun, pdf_runs, run_lines
 from ..._tabular import (
     amount_cell_str,
     currency_code,
@@ -91,17 +91,14 @@ def _print_lines(runs: list[PdfRun]) -> list[list[PdfRun]]:
     Each font size is grouped on its own: a holder line sits 0.7pt below the
     smaller currency sub-heading.
     """
-    by_size: dict[float, list[list[PdfRun]]] = {}
+    by_size: dict[float, list[PdfRun]] = {}
     for run in sorted(runs, key=lambda r: (r.baseline, r.x0)):
-        lines = by_size.setdefault(round(run.size, 2), [])
-        if not lines or run.baseline - lines[-1][0].baseline > _LINE_TOLERANCE:
-            lines.append([])
-        lines[-1].append(run)
+        by_size.setdefault(round(run.size, 2), []).append(run)
     return sorted(
         (
-            sorted(line, key=lambda r: r.x0)
-            for lines in by_size.values()
-            for line in lines
+            line
+            for sized in by_size.values()
+            for line in run_lines(sized, _LINE_TOLERANCE)
         ),
         key=lambda line: (line[0].baseline, line[0].x0),
     )
@@ -179,11 +176,7 @@ class CNCBCreditProvider(BaseProvider):
     def _match_content(cls, file_path: Path) -> bool:
         if file_path.suffix.lower() == ".pdf":
             # The first page names no bank as text: the logo is an image.
-            try:
-                text = cls._read_pdf_first_page(file_path)
-            except Exception:
-                return False
-            return all(marker in text for marker in _PDF_MARKERS)
+            return cls._first_page_with(file_path, _PDF_MARKERS) is not None
         return sheet_head_contains(file_path, cls.EXPECTED_HEADERS, nrows=10)
 
     def coverage(

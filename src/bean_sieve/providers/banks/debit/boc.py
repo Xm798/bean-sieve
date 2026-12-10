@@ -18,6 +18,7 @@ from ..._pdf import PdfCell, cell_lines, join_wrapped, pdf_cells
 from ..._tabular import (
     currency_code,
     find_header_line,
+    grouped_decimal,
     join_description,
     read_text_lines,
     to_decimal,
@@ -127,12 +128,6 @@ class BOCDebitProvider(BaseProvider):
     # BOC spells the yuan out in full.
     CURRENCY_ALIASES: dict[str, str] = {"人民币元": "CNY"}
 
-    def __init__(self) -> None:
-        super().__init__()
-        # The range each PDF printed; coverage() needs it for a file whose
-        # rows were all dropped.
-        self._histories: dict[Path, tuple[date, date]] = {}
-
     @classmethod
     def _match_filename(cls, file_path: Path) -> bool:
         # The bank's name in a file name also fits boc_credit's statement, so
@@ -199,10 +194,7 @@ class BOCDebitProvider(BaseProvider):
             return self.cycle_coverages(
                 transactions, source="export", clip=True, uncycled_span=True
             )
-        if file_path not in self._histories:
-            raise RuntimeError(f"coverage() of {file_path} before parse()")
-        period = self._histories[file_path]
-        return [Coverage("", *period, rows=transactions, source="history", clip=True)]
+        return self._kept_coverages(file_path, transactions, by_card=False)
 
     def _locate_columns(self, header: list[str]) -> dict[str, int] | None:
         """Map each field to its column index; None when a column is missing."""
@@ -318,7 +310,9 @@ class BOCDebitProvider(BaseProvider):
             ) from err
         _check_pdf_rows(rows, (start, end), reject)
 
-        self._histories[file_path] = (start, end)
+        self._keep_coverages(
+            file_path, [Coverage("", start, end, source="history", clip=True)]
+        )
         transactions = [
             txn
             for index, row in enumerate(rows, start=1)
@@ -371,10 +365,6 @@ class _PdfRow:
             "channel": "-" if cells["channel"] == "其他" else cells["channel"],
             "remarks": cells["remarks"],
         }
-
-
-def _decimal(text: str) -> Decimal:
-    return Decimal(text.replace(",", ""))
 
 
 def _pdf_page(
@@ -433,8 +423,8 @@ def _pdf_page(
     credit = sum((row.amount for row in rows if row.amount > 0), Decimal(0))
     checks = [
         ("行数", int(header["count"][0]), len(rows)),
-        ("借方发生数", _decimal(header["debit"][0]), debit),
-        ("贷方发生数", _decimal(header["credit"][0]), credit),
+        ("借方发生数", grouped_decimal(header["debit"][0]), debit),
+        ("贷方发生数", grouped_decimal(header["credit"][0]), credit),
     ]
     for name, printed, actual in checks:
         if printed != actual:
@@ -499,8 +489,8 @@ def _pdf_row(cells: dict[str, str], page: int, fail: _Reject) -> _PdfRow:
         page=page,
         date=row_date,
         time=row_time,
-        amount=_decimal(cells["amount"]),
-        balance=_decimal(cells["balance"]),
+        amount=grouped_decimal(cells["amount"]),
+        balance=grouped_decimal(cells["balance"]),
         cells=cells,
     )
 
