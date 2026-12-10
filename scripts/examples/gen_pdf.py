@@ -1734,6 +1734,154 @@ def cncbi_debit(out_dir: Path) -> None:
     pdf.save(out_dir / "CNCBI_2030-08_statement.pdf")
 
 
+@generator("ccbasia_credit")
+def ccbasia_credit(out_dir: Path) -> None:
+    # Latin cells use helv: china-t draws every glyph one em wide, so the
+    # fixed-width New Activity cell would run into the reference column.
+    # Each cell is one insert_text call, so it stays one span.
+    card = "0000 0000 0000 0386"
+    product = "TRAVO World Mastercard"
+    bank_notice = "Please read the CCB (Asia) Credit Card cardmember agreement before using the card."  # fmt: skip
+    rows = [
+        (
+            "Mar 03,2030",
+            "Mar 05,2030",
+            "MERCHANT-A",
+            "CITY-X",
+            "CN",
+            "HKD 73.84",
+            "CNY 64.09",
+            "1.1521",
+        ),  # fmt: skip
+        (
+            "Mar 08,2030",
+            "Mar 09,2030",
+            "SHOP B",
+            "City-Y",
+            "CN",
+            "HKD 2,317.46",
+            "CNY 2,011.51",
+            "1.1521",
+        ),  # fmt: skip
+        (
+            "Mar 11,2030",
+            "Mar 12,2030",
+            "REBATE-C",
+            "CASHBACK",
+            "HK",
+            "HKD 12.67 CR",
+            "CNY 11.03 CR",
+            "1.1487",
+        ),  # fmt: skip
+    ]
+    summary_values = ["0.00", "12.67", "2,391.30", "0.00", "0.00", "2,378.63", "2,378.63"]  # fmt: skip
+    summary_centres = [87.0, 164.5, 244.5, 321.0, 395.0, 468.5, 532.0]
+    pdf = PdfPage(font_size=7, fontname="china-t")
+
+    def put(x: float, top: float, text: str, size: float = 7) -> None:
+        font = "helv" if text.isascii() else "china-t"
+        pdf.put(x, top + size, text, size, font)
+
+    def centred(centre: float, top: float, text: str) -> None:
+        put(centre - fitz.get_text_length(text, "helv", 7) / 2, top, text)
+
+    def marker(number: int) -> None:
+        put(517.8, 12.6, f"Page  {number}  of  3")
+
+    def activity_header(top: float) -> None:
+        for x, text in [(67.4, "Trans Date"), (125.3, "Post Date"), (253.7, "New Activity"), (406.7, "Reference No."), (500.5, "Amount(HKD)")]:  # fmt: skip
+            put(x, top, text)
+        for x, text in [(71.5, "交易日期"), (128.5, "過賬日期"), (257.5, "本月之賬項"), (416.5, "參考編號"), (503.5, "金額（港幣）")]:  # fmt: skip
+            put(x, top + 9.3, text)
+
+    def summary_title(top: float) -> None:
+        put(57, top, f"Transaction Summary 交易摘要   {card}", 8)
+        put(217, top + 18.6, "Purchase/ Other")
+        put(504, top + 18.6, "BALANCE  TO BE")
+        for x, text in [(58.5, "Previous Balance"), (137.8, "Payment/Credit"), (297.4, "Cash Advance"), (367.4, "Finance Charges"), (446.8, "New Balance")]:  # fmt: skip
+            put(x, top + 23.3, text)
+        for x, text in [(123, "-"), (201.9, "+"), (230.7, "Charges"), (281.9, "+"), (354.9, "+"), (429.9, "="), (523.5, "PAID")]:  # fmt: skip
+            put(x, top + 27.9, text)
+        for x, text in [(62.5, "上次月結單結欠"), (138.5, "已繳付款額/進賬"), (307, "現金透支"), (381, "財務費用"), (454.5, "本月結餘")]:  # fmt: skip
+            put(x, top + 32.6, text)
+        put(222, top + 37.3, "消費/其他費用")
+        put(518, top + 37.3, "應付結欠")
+
+    lines: list[list[tuple[float, str]]] = []
+    for reference, (trans, post, merchant, city, country, amount, fx, rate) in enumerate(rows, start=1):  # fmt: skip
+        lines.append([(63, trans), (120, post), (176, f"{merchant:<25}{city:<13}{country}"), (384, str(reference) * 23), (487, amount)])  # fmt: skip
+        lines.append([(176, "FOREIGN CURRENCY AMOUNT"), (384, fx)])
+        lines.append([(176, f"EXCHANGE RATE *(INCL. FEES): {rate}")])
+
+    marker(1)
+    put(494.0, 22.6, "000000000000000000")
+    put(327.0, 79.0, "PPS Merchant Code 繳費靈編號")
+    put(57.0, 84.5, "Credit Card Statement 信用卡月結單", 8)
+    put(327.0, 109.6, "Statement Date 月結單截數日：Mar 17,2030")
+    put(66.0, 126.3, "CARDHOLDER A")
+    put(66.0, 136.3, "ADDRESS LINE 1")
+    # The labels sit left of the bank's 325pt, as china-t draws them wider.
+    for top, label, value in [
+        (129.3, "Combined Credit Limit綜合信用額*：", "HKD 9,300.00"),
+        (140.3, "Available Credit Limit尚餘信用額：", "HKD 6,921.37"),
+        (151.3, "Total Outstanding Balance總結欠：", "HKD 2,378.63"),
+        (161.6, "", "RMB 0.00"),
+        (181.3, "Overlimit Amount超額部份", "HKD 0.00"),
+    ]:
+        if label:
+            put(235.0, top, label)
+        put(452.0, top, value)
+    put(57.0, 244.3, "Please settle the HKD and RMB card accounts separately.")
+    put(57.0, 373.2, "Summary of Your Credit Card Account (s) 閣下之信用卡戶口總覽", 8)
+    for x, text in [(90.7, "Card Account"), (176.9, "Account"), (216.9, "Statement Balance"), (287.4, "Balance  to be paid"), (358.3, "Minimum Payment"), (432.3, "Autopay Amount"), (500.8, "Payment Due Date")]:  # fmt: skip
+        put(x, 389.3, text)
+    for x, text in [(95.5, "信用卡戶口"), (175.8, "Currency"), (230.0, "月結單結餘"), (304.5, "應付結欠"), (372.0, "最低還款額"), (439.5, "自動轉賬金額"), (514.0, "到期還款日")]:  # fmt: skip
+        put(x, 398.6, text)
+    put(176.5, 408.0, "戶口幣種")
+    put(62.0, 420.5, product)
+    for x, text in [(174.0, "HKD"), (217.0, "2,378.63"), (288.0, "2,378.63"), (359.0, "147.29"), (430.0, "0.00"), (501.0, "Apr 06,2030")]:  # fmt: skip
+        put(x, 425.1, text)
+    put(62.0, 429.8, card.replace(" ", "-"))
+    put(57.0, 456.2, "Summary of Your Consolidated Bonus Points 閣下之綜合積分總覽", 8)
+    for x, text in [(71.9, "Previous Balance"), (162.0, "Points Earned"), (240.6, "Points Redeemed"), (328.7, "Points Adjusted"), (404.3, "Total Points Available"), (494.9, "Points Expiry Date")]:  # fmt: skip
+        put(x, 472.3, text)
+    for x, text in [(65.0, "0"), (150.0, "230"), (235.0, "0"), (320.0, "0"), (405.0, "230"), (490.0, "Dec 31,2030")]:  # fmt: skip
+        put(x, 508.1, text)
+    put(62.0, 587.2, "Your Card Activities  閣下之信用卡進支記錄", 8)
+    put(379.0, 593.6, f"7-11(CMC){card} 000")
+    put(62.0, 618.6, f"{product}  {card}")
+    activity_header(636.0)
+    put(176.0, 660.3, f"{card} CARDHOLDER A")
+    # The page break falls inside the second row, as on the bank's statement.
+    for index, line in enumerate(lines[:4]):
+        for x, text in line:
+            put(x, 677.3 + 17.0 * index, text)
+
+    pdf.new_page()
+    marker(2)
+    activity_header(74.0)
+    for index, line in enumerate(lines[4:]):
+        for x, text in line:
+            put(x, 98.3 + 17.0 * index, text)
+    put(57.0, 200.9, "A 1% handling fee applies to HKD transactions processed outside Hong Kong.")  # fmt: skip
+    put(57.0, 210.2, "*Fees relating to foreign currency transaction are included in the amount.")  # fmt: skip
+    summary_title(732.2)
+
+    pdf.new_page()
+    marker(3)
+    summary_title(57.6)
+    for centre, value in zip(summary_centres, summary_values, strict=True):
+        centred(centre, 130.6, value)
+    put(57.0, 149.2, f"Fees & Charges, Finance Charges Summary 收費及費用、財務費用摘要   {card}", 7)  # fmt: skip
+    for x, text in [(123.7, "Transaction Type"), (189.7, "Balance Amount"), (256.3, "Fees & Charges"), (384.6, "Per Annum Rate"), (456.5, "APR Rate"), (503.6, "Program End Date")]:  # fmt: skip
+        put(x, 172.1, text)
+    for x, text in [(73.5, "Standard"), (195.4, "HKD 2,378.63"), (267.3, "HKD 0.00"), (333.3, "HKD 0.00"), (400.0, "13.47%"), (460.0, "22.22%"), (527.8, "N/A")]:  # fmt: skip
+        put(x, 204.1, text)
+    put(57.0, 256.2, "*** End of Statement***")
+    put(57.0, 284.1, bank_notice)
+    pdf.save(out_dir / "2030-03_ccbasia_credit_statement.pdf")
+
+
 # Left edge of each 微众银行 column's text; amounts and balances are
 # right-aligned at the x1 of their column.
 _WEBANK_X = {

@@ -159,6 +159,11 @@ providers:
     accounts:
       "1234": Liabilities:CreditCard:CNCBI
 
+  ccbasia_credit:
+    # 建银亚洲 信用卡月结单 PDF：键是卡号后四位
+    accounts:
+      "0386": Liabilities:CreditCard:CCBAsia
+
   cgb_credit:
     accounts:
       "1234": Liabilities:CreditCard:CGB:1234

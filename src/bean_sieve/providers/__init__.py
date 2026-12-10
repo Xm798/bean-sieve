@@ -143,6 +143,7 @@ from .banks.credit import (  # noqa: E402, F401
     psbc,
     spdb,
 )
+from .banks.credit import ccbasia as ccbasia_credit  # noqa: E402, F401
 from .banks.credit import cncbi as cncbi_credit  # noqa: E402, F401
 from .banks.credit import icbc as icbc_credit  # noqa: E402, F401
 from .banks.debit import abc as abc_debit  # noqa: E402, F401

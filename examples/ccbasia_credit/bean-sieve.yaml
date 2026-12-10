@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: HKD
+  date_tolerance: 1
+  flag: "!"
+
+providers:
+  ccbasia_credit:
+    # Keyed by the card's last four digits.
+    accounts:
+      "0386": Liabilities:CreditCard:CCBAsia
+
+rules:
+  - description: "MERCHANT-A"
+    target_payee: merchant-a
+    contra_account: Expenses:Shopping
+  - description: "REBATE-C"
+    contra_account: Income:Rebate:CCBAsia

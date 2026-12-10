@@ -1,0 +1,137 @@
+---
+title: 建银亚洲信用卡
+description: 解析中国建设银行（亚洲）信用卡的 PDF 月结单，与账本对账
+---
+
+## 账单下载方式
+
+<Steps>
+<Step>
+
+登录建银亚洲的网上银行或手机银行，在信用卡的电子月结单页面找到要对账的月份，下载 PDF 月结单。具体入口以银行说明为准。
+
+</Step>
+<Step>
+
+下载的 PDF 直接交给 Bean-Sieve，不必改名。文件名随意，识别只看文件内容，账单日也只从月结单上读取。
+
+</Step>
+</Steps>
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="ccbasia_credit" />
+
+识别分两步：PDF 第一页要同时出现 `Credit Card Statement 信用卡月結單`、`Statement Date 月結單截數日`、`Combined Credit Limit綜合信用額` 和 `閣下之信用卡進支記錄`；第一页不印银行名称（只有徽标图片），所以还要求全文某处出现 `CCB (Asia) Credit Card`。建银亚洲的存款账户月结单由 [建银亚洲](/docs/providers/ccbasia_debit) 解析，两者互不误认；扫描件没有文字层，不会被识别。
+
+目前只支持见过的一种版面：一张港币信用卡账户（产品为 `TRAVO World Mastercard`），一位持卡人。「閣下之信用卡進支記錄」表里每笔交易占三行：
+
+1. 交易日期（Trans Date）、过账日期（Post Date）、交易描述、23 位参考编号和港币金额；
+2. `FOREIGN CURRENCY AMOUNT` 和原币金额，如 `CNY 64.09`；
+3. `EXCHANGE RATE *(INCL. FEES):` 和汇率。
+
+解析规则：
+
+- 日期取交易日期，入账日取过账日期；
+- 金额带 `CR` 的是回赠、还款等入账，记为负数，其余是消费；币种为 `HKD`；
+- 交易描述是定宽字段：前 25 个字符为商户名，作为交易对方；接着 13 个字符为城市，最后 2 个字母为国家代码。描述是三者以空格相连；
+- 原币金额和币种写入 `original_amount` / `original_currency`，Bean-Sieve 据此也按原币金额匹配账本，并在对方科目上输出 `@@` 价格；
+- 卡号取后四位。
+
+交易表可以跨页，分页甚至落在一笔交易的三行之间；续页开头重复的表头会被跳过。
+
+月结单只印账单日（Statement Date），对账范围是上一个账单日的次日到本期账单日。上一个账单日从同时传入的上一期月结单里读：有上月同一天出账的那期就用它，银行调整过账单日时，用上月 1 日起、本期之前最近出账的那期；都没有时，取上月同一天。过账日期早于这个起点的交易会把对账范围的起点提前到该日。
+
+## 校验
+
+解析后核对月结单自己印的数字，对不上时报错，不输出结果：
+
+- 交易摘要（Transaction Summary）：上次月结单结欠 − 已缴付款额/进账 + 消费/其他费用 + 现金透支 + 财务费用 = 本月结余，且本月结余等于应付结欠、信用卡户口总览的月结单结余和首页的总结欠；
+- 所有消费行（不带 `CR`）的合计等于「消費/其他費用」，所有 `CR` 行的合计等于「已繳付款額/進賬」；
+- 每笔交易的交易日期不晚于过账日期，过账日期不晚于账单日；原币金额行与港币金额同时带或同时不带 `CR`；
+- 账户总览、交易表标题、持卡人行、交易摘要等处印的卡号一致；
+- 页码 `Page n of m` 连续，月结单以 `*** End of Statement***` 结束。
+
+以下情况同样报错并指出文件，不做猜测：现金透支或财务费用不为零、首页人民币总结欠不为零、户口总览列出不止一个卡户口、出现第二位持卡人（附属卡）、未见过的卡产品、交易表里出现认不出的行、月结单没有任何交易。报错信息不包含卡号和持卡人姓名。
+
+## 重复下载的月结单
+
+同一期月结单下载了两次、一起传入时，两份覆盖同一个账单周期，只采纳命令行里靠前的那份，另一份整份丢弃。终端输出的 Statement selection 会列出采纳和丢弃的文件。
+
+## 配置示例
+
+`accounts` 的键写卡号后四位：
+
+```yaml title="bean-sieve.yaml" config
+defaults:
+  currency: HKD
+
+providers:
+  ccbasia_credit:
+    accounts:
+      "0386": Liabilities:CreditCard:CCBAsia
+
+rules:
+  - description: "REBATE-C"
+    contra_account: Income:Rebate:CCBAsia
+```
+
+## 解析出的元数据字段
+
+| 字段 | 来源列 | 说明 |
+| :--- | :--- | :--- |
+| `card_last4` | 卡号 | 后四位 |
+| `reference` | Reference No. | 23 位参考编号 |
+| `country` | New Activity | 描述末尾的 2 位国家代码，如 `CN` |
+| `original_amount` | FOREIGN CURRENCY AMOUNT | 原币金额，不带符号 |
+| `original_currency` | FOREIGN CURRENCY AMOUNT | 原币币种，如 `CNY` |
+| `exchange_rate` | EXCHANGE RATE | 银行印的汇率（含手续费），原样保留 |
+
+默认全部输出。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.ccbasia_credit.output_metadata` 列出的字段会追加到全局列表上。
+
+## 已知限制
+
+- **不带原币金额行的交易暂不支持。** 目前见过的每笔交易都是外币消费，都带原币金额和汇率两行；本地港币消费、还款、手续费等只有一行的交易还没有样本，月结单里出现这样的交易时整份报错（`a transaction row without foreign-currency lines is not a layout this parser has seen`）。遇到这种报错时，欢迎提供一份脱敏样本。
+- 只支持见过的 `TRAVO World Mastercard` 单卡港币账户。其他卡产品、人民币卡户口、一份月结单里有多个卡户口或附属卡的版面都会报错。
+- 现金透支、财务费用、分期、退款、年费等交易没有样本；印有这些金额的月结单会报错。
+- 汇率四舍五入到 4 位小数，原币金额乘以汇率不一定等于港币金额，因此不用汇率做校验。
+- `CR` 行无法从版面区分是退款、回赠还是还款，因此不支持退款识别（`ignore_refund_pairs`）。
+- 不生成余额断言。
+
+## 输出样例
+
+仓库的 [`examples/ccbasia_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/ccbasia_credit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile 2030-03_ccbasia_credit_statement.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+月结单有三页，第二笔交易的原币金额行和汇率行落在第二页；交易摘要的标题和表头印在第二页底部，第三页重复一次并印出金额。账单日是 2030 年 3 月 17 日，对账范围是 2 月 18 日到 3 月 17 日。账本里已有的 3 月 8 日消费被匹配，不再输出；另外两笔输出为待录入分录，对方科目带原币金额和 `@@` 港币价格；账本里 3 月 14 日那笔在月结单里找不到，被列为 Extra。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+账单文件 `2030-03_ccbasia_credit_statement.pdf` 不是纯文本，这里不展开，可在 [`examples/ccbasia_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/ccbasia_credit) 下载。
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/ccbasia_credit/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/ccbasia_credit/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/ccbasia_credit/expected.bean</include>
+
+</Tab>
+
+</Tabs>

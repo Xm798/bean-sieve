@@ -374,6 +374,10 @@
           "description": "中信银行（国际）信用卡",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["reference", "country"] } } } }]
         },
+        "ccbasia_credit": {
+          "description": "建银亚洲信用卡",
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["reference", "country", "original_amount", "original_currency", "exchange_rate"] } } } }]
+        },
         "icbc_credit": {
           "description": "工商银行信用卡",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_type", "summary", "balance", "counterparty_name", "counterparty_account", "original_amount", "original_currency"] } } } }]
