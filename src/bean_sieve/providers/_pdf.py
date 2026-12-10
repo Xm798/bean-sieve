@@ -60,7 +60,12 @@ def pdf_lines(file_path: Path) -> list[list[str]]:
 
     Cells are taken top to bottom; a line never continues onto the next page.
     """
-    rows: list[list[tuple[float, float, str]]] = []
+    return [line for page in pdf_page_lines(file_path) for line in page]
+
+
+def pdf_page_lines(file_path: Path) -> list[list[list[str]]]:
+    """Return each page's printed lines, as ``pdf_lines`` reads them."""
+    pages: list[list[list[str]]] = []
     for layout in pdf_layouts(file_path):
         cells = sorted(
             cell
@@ -69,12 +74,15 @@ def pdf_lines(file_path: Path) -> list[list[str]]:
             for span in line["spans"]
             for cell in _span_cells(span)
         )
-        page_start = len(rows)
+        rows: list[list[tuple[float, float, str]]] = []
         for cell in cells:
-            if len(rows) == page_start or cell[0] - rows[-1][0][0] > _LINE_TOLERANCE:
+            if not rows or cell[0] - rows[-1][0][0] > _LINE_TOLERANCE:
                 rows.append([])
             rows[-1].append(cell)
-    return [[text for _, _, text in sorted(row, key=_cell_x)] for row in rows]
+        pages.append(
+            [[text for _, _, text in sorted(row, key=_cell_x)] for row in rows]
+        )
+    return pages
 
 
 def _span_cells(span: dict[str, Any]) -> list[tuple[float, float, str]]:

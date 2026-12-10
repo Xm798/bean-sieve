@@ -796,3 +796,138 @@ def cmbc_debit(out_dir: Path) -> None:
         put(22, 570, "打印渠道:手机银行")
         put(400, 580, f"第 {number} 页 / 共 {len(pages)} 页")
     pdf.save(out_dir / "cmbc_debit_203004.pdf")
+
+
+class _SoFiStatement:
+    """SoFi's Letter-size statement: one block of pages per account."""
+
+    FOOTER = "SoFi Checking and Savings accounts are offered through SoFi Bank, N.A., Member FDIC"  # fmt: skip
+    PERIOD = "Mar 1, 2030 - Mar 31, 2030"
+    ROW_STEP = 24.4
+
+    def __init__(self) -> None:
+        # Latin text in the CJK font runs wider than the bank's columns.
+        self.pdf = PdfPage(font_size=8, width=612, height=792, fontname="helv")
+        self.started = False
+
+    def right(self, x_end: float, y: float, text: str) -> None:
+        width = fitz.get_text_length(
+            text, fontname=self.pdf.fontname, fontsize=self.pdf.font_size
+        )
+        self.pdf.put(x_end - width, y, text)
+
+    def footer(self, page: int, pages: int) -> None:
+        self.pdf.put(20.9, 745, self.FOOTER, 6)
+        self.pdf.put(560, 745, f"Page {page} of {pages}", 6)
+
+    def rows(self, y: float, rows: list[tuple[str, ...]]) -> None:
+        put = self.pdf.put
+        for day, kind, description, amount, balance, txn_id in rows:
+            put(20.9, y, day)
+            put(105.9, y, kind)
+            put(218.9, y, description)
+            self.right(501.3, y, amount)
+            self.right(591.4, y, balance)
+            put(218.9, y + 9.5, f"Transaction ID: {txn_id}")
+            y += self.ROW_STEP
+
+    def block(
+        self,
+        title: str,
+        number: str,
+        summary: tuple[str, str, str, str, str],
+        rows: list[tuple[str, ...]],
+        first_page_rows: int = 7,
+    ) -> None:
+        """Rows newest first, as printed; ``summary`` is current balance,
+        monthly interest paid, APY, beginning balance and YTD interest."""
+        pdf, put = self.pdf, self.pdf.put
+        current, interest, apy, beginning, ytd = summary
+        pages = [rows[:first_page_rows]]
+        pages += [rows[i : i + 10] for i in range(first_page_rows, len(rows), 10)]
+        total = len(pages) + 1
+
+        if self.started:
+            pdf.new_page()
+        self.started = True
+        put(23.9, 38, "Primary Account Holder")
+        put(167.7, 38, "Address")
+        put(311.7, 38, "Account Number")
+        put(23.9, 52, "TEST USER")
+        put(167.7, 52, "1 Example St")
+        put(311.7, 52, number)
+        put(23.9, 66, "Member since Jan 5, 2030")
+        put(311.7, 66, "Monthly Statement Period")
+        put(167.7, 80, "Sampletown, CA 90000-0000")
+        put(311.7, 80, self.PERIOD)
+        put(23.9, 125, title, 12)
+        put(23.9, 148, "Current Balance")
+        put(167.7, 148, "Monthly Interest Paid")
+        put(311.7, 148, "Annual Percentage Yield Earned")
+        put(23.9, 166, current, 18)
+        put(167.7, 166, interest, 18)
+        put(311.7, 166, apy, 18)
+        put(23.9, 179, "as of Mar 31, 2030")
+        put(23.9, 200, "Beginning Balance")
+        put(167.7, 200, "Year-to-date Interest Paid")
+        put(23.9, 218, beginning, 18)
+        put(167.7, 218, ytd, 18)
+        put(23.9, 231, "as of Mar 1, 2030")
+        put(23.9, 269, "Current balances include the amount of interest paid.")
+        put(18.1, 307, "Transaction Details", 11)
+        put(18.1, 318, "Balances below are the total funds resulting from the transaction(s) posted on that day.")  # fmt: skip
+        put(20.9, 355, title, 12)
+        for x, label in [(20.9, "DATE"), (105.9, "TYPE"), (218.9, "DESCRIPTION"), (466, "AMOUNT"), (554, "BALANCE")]:  # fmt: skip
+            put(x, 372, label, 7.5)
+        self.rows(386, pages[0])
+        put(18.1, 580, "Contact Information", 11)
+        put(18.1, 600, "Website")
+        put(167.7, 600, "Mailing Address")
+        put(311.7, 600, "Contact Us")
+        put(18.1, 612, "www.example.com")
+        put(167.7, 612, "SoFi Bank, N.A.")
+        put(311.7, 612, "(000) 000-0000")
+        self.footer(1, total)
+
+        for page, page_rows in enumerate(pages[1:], start=2):
+            pdf.new_page()
+            put(20.9, 30, title, 12)
+            self.rows(47, page_rows)
+            self.footer(page, total)
+
+        pdf.new_page()
+        put(18.1, 26, "Important Information", 11)
+        put(18.1, 50, "placeholder-legal-text: terms and disclosures for this account.")
+        put(18.1, 70, "SoFi Bank, N.A. Member of FDIC and Equal Housing Lender")
+        self.footer(total, total)
+
+
+@generator("sofi_debit")
+def sofi_debit(out_dir: Path) -> None:
+    statement = _SoFiStatement()
+    statement.block(
+        "Checking Account - 1111",
+        "100000001111",
+        ("$4,285.40", "$3.11", "1.00%", "$3,210.00", "$3.05"),
+        [
+            ("Mar 31, 2030", "Interest Earned", "Interest earned", "$3.11", "$4,285.40", "309-1"),
+            ("Mar 24, 2030", "Debit Card", "STORE-E", "-$19.85", "$4,282.29", "308-900008001"),
+            ("Mar 20, 2030", "Bonus", "promo-d bonus", "$145.00", "$4,302.14", "307-900007001"),
+            ("Mar 17, 2030", "Deposit", "From Savings - 2222", "$250.00", "$4,157.14", "306-900006002"),
+            ("Mar 9, 2030", "Withdrawal", "To Savings - 2222", "-$1,640.00", "$3,907.14", "304-900004001"),
+            ("Mar 5, 2030", "Direct Payment", "utility-c payment", "-$87.65", "$5,547.14", "303-900003001"),
+            ("Mar 5, 2030", "Debit Card", "MERCHANT B", "-$43.21", "$5,634.79", "302-900002001"),
+            ("Mar 2, 2030", "Direct Deposit", "employer-a salary", "$2,468.00", "$5,678.00", "301-900001001"),
+        ],
+    )  # fmt: skip
+    statement.block(
+        "Savings Account - 2222",
+        "100000002222",
+        ("$2,198.19", "$8.19", "4.15%", "$800.00", "$15.26"),
+        [
+            ("Mar 31, 2030", "Interest Earned", "Interest earned", "$8.19", "$2,198.19", "53-1"),
+            ("Mar 17, 2030", "Withdrawal", "To Checking - 1111", "-$250.00", "$2,190.00", "52-900006001"),
+            ("Mar 9, 2030", "Deposit", "From Checking - 1111", "$1,640.00", "$2,440.00", "51-900004002"),
+        ],
+    )  # fmt: skip
+    statement.pdf.save(out_dir / "sofi_203003.pdf")

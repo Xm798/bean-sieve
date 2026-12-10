@@ -102,23 +102,28 @@ def write_xlsx(out: Path, rows: Iterable[Sequence[Any]]) -> None:
 
 
 class PdfPage:
-    """Pages (A4 by default) drawn with the built-in Simplified Chinese font."""
+    """Pages (A4 by default) drawn with a built-in font, Simplified Chinese by default."""
 
     def __init__(
-        self, font_size: float, width: float = 595, height: float = 842
+        self,
+        font_size: float,
+        width: float = 595,
+        height: float = 842,
+        fontname: str = "china-s",
     ) -> None:
         self.doc = fitz.open()
         self.width = width
         self.height = height
         self.page = self.doc.new_page(width=width, height=height)
         self.font_size = font_size
+        self.fontname = fontname
 
     def new_page(self) -> None:
         self.page = self.doc.new_page(width=self.width, height=self.height)
 
     def put(self, x: float, y: float, text: str, size: float | None = None) -> None:
         self.page.insert_text(
-            (x, y), text, fontname="china-s", fontsize=size or self.font_size
+            (x, y), text, fontname=self.fontname, fontsize=size or self.font_size
         )
 
     def save(self, out: Path) -> None:

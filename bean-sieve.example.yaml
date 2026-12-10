@@ -244,6 +244,14 @@ providers:
       "default": Assets:Bank:HSBCHK:HKD
     balance: true
 
+  sofi_debit:
+    # SoFi（美国）：键是账户标题「Checking Account - 1111」里的四位数字，
+    # Checking 和 Savings 各配一项
+    accounts:
+      "1111": Assets:Bank:SoFi:Checking
+      "2222": Assets:Bank:SoFi:Savings
+    balance: true
+
 # 规则匹配
 rules:
   # 正则匹配 description，设置 target_payee
