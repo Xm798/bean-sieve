@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: EUR
+  date_tolerance: 1
+  flag: "!"
+  output_metadata:
+    - order_id
+    - reference
+
+providers:
+  wise:
+    # Keys are the Currency column. A conversion is written within one
+    # account, so every currency maps to the same one.
+    accounts:
+      EUR: Assets:Bank:Wise
+      USD: Assets:Bank:Wise
+    fee_account: Expenses:Bank:Fee
+    # Appends one balance directive per currency, dated the day after the
+    # last row of its file.
+    balance: true
+    ignore_refund_pairs: true
+
+rules:
+  - payee: "EMPLOYER A"
+    contra_account: Income:Salary
+  - payee: "LANDLORD B"
+    contra_account: Expenses:Housing:Rent
+  - payee: "MERCHANT G"
+    contra_account: Expenses:Subscriptions
+  # Transaction Details Type does not depend on the export's language.
+  - metadata:
+      type: "^MONEY_ADDED$"
+    contra_account: Assets:Bank:Checking

@@ -1,5 +1,7 @@
 """Plain-text statements: CSV exports and the App Store HAR capture."""
 
+import csv
+import io
 import json
 from pathlib import Path
 
@@ -343,3 +345,100 @@ def app_store(out_dir: Path) -> None:
         out_dir / "reportaproblem.apple.com.har",
         json.dumps(har, ensure_ascii=False, indent=2) + "\n",
     )
+
+
+_WISE_HEADER = (
+    '"TransferWise ID",Date,"Date Time",Amount,Currency,Description,'
+    '"Payment Reference","Running Balance","Exchange From","Exchange To",'
+    '"Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,'
+    '"Card Last Four Digits","Card Holder Full Name",Attachment,Note,'
+    '"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"'
+)
+_WISE_TRANSFER_URL = "https://wise.com/user/account/activities/by-resource/TRANSFER/"
+
+
+def _wise_row(
+    tx_id: str,
+    stamp: str,
+    amount: str,
+    currency: str,
+    description: str,
+    balance: str,
+    tx_type: str,
+    details: str,
+    *,
+    reference: str = "",
+    exchange: tuple[str, str, str, str] = ("", "", "", ""),
+    payer: str = "",
+    payee: str = "",
+    payee_account: str = "",
+    merchant: str = "",
+    attachment: str = "",
+    fees: str = "0.00",
+) -> list[str]:
+    source, target, rate, target_amount = exchange
+    return [
+        tx_id, stamp[:10], stamp, amount, currency, description, reference,
+        balance, source, target, rate, payer, payee, payee_account, merchant,
+        "", "", attachment, "", fees, target_amount, tx_type, details,
+    ]  # fmt: skip
+
+
+def _write_wise(out: Path, rows: list[list[str]]) -> None:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    # Wise lists the newest row first.
+    writer.writerows(reversed(rows))
+    write_text(out, _WISE_HEADER + "\n" + buffer.getvalue())
+
+
+@generator("wise")
+def wise(out_dir: Path) -> None:
+    conversion = ("EUR", "USD", "1.10000", "547.25")
+    rent_url = _WISE_TRANSFER_URL + "7200000002"
+    returned_url = _WISE_TRANSFER_URL + "7200000003"
+    # Oldest first. The second EUR export overlaps the first from 03-18 and
+    # prints its descriptions in Chinese, as an export in that language does.
+    direct_debit = (
+        "DIRECT_DEBIT-73000004",
+        "18-03-2030 07:00:00.600",
+        "-45.00",
+        "EUR",
+        "337.80",
+        "DEBIT",
+        "DIRECT_DEBIT",
+    )
+    top_up = (
+        "TRANSFER-7200000005",
+        "25-03-2030 19:30:00.700",
+        "300.00",
+        "EUR",
+        "637.80",
+        "CREDIT",
+        "MONEY_ADDED",
+    )
+    eur_march = [
+        _wise_row("TRANSFER-7200000001", "02-03-2030 09:00:00.100", "1236.00", "EUR", "Received money from EMPLOYER A with reference salary-03", "1236.00", "CREDIT", "DEPOSIT", reference="salary-03", payer="EMPLOYER A"),
+        _wise_row("FEE-BALANCE-7300000001", "04-03-2030 10:00:00.200", "-2.50", "EUR", "Wise Charges for: BALANCE-7300000001", "1233.50", "DEBIT", "CONVERSION", fees="0"),
+        _wise_row("BALANCE-7300000001", "04-03-2030 10:00:00.201", "-497.50", "EUR", "Converted 500.00 EUR to 547.25 USD", "736.00", "DEBIT", "CONVERSION", exchange=conversion, fees="2.50"),
+        _wise_row("FEE-TRANSFER-7200000002", "10-03-2030 08:30:00.300", "-3.20", "EUR", "Wise Charges for: TRANSFER-7200000002", "732.80", "DEBIT", "TRANSFER", payee="Wise", fees="0"),
+        _wise_row("TRANSFER-7200000002", "10-03-2030 08:30:00.301", "-350.00", "EUR", "Sent money to LANDLORD B", "382.80", "DEBIT", "TRANSFER", payee="LANDLORD B", payee_account="XX00 0000 0000 0000 01", attachment=rent_url, fees="3.20"),
+        _wise_row("FEE-TRANSFER-7200000003", "12-03-2030 16:00:00.400", "-1.70", "EUR", "Wise Charges for: TRANSFER-7200000003", "381.10", "DEBIT", "TRANSFER", payee="Wise", fees="0"),
+        _wise_row("TRANSFER-7200000003", "12-03-2030 16:00:00.401", "-160.00", "EUR", "Sent money to PAYEE C", "221.10", "DEBIT", "TRANSFER", payee="PAYEE C", payee_account="XX00 0000 0000 0000 02", attachment=returned_url, fees="1.70"),
+        _wise_row("TRANSFER-7200000003", "14-03-2030 11:00:00.500", "161.70", "EUR", "Sent money to PAYEE C", "382.80", "CREDIT", "TRANSFER", payee="PAYEE C", payee_account="XX00 0000 0000 0000 02", attachment=returned_url, fees="1.70"),
+        _wise_row(*direct_debit[:4], "Paid to MERCHANT D", *direct_debit[4:], reference="dd-ref-d", merchant="MERCHANT D"),
+        _wise_row(*top_up[:4], "Topped up account", *top_up[4:]),
+    ]  # fmt: skip
+    eur_april = [
+        _wise_row(*direct_debit[:4], "向 MERCHANT D 付款", *direct_debit[4:], reference="dd-ref-d", merchant="MERCHANT D"),
+        _wise_row(*top_up[:4], "为账户充值", *top_up[4:]),
+        _wise_row("TRANSFER-7200000006", "03-04-2030 12:00:00.800", "-120.00", "EUR", "向 PAYEE E 汇款", "517.80", "DEBIT", "TRANSFER", payee="PAYEE E", payee_account="XX00 0000 0000 0000 03"),
+        _wise_row("TRANSFER-7200000007", "08-04-2030 09:45:00.900", "60.00", "EUR", "从 PAYER F 收款，参考为 ref-f", "577.80", "CREDIT", "DEPOSIT", reference="ref-f", payer="PAYER F"),
+    ]  # fmt: skip
+    usd_march = [
+        _wise_row("BALANCE-7300000001", "04-03-2030 10:00:00.201", "547.25", "USD", "Converted 500.00 EUR to 547.25 USD", "547.25", "CREDIT", "CONVERSION", exchange=conversion),
+        _wise_row("DIRECT_DEBIT-73000008", "20-03-2030 06:15:00.100", "-15.99", "USD", "Paid to MERCHANT G", "531.26", "DEBIT", "DIRECT_DEBIT", reference="dd-ref-g", merchant="MERCHANT G"),
+    ]  # fmt: skip
+    _write_wise(out_dir / "Wise_EUR_20300301-20300331.csv", eur_march)
+    _write_wise(out_dir / "Wise_EUR_20300316-20300415.csv", eur_april)
+    _write_wise(out_dir / "Wise_USD_20300301-20300331.csv", usd_march)

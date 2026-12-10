@@ -1,0 +1,18 @@
+option "operating_currency" "EUR"
+
+2030-01-01 open Assets:Bank:Wise EUR,USD
+2030-01-01 open Assets:Bank:Checking EUR
+2030-01-01 open Expenses:Bank:Fee
+2030-01-01 open Expenses:Housing:Rent EUR
+2030-01-01 open Expenses:Sports EUR
+2030-01-01 open Expenses:Shopping
+2030-01-01 open Expenses:Subscriptions USD
+2030-01-01 open Income:Salary EUR
+
+2030-03-18 * "MERCHANT D" "gym membership"
+  Assets:Bank:Wise  -45.00 EUR
+  Expenses:Sports
+
+2030-03-22 * "store-h" "recorded in the ledger, absent from the statement"
+  Assets:Bank:Wise  -30.00 EUR
+  Expenses:Shopping

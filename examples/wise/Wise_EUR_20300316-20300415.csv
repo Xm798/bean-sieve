@@ -1,0 +1,5 @@
+"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"
+TRANSFER-7200000007,08-04-2030,08-04-2030 09:45:00.900,60.00,EUR,从 PAYER F 收款，参考为 ref-f,ref-f,577.80,,,,PAYER F,,,,,,,,0.00,,CREDIT,DEPOSIT
+TRANSFER-7200000006,03-04-2030,03-04-2030 12:00:00.800,-120.00,EUR,向 PAYEE E 汇款,,517.80,,,,,PAYEE E,XX00 0000 0000 0000 03,,,,,,0.00,,DEBIT,TRANSFER
+TRANSFER-7200000005,25-03-2030,25-03-2030 19:30:00.700,300.00,EUR,为账户充值,,637.80,,,,,,,,,,,,0.00,,CREDIT,MONEY_ADDED
+DIRECT_DEBIT-73000004,18-03-2030,18-03-2030 07:00:00.600,-45.00,EUR,向 MERCHANT D 付款,dd-ref-d,337.80,,,,,,,MERCHANT D,,,,,0.00,,DEBIT,DIRECT_DEBIT

@@ -158,6 +158,7 @@ from .banks.debit import (  # noqa: E402, F401
     icbc,
     pab,
     welab,
+    wise,
     zabank,
 )
 from .banks.debit import sofi as sofi_debit  # noqa: E402, F401

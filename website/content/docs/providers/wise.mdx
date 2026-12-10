@@ -1,0 +1,127 @@
+---
+title: Wise
+description: 解析 Wise 按币种导出的余额账单 CSV，与账本对账
+---
+
+## 账单下载方式
+
+在 Wise 网页版或 App 的账单（Statements）页面选择余额账单（Balance statement），选好币种和时间范围，格式选 CSV 后下载。菜单名称以 Wise 当前版本为准。
+
+每个币种单独导出一个文件，默认文件名形如 `Wise_EUR_20300301-20300331.csv`。同一时期有几个币种在用，就把这几个币种的文件一起交给 Bean-Sieve，原因见[已知限制](#已知限制)。同一页面也能下载 PDF 版本，Bean-Sieve 只读 CSV。
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="wise" />
+
+Bean-Sieve 读取 CSV 的第一行，与余额账单的 23 列表头（`"TransferWise ID",Date,"Date Time",Amount,Currency,...`）完全一致才算识别，不看文件名。Wise 的其他导出（如多币种的交易历史）表头不同，不会被认作余额账单。
+
+文件按时间倒序排列，每行是一笔余额变动，`Running Balance` 是该笔之后的余额。Bean-Sieve 按时间正序读出，并逐行核对余额链，对不上时整个文件报错。
+
+文件里不印导出的起止日期，对账范围取每个文件第一笔到最后一笔交易的日期。
+
+- **手续费**：Wise 把手续费单独列成一行，编号是 `FEE-` 加原交易编号。这一行并入原交易，写成 `fee`，不单独输出。原交易的金额是不含手续费的净额，并入后为含手续费的总额；手续费记到 `fee_account`（未配置时为 `defaults.fee_account`）。
+- **换汇**：换汇在卖出和买入两个币种的文件里各有一行，共用同一个 `BALANCE-` 编号。卖出一行本身印有买入币种和金额，Bean-Sieve 用它生成一笔换汇，描述写成 `Currency Exchange (EUR→USD)`，买入金额以 `@@` 定价，`@@` 后是扣除手续费后实际换出的金额；两个文件都交给 Bean-Sieve 时，买入一行在对账前去掉。只给了买入币种的文件时，买入一行作为普通入账保留。
+- **退回的汇款**：汇款被退回时，原汇款和退回各有一行，共用同一个编号。退回一行的金额已包含退还的手续费，`order_id` 加后缀写成 `TRANSFER-…:CREDIT`，与原汇款区分开。
+- **重叠的导出**：同一币种的两个文件时间范围重叠时，命令行上靠前的文件覆盖它的交易日期跨度，靠后的文件只保留落在这个跨度之外的交易，重叠部分不会重复输出。
+
+```beancount
+2030-03-04 ! "Currency Exchange (EUR→USD)"
+    Assets:Bank:Wise  -500.00 EUR
+    Expenses:Bank:Fee  2.50 EUR
+    Assets:Bank:Wise  547.25 USD @@ 497.50 EUR
+```
+
+## 配置示例
+
+```yaml title="bean-sieve.yaml" config
+providers:
+  wise:
+    accounts:
+      EUR: Assets:Bank:Wise
+      USD: Assets:Bank:Wise
+    fee_account: Expenses:Bank:Fee
+    balance: true
+
+rules:
+  - payee: "EMPLOYER A"
+    contra_account: Income:Salary
+  - metadata:
+      type: "^MONEY_ADDED$"
+    contra_account: Assets:Bank:Checking
+```
+
+`accounts` 的键是 `Currency` 列的币种代码。换汇的两条 posting 都记在卖出币种对应的账户上，所以各币种要指向同一个多币种账户，买入的币种才会落在想要的账户上。
+
+描述跟随导出时选的语言（英文导出是 `Sent money to …`，中文导出是 `向 … 汇款`），按描述写的规则换一种语言就不再命中。按交易对方（`payee`）或交易类型（元数据 `type`）写规则不受语言影响，比如上面用 `type` 把从自己银行卡充值（`MONEY_ADDED`）记到对应的银行账户。
+
+`balance: true` 会为每个币种追加一条余额断言，金额取该币种最后一笔交易后的余额，日期是该文件最后一笔交易的次日。
+
+## 解析出的元数据字段
+
+| 字段 | 来源列 | 说明 |
+| :--- | :--- | :--- |
+| `time` | Date Time | 时分秒，毫秒舍去 |
+| `order_id` | TransferWise ID | 退回的汇款加后缀 `:CREDIT` |
+| `card_last4` | Currency | 币种代码，用作 `accounts` 的键 |
+| `type` | Transaction Details Type | `DEPOSIT`、`MONEY_ADDED`、`TRANSFER`、`DIRECT_DEBIT` 或 `CONVERSION` |
+| `reference` | Payment Reference | |
+| `exchange_rate` | Exchange Rate | 只在换汇行出现 |
+| `balance` | Running Balance | |
+
+交易对方依次取 `Payee Name`、`Payer Name`、`Merchant` 中第一个非空的值；充值和换汇没有交易对方。收款人账号、附件链接不输出。
+
+默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.wise.output_metadata` 列出的字段会追加到全局列表上。
+
+## 已知限制
+
+- 换汇的买入币种总是记在卖出币种的账户上。给每个币种配了不同账户时（如 `EUR: Assets:Bank:Wise:EUR`、`USD: Assets:Bank:Wise:USD`），买入的美元会写到欧元账户上，需要手动修改。
+- Extra 按账户而不是按币种判断。各币种共用一个账户时，只给了美元文件，账本里同一账户在美元文件日期跨度内的欧元分录也会被列为 Extra。请把同一时期所有币种的文件一起交给 Bean-Sieve，并让各币种的导出范围一致。
+- 对账范围取文件中交易的日期跨度，导出范围开头和末尾没有交易的那几天不检查 Extra。
+- 换汇的买入一行在合并时被去掉。如果它是某个币种当期的最后一笔交易，这个币种的余额断言取的是更早一笔交易后的余额；这个币种在文件里只有这一行时，不生成余额断言。
+- 只认识以下几类行：收款（`DEPOSIT`）、充值（`MONEY_ADDED`）、汇款及其退回（`TRANSFER`）、直接扣款（`DIRECT_DEBIT`）、换汇（`CONVERSION`），以及它们的 `FEE-` 手续费行。卡消费、卡返现、利息等其他行，以及填了卡号后四位的行，整个文件报错并指出文件名和行号。遇到时请附上脱敏样例[提 issue](https://github.com/Xm798/bean-sieve/issues)。
+- 表头、列数、币种（一个文件只能有一个币种）、日期格式、金额方向、手续费行与原交易的对应关系或余额链不符合上面的描述时，同样整个文件报错。
+- 退款识别（`ignore_refund_pairs`）：被退回的汇款按共享的编号与原汇款精确配对，原汇款的金额含手续费，与退回金额相等。部分退回和原汇款不在本次对账中的单边退回不配对，照常保留在 Missing。
+
+## 输出样例
+
+仓库的 [`examples/wise/`](https://github.com/Xm798/bean-sieve/tree/master/examples/wise) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile Wise_EUR_20300301-20300331.csv Wise_EUR_20300316-20300415.csv Wise_USD_20300301-20300331.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+3 月 4 日的换汇在欧元和美元文件里各有一行，合并成一笔 `@@` 交易，2.50 欧元手续费记到 `Expenses:Bank:Fee`；3 月 10 日的房租汇款并入了 3.20 欧元手续费；开启 `ignore_refund_pairs` 后，3 月 12 日的汇款和 3 月 14 日的退回配对忽略并列在注释块中。账本里已有的 3 月 18 日直接扣款被匹配，不再输出；3 月 22 日那笔在账单里找不到，被列为 Extra。
+
+第二个欧元文件是中文导出，从 3 月 18 日起与第一个文件重叠。重叠的两笔只按第一个文件输出一次，4 月的两笔照常输出，描述是中文。末尾按币种各有一条余额断言。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+<include lang="csv" meta='title="Wise_EUR_20300301-20300331.csv"'>../../../generated/examples/wise/Wise_EUR_20300301-20300331.csv</include>
+
+<include lang="csv" meta='title="Wise_EUR_20300316-20300415.csv"'>../../../generated/examples/wise/Wise_EUR_20300316-20300415.csv</include>
+
+<include lang="csv" meta='title="Wise_USD_20300301-20300331.csv"'>../../../generated/examples/wise/Wise_USD_20300301-20300331.csv</include>
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/wise/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/wise/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/wise/expected.bean</include>
+
+</Tab>
+
+</Tabs>
