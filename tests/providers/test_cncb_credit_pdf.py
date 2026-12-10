@@ -780,6 +780,7 @@ def _reconcile(tmp_path: Path, paths: list[Path], keep_overlap: bool):
     )
 
 
+@pytest.mark.usefixtures("frozen_output_date")
 def test_xls_only_output_is_unchanged_by_coverage(tmp_path: Path) -> None:
     xls = create_cncb_xls(XLS_ROWS, tmp_path / "中信信用卡已出账单明细.xls")
 

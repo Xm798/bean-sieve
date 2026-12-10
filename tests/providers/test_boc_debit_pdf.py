@@ -570,6 +570,7 @@ def test_overlapping_csvs_compete(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.usefixtures("frozen_output_date")
 def test_single_csv_output_is_unchanged_by_coverage(tmp_path: Path) -> None:
     """One download covers its span: same pending file and Extra as without selection."""
     csv = _write(

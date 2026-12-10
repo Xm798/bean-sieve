@@ -579,6 +579,7 @@ def reconcile(tmp_path: Path, paths: list[Path], keep_overlap: bool = False):
     )
 
 
+@pytest.mark.usefixtures("frozen_output_date")
 @pytest.mark.parametrize(
     "filename", ["TransactionHistory.csv", "TransactionHistory_8888.csv"]
 )
