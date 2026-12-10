@@ -288,6 +288,12 @@ providers:
       "0000-人民幣儲蓄": Assets:Bank:ICBCAsia:CNYSavings
     balance: true
 
+  dbshk_debit:
+    # 星展香港 综合月结单 PDF：键是账号后四位，多种货币储蓄户口的各币种记在同一个账户
+    accounts:
+      "0600": Assets:Bank:DBSHK:Savings
+    balance: true
+
   hsbchk_debit:
     # 汇丰香港 储蓄账户（CSV 不含账号，只配一个账户，键名随意）
     accounts:

@@ -1,5 +1,6 @@
 """PDF statements drawn with PyMuPDF."""
 
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import accumulate
@@ -1973,6 +1974,155 @@ def icbcasia_debit(out_dir: Path) -> None:
     # The bank appends a page without any text.
     pdf.new_page()
     pdf.save(out_dir / "icbcasia_203007.pdf")
+
+
+@generator("dbshk_debit")
+def dbshk_debit(out_dir: Path) -> None:
+    # The bank writes one span per word: CJK runs use china-t, Latin runs helv
+    # (china-t draws every glyph one em wide), and a CJK run touching a Latin
+    # one forms one word. Amounts are placed by their right edge.
+    pdf = PdfPage(font_size=7, width=842, height=595, fontname="china-t")
+    account = "000-000-000000600"
+    statement_date = "30-APR-2030"
+    pages = 5
+
+    def put(x: float, top: float, text: str, size: float = 7) -> float:
+        font = "helv" if text.isascii() else "china-t"
+        pdf.put(x, top + size, text, size, font)
+        return x + fitz.get_text_length(text, font, size)
+
+    def words(x: float, top: float, text: str, size: float = 7) -> None:
+        gap = False
+        for piece in re.findall(r"[^\x00-\x7f]+|[\x00-\x7f]+", text):
+            if gap or piece.startswith(" "):
+                x += 2.3
+            x = put(x, top, piece.strip(), size)
+            gap = piece.endswith(" ")
+
+    def right(x1: float, top: float, text: str, size: float = 7) -> None:
+        put(x1 - fitz.get_text_length(text, "helv", size), top, text, size)
+
+    def furniture(number: int, *, dated: bool) -> None:
+        for x, text in [(34.0, "頁"), (46.0, "Page:"), (72.5, f"{number - 1}/{pages - 1}")]:  # fmt: skip
+            put(x, 59.5, text, 9)
+        if dated:
+            put(649.0, 70.0, "零售產品組合", 8)
+            put(660.5, 87.1, "結單日期", 8)
+            put(696.5, 87.1, f"Statement as of: {statement_date}", 8)
+        put(39.0, 543.8, "星展銀行(香港)有限公司", 7.5)
+        put(130.0, 543.8, "DBS Bank (Hong Kong) Limited (CE Number: XXX000)", 7.5)
+        put(39.0, 551.9, "BANK ADDRESS", 7.5)
+        put(726.0, 560.0, "S/N:000000", 7.5)
+
+    def title() -> None:
+        put(37.3, 87.6, "戶口總覽及交易詳情", 13)
+        put(164.9, 87.6, "Summary & Transaction History", 13)
+
+    def table_header(top: float) -> None:
+        put(36.9, top, "多種貨幣儲蓄戶口", 10)
+        for x, text in [(121.7, "Multi-Currency Savings Account"), (284.5, "Account"), (322.9, f"Number:   {account}")]:  # fmt: skip
+            put(x, top + 0.8, text, 9)
+        words(37.4, top + 17.5, "交易詳情 Transaction History", 8)
+        for x, text in [(37.4, "交易日期"), (186.9, "交易詳情"), (305.4, "貨幣"), (394.3, "存入"), (489.0, "支出"), (583.6, "結餘")]:  # fmt: skip
+            put(x, top + 33.1, text, 8)
+        for x, text in [(37.4, "Transaction"), (79.0, "Date"), (183.1, "Transaction"), (305.9, "CUR"), (380.8, "Deposits"), (467.6, "Withdrawal"), (572.8, "Balance")]:  # fmt: skip
+            put(x, top + 42.8, text)
+
+    def row(top: float, day: str, text: str, cur: str, deposit: str = "", withdrawal: str = "", balance: str = "") -> float:  # fmt: skip
+        put(37.4, top, day)
+        words(102.1, top, text)
+        put(305.8, top, cur)
+        for x1, amount in [(410.3, deposit), (505.0, withdrawal), (599.6, balance)]:
+            if amount:
+                right(x1, top, amount)
+        return top + 7.0
+
+    def detail(top: float, text: str) -> float:
+        put(102.1, top, text)
+        return top + 7.0
+
+    def opening(top: float, cur: str, balance: str) -> float:
+        return row(top, "01-APR-2030", "承上結餘 BALANCE BROUGHT FORWARD", cur, balance=balance) + 5.7  # fmt: skip
+
+    def closing(top: float, cur: str, balance: str, hkd: str | None) -> float:
+        top = row(top, statement_date, "戶口結餘 CLOSING BALANCE", cur, balance=balance)
+        if hkd is not None:
+            put(305.8, top, "HKD")
+            right(599.6, top, hkd)
+            top += 7.0
+        return top + 5.7
+
+    put(127.6, 99.6, "CUSTOMER NAME")
+    put(127.6, 108.6, "ADDRESS LINE 1")
+    for x, text in [(633.3, "截至"), (661.3, "As"), (679.3, "of"), (693.3, statement_date)]:  # fmt: skip
+        put(x, 558.4, text, 12)
+
+    pdf.new_page()
+    furniture(2, dated=True)
+    words(36.9, 112.0, "綜合月結單概況 Consolidated Statement Overview", 9)
+    words(36.9, 130.1, "零售產品組合概要 Retail Products Portfolio Summary", 9)
+    words(491.1, 130.1, "港幣等值 HKD equivalent", 9)
+    words(36.9, 145.4, "港幣存款 HKD Deposits", 8)
+    right(595.9, 146.3, "2,425.28", 8)
+    words(36.9, 159.6, "外幣存款 FCY Deposits", 8)
+    right(595.9, 160.4, "3,083.87", 8)
+    words(36.9, 174.0, "總計 Total", 8)
+    right(595.9, 174.8, "5,509.15", 8)
+
+    pdf.new_page()
+    furniture(3, dated=True)
+    words(36.9, 87.6, "零售資產分佈 Retail Asset Allocation", 11)
+    words(36.9, 110.0, "港幣存款 HKD Deposits", 8)
+    for x1, amount in [(400.0, "2,425.28"), (500.0, "2,425.28"), (595.9, "44.0%")]:
+        right(x1, 110.0, amount, 8)
+
+    pdf.new_page()
+    furniture(4, dated=False)
+    title()
+    words(36.9, 108.9, "現金 Cash", 11)
+    put(632.8, 108.9, "Notes:", 7.5)
+    table_header(149.3)
+    top = opening(207.9, "AUD", "0.00")
+    put(632.8, 207.9, "NOTE TEXT A", 7.5)
+    top = closing(top, "AUD", "0.00", "0.00")
+    top = opening(top, "CNY", "0.00")
+    top = row(top, "03-APR-2030", "轉賬存入 TRF DEP PAYER A", "CNY", deposit="3,817.42", balance="3,817.42")  # fmt: skip
+    top = detail(top, "FRN20300403PAYC0000000000") + 5.7
+    top = row(top, "09-APR-2030", "銀聯APPLE PAY支付 UPI APPLE PAY MERCHANT B", "CNY", withdrawal="1,246.85", balance="2,570.57")  # fmt: skip
+    top = detail(top, "STORE B")
+    top = detail(top, "000001") + 5.7
+    top = row(top, "15-APR-2030", "銀聯二維碼支付 UPI QR PAY MERCHANT C", "CNY", withdrawal="71.36", balance="2,499.21")  # fmt: skip
+    top = detail(top, "000002") + 5.7
+    top = row(top, "30-APR-2030", "利息 INTEREST", "CNY", deposit="0.07", balance="2,499.28")  # fmt: skip
+    top = detail(top, "INTEREST POSTING") + 5.7
+    top = closing(top, "CNY", "2,499.28", "2,712.58")
+    top = opening(top, "HKD", "2,639.18")
+    top = row(top, "11-APR-2030", "流動理財轉賬提取 MB TRF W/D 000000002", "HKD", withdrawal="214.53", balance="2,424.65")  # fmt: skip
+    top = detail(top, "00000000000000000003") + 5.7
+    top = row(top, "30-APR-2030", "利息 INTEREST", "HKD", deposit="0.63", balance="2,425.28")  # fmt: skip
+    top = detail(top, "INTEREST POSTING") + 5.7
+    top = closing(top, "HKD", "2,425.28", None)
+    words(37.4, top, "下頁待續 Continued into next page")
+
+    pdf.new_page()
+    furniture(5, dated=False)
+    title()
+    table_header(109.3)
+    words(37.4, 167.9, "承接上頁 Continued from previous page")
+    top = opening(180.6, "USD", "386.24")
+    top = row(top, "22-APR-2030", "CR REF0000001 REF0000002 PAYER D", "USD", deposit="1,158.67", balance="1,544.91")  # fmt: skip
+    top = detail(top, "REF0000002 PAYER D") + 5.7
+    top = row(top, "25-APR-2030", "轉賬提取 TRANSFER WITHDRAWAL 000000001", "USD", withdrawal="1,497.36", balance="47.55")  # fmt: skip
+    top = detail(top, "TO PAYEE E") + 5.7
+    closing(top, "USD", "47.55", "371.29")
+
+    pdf.new_page()
+    furniture(6, dated=False)
+    title()
+    words(36.9, 110.3, "其他 Others", 11)
+    put(36.9, 141.0, "INSURER PLAN TITLE", 9)
+    right(599.6, 160.0, "3,275.00")
+    pdf.save(out_dir / "dbshk_203004.pdf")
 
 
 # Left edge of each 微众银行 column's text; amounts and balances are

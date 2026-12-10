@@ -1,0 +1,24 @@
+option "operating_currency" "HKD"
+
+2030-01-01 open Assets:Bank:DBSHK:Savings HKD,CNY,USD,AUD
+2030-01-01 open Assets:Bank:Other HKD
+2030-01-01 open Expenses:Gifts USD
+2030-01-01 open Expenses:Shopping
+2030-01-01 open Income:Bank:Interest
+2030-01-01 open Income:Transfer
+
+2030-04-03 * "PAYER A" "transfer in"
+  Assets:Bank:DBSHK:Savings  3817.42 CNY
+  Income:Transfer
+
+2030-04-11 * "own account" "mobile banking transfer out"
+  Assets:Bank:DBSHK:Savings  -214.53 HKD
+  Assets:Bank:Other  214.53 HKD
+
+2030-04-22 * "PAYER D" "inward remittance"
+  Assets:Bank:DBSHK:Savings  1158.67 USD
+  Income:Transfer
+
+2030-04-18 * "store-f" "recorded in the ledger, absent from the statement"
+  Assets:Bank:DBSHK:Savings  -42.73 HKD
+  Expenses:Shopping
