@@ -98,6 +98,7 @@ def test_reconcile_returns_cli_categories_and_output(
         "extra": 1,
         "ignored_refund_pairs": 1,
         "ambiguous": 0,
+        "other_account": 0,
         "dropped": {"status_filter": 1},
         "categorization": {"fixme": 4, "rule": 5},
     }

@@ -20,7 +20,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from .. import api
-from ..core.types import DroppedRow, MatchResult, ReconcileResult, Transaction
+from ..core.types import (
+    DroppedRow,
+    MatchDiagnostic,
+    MatchResult,
+    ReconcileResult,
+    Transaction,
+)
 
 HOST = "127.0.0.1"
 MAX_BODY = 256 * 1024 * 1024
@@ -120,13 +126,12 @@ def describe_result(result: ReconcileResult) -> dict[str, Any]:
         "missing": [_transaction(txn) for txn in result.processed],
         "extra": [_posting(posting) for posting in mr.extra],
         "ambiguous": [
-            {
-                "source": _location(d.file, d.line),
-                "chosen_account": d.chosen_account,
-                "alternatives": d.alternatives,
-                "message": d.message,
-            }
+            _match_diagnostic(d) for d in mr.match_diagnostics if d.kind == "ambiguous"
+        ],
+        "other_account": [
+            _match_diagnostic(d)
             for d in mr.match_diagnostics
+            if d.kind == "other_account"
         ],
         "dropped": [_dropped(row) for row in result.dropped_rows],
         "unreported_providers": list(result.unreported_providers),
@@ -143,7 +148,8 @@ def _summary(result: ReconcileResult) -> dict[str, Any]:
         "missing": len(mr.missing),
         "extra": len(mr.extra),
         "ignored_refund_pairs": len(mr.ignored_refund_pairs),
-        "ambiguous": len(mr.match_diagnostics),
+        "ambiguous": sum(d.kind == "ambiguous" for d in mr.match_diagnostics),
+        "other_account": sum(d.kind == "other_account" for d in mr.match_diagnostics),
         "dropped": dict(Counter(row.reason.value for row in result.dropped_rows)),
         "categorization": dict(sorted(categorization.items())),
     }
@@ -173,6 +179,15 @@ def _posting(entry: Any) -> dict[str, Any]:
         "payee": txn.payee or "",
         "narration": txn.narration or "",
         "source": _location(meta.get("filename"), meta.get("lineno")),
+    }
+
+
+def _match_diagnostic(diagnostic: MatchDiagnostic) -> dict[str, Any]:
+    return {
+        "source": _location(diagnostic.file, diagnostic.line),
+        "chosen_account": diagnostic.chosen_account,
+        "alternatives": diagnostic.alternatives,
+        "message": diagnostic.message,
     }
 
 

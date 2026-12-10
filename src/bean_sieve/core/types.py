@@ -180,10 +180,15 @@ class MetaDiagnostic(BaseModel):
 
 
 class MatchDiagnostic(BaseModel):
-    """A statement row without a target account matched a ledger posting
-    while postings of other ledger transactions were equally valid
-    candidates, so the greedy pick may be wrong."""
+    """A doubt about the ledger posting a statement row matched.
 
+    ``ambiguous``: a row without a target account matched while postings of
+    other ledger transactions were equally valid candidates, so the greedy pick
+    may be wrong. ``other_account``: the row's order_id names a ledger
+    transaction without a posting on the row's account, so the row matched a
+    posting on another account."""
+
+    kind: Literal["ambiguous", "other_account"] = "ambiguous"
     file: str
     line: int
     chosen_account: str

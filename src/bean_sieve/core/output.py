@@ -331,14 +331,20 @@ class BeancountWriter:
             output, "Metadata diagnostics", [d.message for d in diagnostics]
         )
 
-        # Ambiguous matches are not gated by check_scope: the chosen account
+        # Match diagnostics are not gated by check_scope: the chosen account
         # (e.g. a clearing account) often falls outside the meta_check scope.
-        ambiguous = sorted(
+        match_diagnostics = sorted(
             result.match_result.match_diagnostics, key=lambda d: (d.file, d.line)
         )
-        self._write_comment_section(
-            output, "Ambiguous matches", [d.message for d in ambiguous]
-        )
+        for kind, title in (
+            ("ambiguous", "Ambiguous matches"),
+            ("other_account", "Order ids booked on another account"),
+        ):
+            self._write_comment_section(
+                output,
+                title,
+                [d.message for d in match_diagnostics if d.kind == kind],
+            )
 
         return output.getvalue()
 

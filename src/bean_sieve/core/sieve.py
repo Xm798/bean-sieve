@@ -37,6 +37,7 @@ class Sieve:
         self._ledger_index: dict[tuple, list[TxnPosting]] = {}
         self._rebate_index: dict[tuple, list[TxnPosting]] = {}
         self._postings_by_txn: dict[int, list[TxnPosting]] = {}
+        self._order_id_index: dict[object, list[TxnPosting]] = {}
         self._rebate_sums: dict[int, dict[str, Decimal]] = {}
 
     def load_ledger(
@@ -79,6 +80,7 @@ class Sieve:
         self._ledger_index = {}
         self._rebate_index = {}
         self._postings_by_txn = {}
+        self._order_id_index = {}
         self._rebate_sums = {}
 
         for entry in entries:
@@ -120,6 +122,9 @@ class Sieve:
                 txn_posting = TxnPosting(entry, posting)
                 self._ledger_entries.append(txn_posting)
                 self._postings_by_txn.setdefault(id(entry), []).append(txn_posting)
+                order_id = entry.meta.get("order_id")
+                if order_id is not None:
+                    self._order_id_index.setdefault(order_id, []).append(txn_posting)
 
                 if posting.units and posting.units.number is not None:
                     key = (entry.date, abs(posting.units.number))
@@ -217,6 +222,10 @@ class Sieve:
                     match_diagnostics.append(
                         self._diagnose_ambiguous(txn, match, n_others)
                     )
+                # Only an order_id match leaves the row's account: _is_match
+                # rejects postings on any other.
+                if txn.account and match.posting.account != txn.account:
+                    match_diagnostics.append(self._diagnose_other_account(txn, match))
             else:
                 missing.append(txn)
 
@@ -357,11 +366,14 @@ class Sieve:
         # order_id is a strong key, so its match is never reported as
         # ambiguous.
         if txn.order_id:
-            for entry in self._ledger_entries:
-                if id(entry) in used:
-                    continue
-                if self._match_by_order_id(txn, entry):
-                    return entry, 0
+            linked = self._order_id_index.get(txn.order_id, [])
+            # A transfer or conversion carries one order id on a posting per
+            # account and currency, and the row settles the one on its own
+            # account. An order with no posting there was booked elsewhere.
+            own = [entry for entry in linked if entry.posting.account == txn.account]
+            unused = [entry for entry in own or linked if id(entry) not in used]
+            if unused:
+                return min(unused, key=lambda entry: _currency_rank(txn, entry)), 0
 
         # A flagged gross row tries the rebate sums only after every exact
         # candidate failed: an exact posting is the stronger evidence, and the
@@ -428,13 +440,6 @@ class Sieve:
                     candidates.extend(index.get((check_date, amount), []))
 
         return candidates
-
-    def _match_by_order_id(self, txn: Transaction, entry: TxnPosting) -> bool:
-        if not txn.order_id:
-            return False
-
-        meta = entry.txn.meta
-        return meta.get("order_id") == txn.order_id
 
     def _is_match(
         self,
@@ -569,10 +574,30 @@ class Sieve:
             "`accounts` mapping for this payment method to disambiguate"
         )
         return MatchDiagnostic(
+            kind="ambiguous",
             file=file,
             line=line,
             chosen_account=account,
             alternatives=n_others,
+            message=message,
+        )
+
+    def _diagnose_other_account(
+        self, txn: Transaction, chosen: TxnPosting
+    ) -> MatchDiagnostic:
+        file, line, account = _entry_location(chosen)
+        message = (
+            f"Order id on another account: {txn.date} {txn.amount} {txn.currency} "
+            f"(order_id {txn.order_id}) is on {txn.account} in the statement, but "
+            f"the ledger books this order on {account} and has no posting on "
+            f"{txn.account}; matched by order_id"
+        )
+        return MatchDiagnostic(
+            kind="other_account",
+            file=file,
+            line=line,
+            chosen_account=account,
+            alternatives=0,
             message=message,
         )
 
@@ -684,6 +709,16 @@ def _entry_location(entry: TxnPosting) -> tuple[str, int, str]:
     file = bean_txn.meta.get("filename", "<unknown>")
     line = bean_txn.meta.get("lineno") or 0
     return file, line, entry.posting.account
+
+
+def _currency_rank(txn: Transaction, entry: TxnPosting) -> int:
+    """0 for a posting in the row's currency, 1 for one priced in it, else 2."""
+    posting = entry.posting
+    if posting.units is not None and posting.units.currency == txn.currency:
+        return 0
+    if posting.price is not None and posting.price.currency == txn.currency:
+        return 1
+    return 2
 
 
 def _read_card_last4(entry: TxnPosting) -> str | None:

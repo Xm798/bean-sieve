@@ -110,3 +110,18 @@ diagnostics:
 diagnostics:
   meta_check: false
 ```
+
+## 订单号记在其他账户
+
+账单行带订单号时，按订单号匹配账本里 `order_id` 相同的交易，不比较金额、日期。一笔交易有多个 posting 时（如两个账户之间的转账、换汇），账单行匹配记在它自己账户上的那个 posting，同一账户有多个币种时优先取账单币种的那个。
+
+账本里这笔交易没有任何 posting 记在账单行的账户上时，仍按订单号算已匹配，不会重复生成；pending.bean 末尾会列出诊断，提示核对记账账户：
+
+```text
+; ============================================================
+; Order ids booked on another account (1)
+; ============================================================
+; Order id on another account: 2030-01-05 12.00 CNY (order_id 2030010500000001) is on Assets:Wallet:Alipay:Balance in the statement, but the ledger books this order on Assets:Wallet:Alipay:YuEBao and has no posting on Assets:Wallet:Alipay:Balance; matched by order_id
+```
+
+`reconcile` 的汇总里会多一行 `Order id on another account` 计数，`serve` 页面另列「账户不符」。

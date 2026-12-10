@@ -972,9 +972,13 @@ def _print_match_counts(match_result):
             f"  [cyan]↩️  Ignored refund pairs:[/cyan] "
             f"{len(match_result.ignored_refund_pairs)}"
         )
-    if match_result.match_diagnostics:
+    kinds = Counter(d.kind for d in match_result.match_diagnostics)
+    if kinds["ambiguous"]:
+        console.print(f"  [yellow]⚠️  Ambiguous:[/yellow] {kinds['ambiguous']}")
+    if kinds["other_account"]:
         console.print(
-            f"  [yellow]⚠️  Ambiguous:[/yellow] {len(match_result.match_diagnostics)}"
+            f"  [yellow]⚠️  Order id on another account:[/yellow] "
+            f"{kinds['other_account']}"
         )
 
 

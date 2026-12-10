@@ -402,6 +402,19 @@ const VIEWS = {
       el("td", { class: "num" }, String(x.alternatives)), el("td", {}, x.message),
     ],
   },
+  other_account: {
+    label: "账户不符",
+    title: "订单号记在其他账户",
+    desc: "账本里带同一订单号的交易没有记在账单行的账户上，已按订单号匹配，请核对记账账户。",
+    count: (r) => r.summary.other_account,
+    meta: () => "需要核对",
+    rows: (r) => r.other_account,
+    empty: ["没有记在其他账户的订单", ""],
+    head: [["位置"], ["账本账户"], ["说明"]],
+    row: (x) => [
+      el("td", { class: "src" }, x.source), accountCell(x.chosen_account), el("td", {}, x.message),
+    ],
+  },
   dropped: {
     label: "丢弃",
     title: "丢弃的行",
@@ -422,7 +435,7 @@ const VIEWS = {
 };
 
 function renderMetrics(r) {
-  const keys = Object.keys(VIEWS).filter((k) => !["ambiguous", "dropped"].includes(k) || VIEWS[k].count(r) > 0);
+  const keys = Object.keys(VIEWS).filter((k) => !["ambiguous", "other_account", "dropped"].includes(k) || VIEWS[k].count(r) > 0);
   if (!keys.includes(active)) active = "missing";
   $("metrics").replaceChildren(...keys.map((key) => {
     const v = VIEWS[key];
