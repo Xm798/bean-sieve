@@ -48,8 +48,10 @@ CATEGORIES: tuple[Category, ...] = (
 )
 
 # Bank providers list in this order within a nav group: the five large state
-# banks, Postal Savings, the joint-stock banks in regulatory listing order, then
-# city and Hong Kong banks. Providers of other banks follow, sorted by id.
+# banks, Postal Savings, the joint-stock banks in regulatory listing order, city
+# banks, foreign banks incorporated in the mainland, the mainland's private
+# online banks in licensing order, then Hong Kong banks, the virtual banks last.
+# Providers of other banks follow, sorted by id.
 BANK_ORDER: tuple[str, ...] = (
     "boc",
     "abc",
@@ -66,6 +68,9 @@ BANK_ORDER: tuple[str, ...] = (
     "cib",
     "cmbc",
     "bosc",
+    "beacn",
+    "webank",
+    "mybank",
     "bochk",
     "icbcasia",
     "ccbasia",
