@@ -51,6 +51,7 @@ uv run bean-sieve reconcile <files> -l <ledger> -o pending.bean
 uv run bean-sieve parse <files> -f table
 uv run bean-sieve suggest-rules -l <ledger>
 uv run bean-sieve providers
+uv run bean-sieve serve            # local web UI on 127.0.0.1:8765
 
 # Docs site (Fumadocs + Next.js static export, run inside website/)
 pnpm install
@@ -83,6 +84,7 @@ Ledger → Sieve.load_ledger() → Sieve.match() → MatchResult
 - **`core/rules.py`**: `RulesEngine` applies user-defined regex rules to map transactions to accounts.
 - **`core/output.py`**: `BeancountWriter` generates valid Beancount syntax from processed transactions.
 - **`core/suggest.py`**: `suggest_rules()` scans ledger history and auto-generates rules from high-frequency payee→account mappings.
+- **`web/`**: `bean-sieve serve`. A stdlib `HTTPServer` bound to `127.0.0.1` serves `index.html` (one self-contained page, no external requests) and `POST /api/reconcile`, which takes base64 statements as JSON, writes them to a temporary directory under their original names (detection reads them) and runs `full_reconcile`; `describe_result` turns the `ReconcileResult` into the CLI summary's categories plus the `pending.bean` text. Requests must carry a loopback `Host` (against DNS rebinding) and, if any, a same-origin `Origin`; the reconcile endpoint accepts only `application/json`, so a cross-site page cannot post to it without a preflight the server never grants.
 
 ### Provider System
 

@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bean-Sieve</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #f5f7fa;
+    --surface: #ffffff;
+    --ink: #1c2430;
+    --muted: #6b7686;
+    --line: #e2e6ec;
+    --primary: #2b4c7e;
+    --primary-ink: #ffffff;
+    --matched: #2f7d5b;
+    --missing: #c07a12;
+    --extra: #b4442f;
+    --refund: #5468c4;
+    --dropped: #9aa3b0;
+    --ambiguous: #8a5cb8;
+    --fixme-bg: #fdf3e1;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --radius-lg: 14px;
+    --radius-sm: 8px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #12161c;
+      --surface: #1a2029;
+      --ink: #e6eaf0;
+      --muted: #8d97a6;
+      --line: #2a323d;
+      --primary: #7fa6e0;
+      --primary-ink: #0f1620;
+      --matched: #5fbf8f;
+      --missing: #e0a540;
+      --extra: #e07a63;
+      --refund: #8d9cf0;
+      --dropped: #6b7482;
+      --ambiguous: #b893e0;
+      --fixme-bg: #3a2e17;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+
+  header.top { padding: 28px 0 8px; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+  .brand span { font-weight: 400; color: var(--muted); margin-left: 10px; font-size: 15px; letter-spacing: 0; }
+  .local { color: var(--muted); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+  .local svg { width: 14px; height: 14px; }
+
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+  form.panel { margin-top: 20px; padding: 22px; display: grid; grid-template-columns: 1fr; gap: 18px; }
+  .field-label { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; display: block; }
+
+  .drop {
+    display: block;
+    position: relative;
+    border: 1.5px dashed var(--line);
+    border-radius: var(--radius-sm);
+    padding: 22px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color .15s, background-color .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 5%, transparent); }
+  .drop strong { color: var(--ink); font-weight: 600; }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .drop:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 6px 5px 12px; border-radius: 999px;
+    background: var(--paper); border: 1px solid var(--line); font-size: 13px;
+  }
+  .chip small { color: var(--muted); }
+  .chip button {
+    border: 0; background: none; color: var(--muted); cursor: pointer;
+    width: 22px; height: 22px; border-radius: 50%; font-size: 15px; line-height: 1;
+  }
+  .chip button:hover { background: var(--line); color: var(--ink); }
+
+  .row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .row .grow { flex: 1 1 360px; }
+  input[type=text] {
+    width: 100%; font: 14px var(--mono); color: var(--ink);
+    padding: 10px 12px; background: var(--paper);
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+  }
+  input[type=text]:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: transparent; }
+
+  button.primary, button.secondary {
+    font: inherit; font-weight: 600; cursor: pointer;
+    padding: 10px 20px; border-radius: var(--radius-sm); border: 1px solid transparent;
+    display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  }
+  button.primary { background: var(--primary); color: var(--primary-ink); }
+  button.primary:hover { filter: brightness(1.08); }
+  button.primary:disabled { opacity: .55; cursor: progress; }
+  button.secondary { background: var(--surface); color: var(--ink); border-color: var(--line); font-weight: 500; padding: 8px 14px; font-size: 14px; }
+  button.secondary:hover { border-color: var(--muted); }
+  button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .error {
+    margin-top: 14px; padding: 12px 16px; border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--extra) 10%, var(--surface));
+    color: var(--extra); white-space: pre-wrap; font-size: 14px;
+  }
+
+  #result { margin: 28px 0 60px; }
+  .result-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .result-head h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  .result-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .result-head .actions { display: flex; gap: 8px; }
+
+  .sieve { padding: 20px 22px 18px; }
+  .bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--line); gap: 2px; }
+  .bar span { min-width: 4px; transform-origin: left; animation: grow .5s cubic-bezier(.2,.7,.2,1) both; }
+  @keyframes grow { from { transform: scaleX(0); } }
+  .bar-caption { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 8px; }
+
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 18px; }
+  .tab {
+    font: inherit; cursor: pointer; text-align: left;
+    background: transparent; color: var(--ink);
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+    padding: 8px 14px 8px 12px; display: inline-flex; align-items: center; gap: 10px;
+  }
+  .tab:hover { border-color: var(--muted); }
+  .tab[aria-selected=true] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .tab .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .tab .n { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tab .name { font-size: 14px; }
+
+  .view { margin-top: 14px; overflow: hidden; }
+  .view-note { padding: 14px 20px; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--line); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th {
+    text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted);
+    padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap;
+    position: sticky; top: 0; background: var(--surface);
+  }
+  td { padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: color-mix(in srgb, var(--paper) 70%, transparent); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.num .cur { color: var(--muted); font-size: 12px; margin-left: 4px; }
+  td.date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.acct { font: 13px var(--mono); white-space: nowrap; }
+  td.acct.fixme span { background: var(--fixme-bg); color: var(--missing); padding: 1px 6px; border-radius: 4px; }
+  td.src { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  td.raw { font: 12.5px var(--mono); color: var(--muted); word-break: break-all; min-width: 280px; }
+  td.reason-error { color: var(--extra); font-weight: 600; }
+  .sub { display: block; color: var(--muted); font-size: 12.5px; }
+  .empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+  pre.bean {
+    margin: 0; padding: 18px 20px; font: 13px/1.6 var(--mono);
+    overflow: auto; max-height: 620px; white-space: pre;
+  }
+  .footnote { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    .bar span, .spinner { animation: none; }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 0 16px; }
+    form.panel { padding: 16px; }
+    .row button.primary { width: 100%; justify-content: center; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">Bean-Sieve<span>账单对账</span></h1>
+    <span class="local">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+      文件只在本机处理，不会上传
+    </span>
+  </header>
+
+  <form id="form" class="panel">
+    <div>
+      <span class="field-label">账单文件</span>
+      <label class="drop" id="drop">
+        <input id="files" type="file" multiple>
+        <strong>选择账单文件</strong>，或拖到这里<br>
+        <small>支持多个文件，格式与数据源自动识别</small>
+      </label>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="row">
+      <div class="grow">
+        <label class="field-label" for="ledger">账本路径</label>
+        <input id="ledger" type="text" placeholder="~/books/main.bean" autocomplete="off" spellcheck="false">
+      </div>
+      <button id="run" class="primary" type="submit">开始对账</button>
+    </div>
+  </form>
+  <div id="error" class="error" role="alert" hidden></div>
+
+  <section id="result" hidden>
+    <div class="result-head">
+      <div>
+        <h2>对账结果</h2>
+        <p id="result-sub"></p>
+      </div>
+      <div class="actions">
+        <button id="copy" class="secondary" type="button">复制 pending.bean</button>
+        <button id="download" class="primary" type="button">下载 pending.bean</button>
+      </div>
+    </div>
+
+    <div class="panel sieve">
+      <div class="bar" id="bar" aria-hidden="true"></div>
+      <div class="bar-caption"><span id="bar-left"></span><span id="bar-right"></span></div>
+      <div class="tabs" role="tablist" id="tabs"></div>
+    </div>
+
+    <div class="panel view" id="view" role="tabpanel"></div>
+    <p class="footnote" id="footnote" hidden></p>
+  </section>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const chosen = [];
+let result = null;
+let active = "missing";
+
+fetch("/api/defaults").then((r) => r.json()).then((d) => {
+  if (d.ledger && !$("ledger").value) $("ledger").value = d.ledger;
+});
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "style") node.style.cssText = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c !== null && c !== undefined) node.append(c);
+  return node;
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function addFiles(list) {
+  for (const f of list) {
+    if (!chosen.some((c) => c.name === f.name && c.size === f.size)) chosen.push(f);
+  }
+  renderChips();
+}
+
+function renderChips() {
+  $("chips").replaceChildren(...chosen.map((f, i) => {
+    const remove = el("button", { type: "button", "aria-label": `移除 ${f.name}` }, "×");
+    remove.addEventListener("click", () => { chosen.splice(i, 1); renderChips(); });
+    return el("span", { class: "chip" }, f.name, el("small", {}, formatSize(f.size)), remove);
+  }));
+}
+
+$("files").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+const drop = $("drop");
+for (const type of ["dragenter", "dragover"]) {
+  drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("over"); });
+}
+for (const type of ["dragleave", "drop"]) {
+  drop.addEventListener(type, () => drop.classList.remove("over"));
+}
+drop.addEventListener("drop", (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
+
+function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function showError(message) {
+  $("error").textContent = message;
+  $("error").hidden = !message;
+}
+
+function amountCell(amount, currency) {
+  return el("td", { class: "num" }, amount, currency ? el("span", { class: "cur" }, currency) : null);
+}
+
+function accountCell(account) {
+  const fixme = /FIXME/.test(account);
+  return el("td", { class: fixme ? "acct fixme" : "acct" }, el("span", {}, account));
+}
+
+function textCell(main, sub) {
+  return el("td", {}, main, sub ? el("span", { class: "sub" }, sub) : null);
+}
+
+const VIEWS = {
+  missing: {
+    name: "缺失",
+    color: "--missing",
+    rows: (r) => r.missing,
+    note: (r) => {
+      const c = r.summary.categorization;
+      const fixme = c.fixme || 0;
+      const total = r.missing.length;
+      return `账本里没有的交易，写入 pending.bean。${total - fixme} 条已按规则分类` +
+        (fixme ? `，${fixme} 条的对方账户待补（FIXME）。` : "。");
+    },
+    empty: "账单里的交易账本都有记录。",
+    head: ["日期", "收付款方 / 描述", "金额", "账户", "对方账户", "来源"],
+    row: (x) => [
+      el("td", { class: "date" }, x.date), textCell(x.payee || x.description, x.payee ? x.description : ""),
+      amountCell(x.amount, x.currency), accountCell(x.account), accountCell(x.contra_account),
+      el("td", { class: "src" }, x.source),
+    ],
+  },
+  extra: {
+    name: "Extra",
+    color: "--extra",
+    rows: (r) => r.extra,
+    note: () => "账本有、账单没有的分录，只在账单覆盖的账户和周期内检查。",
+    empty: "账本里没有多出的分录。",
+    head: ["日期", "收付款方 / 摘要", "金额", "账户", "账本位置"],
+    row: (x) => {
+      const [amount, currency] = x.amount.split(" ");
+      return [
+        el("td", { class: "date" }, x.date), textCell(x.payee || x.narration, x.payee ? x.narration : ""),
+        amountCell(amount, currency), accountCell(x.account), el("td", { class: "src" }, x.source),
+      ];
+    },
+  },
+  matched: {
+    name: "已匹配",
+    color: "--matched",
+    rows: (r) => r.matched,
+    note: () => "账单行与账本分录已对上。",
+    empty: "没有匹配上的交易。",
+    head: ["日期", "账单描述", "金额", "账本账户", "账本摘要", "账本日期"],
+    row: (x) => [
+      el("td", { class: "date" }, x.date), textCell(x.payee || x.description, x.payee ? x.description : ""),
+      amountCell(x.amount, x.currency), accountCell(x.ledger.account),
+      textCell(x.ledger.payee || x.ledger.narration, x.ledger.payee ? x.ledger.narration : ""),
+      el("td", { class: "date src" }, x.ledger.date),
+    ],
+  },
+  ambiguous: {
+    name: "歧义",
+    color: "--ambiguous",
+    rows: (r) => r.ambiguous,
+    note: () => "这些行匹配时有多条同样合适的账本分录，请核对选中的那条。",
+    empty: "没有歧义匹配。",
+    head: ["位置", "选中账户", "候选", "说明"],
+    row: (x) => [
+      el("td", { class: "src" }, `${x.file}:${x.line}`), accountCell(x.chosen_account),
+      el("td", { class: "num" }, String(x.alternatives)), el("td", {}, x.message),
+    ],
+  },
+  dropped: {
+    name: "丢弃",
+    color: "--dropped",
+    rows: (r) => r.dropped,
+    note: () => "解析时跳过或被 ignore 规则排除的行。红色原因表示未知类型或解析失败。",
+    empty: "没有被丢弃的行。",
+    head: ["原因", "位置", "说明", "原始内容"],
+    row: (x) => [
+      el("td", { class: x.error ? "reason-error" : "" }, x.reason), el("td", { class: "src" }, x.source),
+      el("td", {}, x.detail), el("td", { class: "raw" }, x.raw),
+    ],
+  },
+  output: {
+    name: "pending.bean",
+    color: "--primary",
+    rows: null,
+  },
+};
+
+function renderBar(r) {
+  const s = r.summary;
+  const dropped = Object.values(s.dropped).reduce((a, b) => a + b, 0);
+  const parts = [
+    ["--matched", s.matched],
+    ["--refund", s.ignored_refund_pairs * 2],
+    ["--missing", s.missing],
+    ["--dropped", dropped],
+  ].filter(([, n]) => n > 0);
+  const total = parts.reduce((a, [, n]) => a + n, 0);
+  $("bar").replaceChildren(...parts.map(([color, n], i) =>
+    el("span", { style: `flex:${n};background:var(${color});animation-delay:${i * 60}ms` })));
+  $("bar-left").textContent = `账单 ${total} 行：已匹配 ${s.matched}` +
+    (s.ignored_refund_pairs ? `，退款对 ${s.ignored_refund_pairs}` : "") +
+    `，缺失 ${s.missing}` + (dropped ? `，丢弃 ${dropped}` : "");
+  $("bar-right").textContent = `账本多出 ${s.extra} 条`;
+}
+
+function renderTabs(r) {
+  const counts = {
+    missing: r.summary.missing, extra: r.summary.extra, matched: r.summary.matched,
+    ambiguous: r.summary.ambiguous, dropped: r.dropped.length,
+  };
+  const keys = Object.keys(VIEWS).filter((k) => k === "output" || k === "missing" || k === "extra" || counts[k] > 0);
+  if (!keys.includes(active)) active = "missing";
+  $("tabs").replaceChildren(...keys.map((key) => {
+    const v = VIEWS[key];
+    const tab = el("button", { class: "tab", type: "button", role: "tab", "aria-selected": String(key === active) },
+      el("span", { class: "dot", style: `background:var(${v.color})` }),
+      el("span", { class: "name" }, v.name),
+      key in counts ? el("span", { class: "n" }, String(counts[key])) : null);
+    tab.addEventListener("click", () => { active = key; renderTabs(r); renderView(r); });
+    return tab;
+  }));
+}
+
+function renderView(r) {
+  const view = $("view");
+  const v = VIEWS[active];
+  if (!v.rows) {
+    view.replaceChildren(el("pre", { class: "bean" }, r.output));
+    return;
+  }
+  const rows = v.rows(r);
+  const children = [el("div", { class: "view-note" }, v.note(r))];
+  if (!rows.length) {
+    children.push(el("div", { class: "empty" }, v.empty));
+  } else {
+    const table = el("table", {},
+      el("thead", {}, el("tr", {}, ...v.head.map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...rows.map((x) => el("tr", {}, ...v.row(x)))));
+    children.push(el("div", { class: "scroll" }, table));
+  }
+  view.replaceChildren(...children);
+}
+
+function render(r) {
+  result = r;
+  const files = chosen.map((f) => f.name).join("、");
+  $("result-sub").textContent = `${files} 对 ${$("ledger").value}`;
+  renderBar(r);
+  renderTabs(r);
+  renderView(r);
+  const fn = $("footnote");
+  fn.hidden = !r.unreported_providers.length;
+  fn.textContent = r.unreported_providers.length
+    ? `以下数据源尚未接入丢弃行记录，丢弃数为 0 不代表没有丢弃：${r.unreported_providers.join("、")}`
+    : "";
+  $("result").hidden = false;
+  $("result").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showError("");
+  if (!chosen.length) return showError("请先选择至少一个账单文件。");
+  if (!$("ledger").value.trim()) return showError("请填写账本路径，例如 ~/books/main.bean。");
+  const run = $("run");
+  run.disabled = true;
+  run.replaceChildren(el("span", { class: "spinner" }), "对账中");
+  try {
+    const files = await Promise.all(chosen.map(async (f) => ({ name: f.name, content: await readBase64(f) })));
+    const resp = await fetch("/api/reconcile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ledger: $("ledger").value, files }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || resp.statusText);
+    render(data);
+  } catch (e) {
+    showError(`对账失败：${e.message || e}`);
+  } finally {
+    run.disabled = false;
+    run.replaceChildren("开始对账");
+  }
+});
+
+$("download").addEventListener("click", () => {
+  if (!result) return;
+  const url = URL.createObjectURL(new Blob([result.output], { type: "text/plain;charset=utf-8" }));
+  const a = el("a", { href: url, download: "pending.bean" });
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+$("copy").addEventListener("click", async () => {
+  if (!result) return;
+  const button = $("copy");
+  await navigator.clipboard.writeText(result.output);
+  button.textContent = "已复制";
+  setTimeout(() => { button.textContent = "复制 pending.bean"; }, 1500);
+});
+</script>
+</body>
+</html>

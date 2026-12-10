@@ -101,6 +101,16 @@ bean-sieve providers
 bean-sieve completion bash
 ```
 
+## 网页界面
+
+```bash
+bean-sieve serve
+```
+
+`serve` 在本机启动一个网页并用浏览器打开：选择账单文件、填写账本路径后点「开始对账」，页面列出缺失、Extra、已匹配、歧义匹配与丢弃行，计数与 `reconcile` 的汇总一致，`pending.bean` 可以预览、复制或下载。
+
+服务只监听 `127.0.0.1`，账单在本机的临时目录里处理，对账结束即删除，不会上传到任何地方。配置文件的查找方式与其他命令相同，也可以用 `-c` 指定；账本路径默认取配置里的 `defaults.ledger`，`-l` 可以另外指定，页面上也能直接修改。默认端口是 8765，用 `--port` 更换（`--port 0` 自动选一个空闲端口）；加 `--no-browser` 只启动服务、不打开浏览器。
+
 ## Python API
 
 ```python

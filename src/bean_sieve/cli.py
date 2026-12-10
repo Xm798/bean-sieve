@@ -422,6 +422,62 @@ def check(files, ledger, config_path, provider, date_range, strict, verbose):
         raise click.Abort() from None
 
 
+@main.command()
+@click.option(
+    "-l",
+    "--ledger",
+    type=click.Path(exists=True),
+    help="Ledger path prefilled on the page (default: defaults.ledger in config)",
+)
+@click.option(
+    "-c",
+    "--config",
+    "config_path",
+    type=click.Path(exists=True),
+    help="Config file path",
+)
+@click.option(
+    "--port", type=int, default=8765, show_default=True, help="Port (0: any free)"
+)
+@click.option("--no-browser", is_flag=True, help="Do not open a browser")
+def serve(ledger, config_path, port, no_browser):
+    """
+    Open a local web page for reconciling statements.
+
+    The server listens on 127.0.0.1 only; statements are processed on this
+    machine.
+    """
+    import webbrowser
+
+    from .web import create_server
+
+    config_file = resolve_config_path(config_path)
+    config = load_config(config_file) if config_file else None
+    try:
+        ledger_path = resolve_ledger_path(ledger, config, config_file).resolve()
+    except click.UsageError:
+        ledger_path = None
+
+    try:
+        server = create_server(config_file, ledger_path, port)
+    except OSError as e:
+        console.print(f"[red]Error:[/red] cannot listen on port {port}: {e}")
+        raise click.Abort() from None
+
+    if config_file:
+        console.print(f"Config: {config_file}")
+    console.print(f"[bold]Bean-Sieve is running at[/bold] {server.url}")
+    console.print("Press Ctrl+C to stop.")
+    if not no_browser:
+        webbrowser.open(server.url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
 @main.command("providers")
 def list_providers_cmd():
     """List available statement providers."""
