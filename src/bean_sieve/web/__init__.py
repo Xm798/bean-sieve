@@ -262,7 +262,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._trusted():
             return
         if self.path == "/":
-            page = resources.files(__package__).joinpath("index.html").read_bytes()
+            page = resources.files(__name__).joinpath("index.html").read_bytes()
             self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
         elif self.path == "/api/defaults":
             ledger = self.sieve.ledger_path
