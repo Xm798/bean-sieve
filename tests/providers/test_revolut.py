@@ -14,6 +14,7 @@ from pathlib import Path
 import fitz
 import pytest
 
+from bean_sieve.core.coverage import CoverageEntry, select
 from bean_sieve.core.metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.revolut import RevolutProvider
@@ -72,6 +73,9 @@ class _Statement:
 
     title: str = "USD Statement"
     span: str = _SPAN
+    generated: str | None = "Generated on Apr 2, 2030"
+    generated_pages: tuple[int, ...] = (1, 2)
+    generated_twice: bool = False
     reverted_span: str | None = None
     fees_span: str | None = None
     summary: tuple[str, str, str, str] = ("$71.02", "$169.17", "$322.46", "$224.31")
@@ -102,7 +106,10 @@ class _Statement:
 
         def furniture(number: int) -> None:
             right(555.6, 69.6, self.title, 20.6)
-            right(553.5, 92.0, "Generated on Apr 2, 2030")
+            if self.generated is not None and number in self.generated_pages:
+                right(553.5, 92.0, self.generated)
+                if self.generated_twice:
+                    right(553.5, 116.0, self.generated)
             right(555.6, 104.4, "Revolut Technologies Inc.")
             put(85.4, 741.2, "Report lost or stolen card")
             put(188.2, 740.9, "placeholder-legal-text", 6.2)
@@ -362,6 +369,150 @@ def test_other_ranges_are_clipped_exports(
     assert (coverage.start, coverage.end) == (start, end)
     assert (coverage.source, coverage.clip) == ("export", True)
     assert {t.statement_period for t in txns} == {(start, end)}
+
+
+@pytest.mark.parametrize(
+    ("generated", "source"),
+    [
+        ("Generated on Apr 1, 2030", "statement"),
+        ("Generated on March 31, 2030", "export"),
+        ("Generated on Mar 17, 2030", "export"),
+        ("Generated on Mar 1, 2030", "export"),
+    ],
+)
+def test_whole_month_generated_by_its_last_day_is_an_export(
+    tmp_path: Path, generated: str, source: str
+) -> None:
+    provider, path, txns = _parse(_Statement(generated=generated), tmp_path)
+
+    [coverage] = provider.coverage(path, txns)
+    assert (coverage.start, coverage.end) == (date(2030, 3, 1), date(2030, 3, 31))
+    assert (coverage.source, coverage.clip) == (source, source == "export")
+
+
+def test_generated_before_the_range_raises(tmp_path: Path) -> None:
+    _raises(
+        _Statement(generated="Generated on Feb 28, 2030"),
+        tmp_path,
+        "generated on 2030-02-28, before the statement range starts on 2030-03-01",
+    )
+
+
+@pytest.mark.parametrize(
+    ("generated", "message"),
+    [
+        (None, r"page 1: no 'Generated on <date>' line"),
+        ("Generated on Marc 40, 2030", "page 1: unreadable date on the 'Generated on'"),
+        ("Generated on Feb 30, 2030", "page 1: unreadable date on the 'Generated on'"),
+        ("Generated on 2030-04-02", "page 1: unreadable date on the 'Generated on'"),
+    ],
+)
+def test_missing_or_unreadable_generation_date_raises(
+    tmp_path: Path, generated: str | None, message: str
+) -> None:
+    _raises(_Statement(generated=generated), tmp_path, message)
+
+
+def test_two_generation_lines_raise(tmp_path: Path) -> None:
+    _raises(
+        _Statement(generated_twice=True),
+        tmp_path,
+        "page 1: several 'Generated on' lines above the body",
+    )
+
+
+def test_generation_line_on_a_later_page_only_raises(tmp_path: Path) -> None:
+    _raises(
+        _Statement(generated_pages=(2,)),
+        tmp_path,
+        "page 1: no 'Generated on <date>' line",
+    )
+
+
+def _february(year: int, last_day: int, generated: str) -> _Statement:
+    def moved(rows: list[_Row]) -> list[_Row]:
+        return [
+            replace(r, day=r.day.replace("Mar", "Feb").replace("2030", str(year)))
+            for r in rows
+        ]
+
+    return _Statement(
+        span=f"February 1, {year} to February {last_day}, {year}",
+        generated=f"Generated on {generated}",
+        rows=moved(_rows()),
+        reverted=moved(_reverted()),
+    )
+
+
+@pytest.mark.parametrize(
+    ("year", "last_day", "generated", "source"),
+    [
+        (2032, 29, "Feb 29, 2032", "export"),
+        (2032, 29, "Mar 1, 2032", "statement"),
+        (2031, 28, "Feb 28, 2031", "export"),
+        (2031, 28, "Mar 1, 2031", "statement"),
+    ],
+)
+def test_february_is_complete_once_generated_after_its_last_day(
+    tmp_path: Path, year: int, last_day: int, generated: str, source: str
+) -> None:
+    provider, path, txns = _parse(_february(year, last_day, generated), tmp_path)
+
+    [coverage] = provider.coverage(path, txns)
+    assert (coverage.start, coverage.end) == (
+        date(year, 2, 1),
+        date(year, 2, last_day),
+    )
+    assert (coverage.source, coverage.clip) == (source, source == "export")
+
+
+def test_partial_range_generated_after_it_ends_is_an_export(tmp_path: Path) -> None:
+    statement = _Statement(span="March 3, 2030 to March 31, 2030")
+    provider, path, txns = _parse(statement, tmp_path)
+
+    [coverage] = provider.coverage(path, txns)
+    assert (coverage.source, coverage.clip) == ("export", True)
+
+
+@pytest.mark.parametrize("late_first", [True, False])
+def test_month_generated_late_wins_over_one_generated_early(
+    tmp_path: Path, late_first: bool
+) -> None:
+    provider = RevolutProvider()
+    files = {
+        "late": _Statement(generated="Generated on Apr 2, 2030"),
+        "early": _Statement(generated="Generated on Mar 31, 2030"),
+    }
+    order = ["late", "early"] if late_first else ["early", "late"]
+    ranks = {kind: i for i, kind in enumerate(provider.coverage_priority)}
+    entries = []
+    for name in order:
+        path = files[name].write(tmp_path / f"{name}.pdf")
+        txns = provider.parse(path)
+        entries.extend(
+            CoverageEntry("revolut", path, c, ranks[c.source])
+            for c in provider.coverage(path, txns)
+        )
+
+    selection = select(entries)
+
+    [drop] = selection.drops
+    assert (drop.entry.path.stem, [w.path.stem for w in drop.winners]) == (
+        "early",
+        ["late"],
+    )
+    assert drop.rows == drop.entry.coverage.rows
+    assert selection.keep(drop.entry.coverage.rows) == []
+    assert selection.mismatches == []
+
+
+def test_generation_error_does_not_quote_the_line(tmp_path: Path) -> None:
+    path = _Statement(generated="Generated on Marc 40, 2030").write(
+        tmp_path / "statement.pdf"
+    )
+    with pytest.raises(ValueError) as info:
+        RevolutProvider().parse(path)
+    assert "Marc 40" not in str(info.value)
 
 
 def test_coverage_before_parse_raises(tmp_path: Path) -> None:

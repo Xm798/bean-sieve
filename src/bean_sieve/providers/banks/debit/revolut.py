@@ -86,6 +86,7 @@ _FEE_ROWS = frozenset({"Standard Delivery Charge"})
 
 _LONG_DATE_RE = re.compile(r"^([A-Z][a-z]+) (\d{1,2}), (\d{4})$")
 _SHORT_DATE_RE = re.compile(r"^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})$")
+_GENERATED_RE = re.compile(r"^Generated on (.+)$")
 _DIGITS = r"\d{1,3}(?:,\d{3})*\.\d{2}"
 _AMOUNT_RE = re.compile(rf"^\$({_DIGITS})$")
 
@@ -193,6 +194,7 @@ class _Summary:
 class _Statement:
     currency: str
     period: tuple[date, date]
+    generated: date
     summary: _Summary
     rows: list[_Row]
     reverted: list[_Row]
@@ -243,6 +245,28 @@ def _heading(text: str) -> tuple[str, re.Match[str]] | None:
     return None
 
 
+def _date_parts(
+    pattern: re.Pattern[str], months: dict[str, int], text: str
+) -> tuple[int, int, int] | None:
+    match = pattern.match(text)
+    month = months.get(match[1]) if match else None
+    if match is None or month is None:
+        return None
+    return int(match[3]), month, int(match[2])
+
+
+def _calendar_date(text: str) -> date | None:
+    parts = _date_parts(_SHORT_DATE_RE, ENGLISH_MONTHS, text) or _date_parts(
+        _LONG_DATE_RE, ENGLISH_MONTH_NAMES, text
+    )
+    if parts is None:
+        return None
+    try:
+        return date(*parts)
+    except ValueError:
+        return None
+
+
 def _amount(text: str) -> Decimal | None:
     match = _AMOUNT_RE.match(text)
     return Decimal(match[1].replace(",", "")) if match else None
@@ -259,22 +283,20 @@ class _Reader:
         return ValueError(f"{where}: {message}")
 
     def long_date(self, text: str) -> date:
-        match = _LONG_DATE_RE.match(text)
-        month = ENGLISH_MONTH_NAMES.get(match[1]) if match else None
-        if match is None or month is None:
+        parts = _date_parts(_LONG_DATE_RE, ENGLISH_MONTH_NAMES, text)
+        if parts is None:
             raise self.error(f"unreadable date {text!r}")
         try:
-            return date(int(match[3]), month, int(match[2]))
+            return date(*parts)
         except ValueError:
             raise self.error(f"invalid date {text!r}") from None
 
     def short_date(self, text: str, page: int) -> date | None:
-        match = _SHORT_DATE_RE.match(text)
-        month = ENGLISH_MONTHS.get(match[1]) if match else None
-        if match is None or month is None:
+        parts = _date_parts(_SHORT_DATE_RE, ENGLISH_MONTHS, text)
+        if parts is None:
             return None
         try:
-            return date(int(match[3]), month, int(match[2]))
+            return date(*parts)
         except ValueError:
             raise self.error(f"invalid date {text!r}", page) from None
 
@@ -289,6 +311,7 @@ class _Reader:
         if not pages:
             raise self.error("no pages")
         currency: str | None = None
+        generated: date | None = None
         sections: list[_Section] = []
         for number, cells in enumerate(pages, start=1):
             title = self.title(
@@ -296,6 +319,9 @@ class _Reader:
                 number,
             )
             if currency is None:
+                generated = self.generated(
+                    [c for c in cells if c.top < _BODY_TOP], number
+                )
                 currency = title
                 if currency not in _SUPPORTED_CURRENCIES:
                     raise self.error(
@@ -312,8 +338,8 @@ class _Reader:
             )
             lines = cell_lines(c for c in cells if _BODY_TOP <= c.top < _FOOTER_TOP)
             self.split_sections(lines, number, sections)
-        assert currency is not None
-        return self.statement(currency, sections)
+        assert currency is not None and generated is not None
+        return self.statement(currency, generated, sections)
 
     def title(self, cells: list[PdfCell], page: int) -> str:
         titles = [
@@ -324,6 +350,17 @@ class _Reader:
         if len(titles) != 1:
             raise self.error("no '<currency> Statement' title", page)
         return titles[0]
+
+    def generated(self, cells: list[PdfCell], page: int) -> date:
+        matches = [m for cell in cells if (m := _GENERATED_RE.match(cell.text))]
+        if not matches:
+            raise self.error("no 'Generated on <date>' line above the body", page)
+        if len(matches) > 1:
+            raise self.error("several 'Generated on' lines above the body", page)
+        day = _calendar_date(matches[0][1])
+        if day is None:
+            raise self.error("unreadable date on the 'Generated on' line", page)
+        return day
 
     def page_number(self, cells: list[PdfCell], page: int, total: int) -> None:
         for line in cell_lines(cells):
@@ -370,13 +407,20 @@ class _Reader:
                 )
             sections.append(_Section(found[0], found[1], page))
 
-    def statement(self, currency: str, sections: list[_Section]) -> _Statement:
+    def statement(
+        self, currency: str, generated: date, sections: list[_Section]
+    ) -> _Statement:
         by_kind = self.check_order(sections)
 
         table = by_kind[_TRANSACTIONS]
         period = self.period(table)
         if period[0] > period[1]:
             raise self.error(f"statement range ends before it starts: {table.match[0]}")
+        if generated < period[0]:
+            raise self.error(
+                f"generated on {generated}, before the statement range starts"
+                f" on {period[0]}"
+            )
         for kind in (_REVERTED, _FEES):
             if kind in by_kind and self.period(by_kind[kind]) != period:
                 raise self.error(
@@ -399,6 +443,7 @@ class _Reader:
         return _Statement(
             currency=currency,
             period=period,
+            generated=generated,
             summary=self.summary(by_kind[_SUMMARY]),
             rows=rows,
             reverted=reverted,
@@ -701,10 +746,11 @@ class RevolutProvider(BaseProvider):
     Provider for the Revolut (US) account statement PDF of one currency.
 
     File format:
-    - Title ``USD Statement``; a Balance summary (opening, money out, money
-      in, closing), then ``Account transactions from <start> to <end>``
-      listing completed transactions oldest first: Date | Description |
-      Money out | Money in | Balance, amounts ``$``-prefixed and unsigned
+    - Title ``USD Statement`` above ``Generated on <Mon D, YYYY>``; a
+      Balance summary (opening, money out, money in, closing), then
+      ``Account transactions from <start> to <end>`` listing completed
+      transactions oldest first: Date | Description | Money out | Money in |
+      Balance, amounts ``$``-prefixed and unsigned
     - Small detail lines under a row: ``From:``, ``To:``, ``Card:``, ``Total
       without Fees`` with the amount net of fees, the exchange fee and the
       Revolut rate with the original amount of a foreign-currency payment
@@ -771,15 +817,17 @@ class RevolutProvider(BaseProvider):
 
         start, end = statement.period
         self.assign_statement_periods(transactions, statement.period)
-        # A whole calendar month is the monthly statement; any other range was
-        # chosen in the app, so it only fills days no monthly statement covers.
-        whole_month = _is_whole_month(start, end)
+        # A whole calendar month generated after it ended is the monthly
+        # statement. Any other range was chosen in the app, and one generated
+        # by its last day may still lack that day's later rows, so either only
+        # fills days no monthly statement covers.
+        complete = _is_whole_month(start, end) and statement.generated > end
         self._coverages[file_path] = Coverage(
             currency,
             start,
             end,
-            source="statement" if whole_month else "export",
-            clip=not whole_month,
+            source="statement" if complete else "export",
+            clip=not complete,
         )
         return transactions
 
