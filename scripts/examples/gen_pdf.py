@@ -1029,12 +1029,12 @@ def sofi_debit(out_dir: Path) -> None:
     statement.block(
         "Checking Account - 1111",
         "100000001111",
-        ("$4,285.40", "$3.11", "1.00%", "$3,210.00", "$3.05"),
+        ("$4,273.57", "$2.96", "1.00%", "$3,210.00", "$3.05"),
         [
-            ("Mar 31, 2030", "Interest Earned", "Interest earned", "$3.11", "$4,285.40", "309-1"),
-            ("Mar 24, 2030", "Debit Card", "STORE-E", "-$19.85", "$4,282.29", "308-900008001"),
-            ("Mar 20, 2030", "Bonus", "promo-d bonus", "$145.00", "$4,302.14", "307-900007001"),
-            ("Mar 17, 2030", "Deposit", "From Savings - 2222", "$250.00", "$4,157.14", "306-900006002"),
+            ("Mar 31, 2030", "Interest Earned", "Interest earned", "$2.96", "$4,273.57", "309-1"),
+            ("Mar 24, 2030", "Debit Card", "STORE-E", "-$19.85", "$4,270.61", "308-900008001"),
+            ("Mar 20, 2030", "Bonus", "promo-d bonus", "$147.94", "$4,290.46", "307-900007001"),
+            ("Mar 17, 2030", "Deposit", "From Savings - 2222", "$235.38", "$4,142.52", "306-900006002"),
             ("Mar 9, 2030", "Withdrawal", "To Savings - 2222", "-$1,640.00", "$3,907.14", "304-900004001"),
             ("Mar 5, 2030", "Direct Payment", "utility-c payment", "-$87.65", "$5,547.14", "303-900003001"),
             ("Mar 5, 2030", "Debit Card", "MERCHANT B", "-$43.21", "$5,634.79", "302-900002001"),
@@ -1044,11 +1044,11 @@ def sofi_debit(out_dir: Path) -> None:
     statement.block(
         "Savings Account - 2222",
         "100000002222",
-        ("$2,198.19", "$8.19", "4.15%", "$800.00", "$15.26"),
+        ("$2,147.35", "$8.19", "4.15%", "$734.54", "$15.26"),
         [
-            ("Mar 31, 2030", "Interest Earned", "Interest earned", "$8.19", "$2,198.19", "53-1"),
-            ("Mar 17, 2030", "Withdrawal", "To Checking - 1111", "-$250.00", "$2,190.00", "52-900006001"),
-            ("Mar 9, 2030", "Deposit", "From Checking - 1111", "$1,640.00", "$2,440.00", "51-900004002"),
+            ("Mar 31, 2030", "Interest Earned", "Interest earned", "$8.19", "$2,147.35", "53-1"),
+            ("Mar 17, 2030", "Withdrawal", "To Checking - 1111", "-$235.38", "$2,139.16", "52-900006001"),
+            ("Mar 9, 2030", "Deposit", "From Checking - 1111", "$1,640.00", "$2,374.54", "51-900004002"),
         ],
     )  # fmt: skip
     statement.pdf.save(out_dir / "sofi_203003.pdf")
@@ -1089,8 +1089,8 @@ def capitalone_credit(out_dir: Path) -> None:
         (131.3, "Cash Advances", "+ $0.00"),
         (145.2, "Fees Charged", "+ $0.00"),
         (159.1, "Interest Charged", "+ $0.00"),
-        (219.1, "Credit Line", "$2,500.00"),
-        (232.8, "Credit Line Available", "$1,274.50"),
+        (219.1, "Credit Line", "$2,647.83"),
+        (232.8, "Credit Line Available", "$1,422.33"),
     ]
     for top, label, value in summary:
         put(38.2, top, label)
@@ -1101,7 +1101,7 @@ def capitalone_credit(out_dir: Path) -> None:
     right(274.5 - fitz.get_text_length("$180.14", pdf.fontname, 9) - 2, 103.4, "-")
     # Payment Information values on the summary's lines.
     put(288.0, 103.5, "$1,225.50")
-    put(378.2, 103.5, "$35.00")
+    put(378.2, 103.5, "$37.99")
     put(488.2, 103.5, "02/20/2031")
     put(38.2, 174.3, "New Balance:", 11)
     right(274.5, 174.3, "$1,225.50", 11)
@@ -1117,9 +1117,9 @@ def capitalone_credit(out_dir: Path) -> None:
     # BALANCE sits within a line's tolerance of the column header below it.
     rewards = [
         (87.2, "PREVIOUS BALANCE", "$27.94"),
-        (102.3, "EARNED THIS PERIOD", "$13.57"),
+        (102.3, "EARNED THIS PERIOD", "$14.24"),
         (117.4, "REDEEMED THIS PERIOD", "$0.00"),
-        (134.5, "CASHBACK BONUS BALANCE", "$41.51"),
+        (134.5, "CASHBACK BONUS BALANCE", "$42.18"),
     ]
     for top, label, value in rewards:
         put(414.5, top, label)
@@ -1210,7 +1210,7 @@ def cncbi_credit(out_dir: Path) -> None:
     rates = [
         f"{'':19}*** FINANCE CHARGE ***",
         f"{'':42}ANNUAL RATE{'':10}APR",
-        f"{'':19}RETAIL PURCHASE{'':11}31.20%{'':11}35.60%",
+        f"{'':19}RETAIL PURCHASE{'':11}29.23%{'':11}33.96%",
         f"{'':19}CASH ADVANCE{'':14}26.70%{'':11}35.10%",
         f"{'':19}*-*-*-*-*-*-* LAST ITEM *-*-*-*-*-*-*",
     ]
@@ -1219,7 +1219,7 @@ def cncbi_credit(out_dir: Path) -> None:
             "HKD ACCOUNT NUMBER 6200-0000-1111-3006",
             row("12/02/31", "11/02/31", "SHOP ALPHA LTD", "83.70", "HONG KONG", "HKG", "100000021131000001"),
             row("20/02/31", "20/02/31", "IBANKING PAYMENT FROM 000011112222", "136.80CR"),
-            row("09/03/31", "09/03/31", "Card Welcome Offer", "260.00CR"),
+            row("09/03/31", "09/03/31", "Card Welcome Offer", "256.64CR"),
             row("09/03/31", "09/03/31", "LAST STATEMENT MONTHLY CASH REBATE", "3.15CR"),
             *rates,
             f"{'':10}{'*' * 73}",
@@ -1236,7 +1236,7 @@ def cncbi_credit(out_dir: Path) -> None:
         rates,
     ]  # fmt: skip
     summaries = [
-        ("HKD Account", "6200-0000-1111-3006", 278.5, ["136.80", "399.95", "83.70", "0.00", "0.00", "179.45CR"]),
+        ("HKD Account", "6200-0000-1111-3006", 278.5, ["136.80", "396.59", "83.70", "0.00", "0.00", "176.09CR"]),
         ("RMB Account", "8800-0000-1111-3006", 333.0, ["0.00", "456.35", "1,504.95", "0.00", "0.00", "1,048.60"]),
     ]  # fmt: skip
     labels = ["Previous Balance", "Payments/Credits", "Purchases/Debits", "Cash Advance", "Finance Charges", "Statement Balance"]  # fmt: skip
@@ -1259,7 +1259,7 @@ def cncbi_credit(out_dir: Path) -> None:
         put(437.9, 215.0, "9 MAR 2031")
         put(335.7, 244.9, "Payment Due Date", "helv", 7)
         put(432.8, 242.3, "30 MAR 2031")
-        put(443.0, 269.5, "HKD30000")
+        put(443.0, 269.5, "HKD27600")
         for label, account, top, amounts in summaries:
             put(73.3, top + 3.0, label, "helv", 7)
             put(126.7, top, account)
@@ -1485,13 +1485,13 @@ def bochk_debit(out_dir: Path) -> None:
     put(61, 344.2, "儲蓄賬戶", 11.5)
     heading(374.5, "港元儲蓄", "000-000-0-000001-0")
     row(406.2, "2030/02/25", "承前結餘", balance="3,086.52")
-    row(419.3, "2030/02/27", "POS轉賬交易", withdrawal="57.30", balance="3,029.22")
+    row(419.3, "2030/02/27", "POS轉賬交易", withdrawal="54.29", balance="3,032.23")
     put(113, 428.3, "MCI:2030/02/25/ MERCHANT A")
     put(113, 437.3, "REF0001")
-    row(450.5, "2030/02/27", "轉賬交易", deposit="7.93", balance="3,037.15")
+    row(450.5, "2030/02/27", "轉賬交易", deposit="7.93", balance="3,040.16")
     put(113, 459.5, "REBATE MCI:2030/02/25/ HKD")
     put(113, 468.5, "7.93/MERCHANT A REF0001")
-    row(481.7, "2030/03/02", "轉賬交易", deposit="9,418.60", balance="12,455.75")
+    row(481.7, "2030/03/02", "轉賬交易", deposit="9,418.60", balance="12,458.76")
     put(113, 490.7, "FPS/EMPLOYER B")
     put(113, 499.7, "NAME/FRN20300302PAYC00")
     put(113, 508.7, "01")
@@ -1500,13 +1500,13 @@ def bochk_debit(out_dir: Path) -> None:
         "2030/03/05",
         "自動櫃員機現金交易",
         withdrawal="1,470.00",
-        balance="10,985.75",
+        balance="10,988.76",
     )
     put(113, 530.9, "ATM")
-    row(544.1, "2030/03/09", "轉賬交易", withdrawal="1,093.45", balance="9,892.30")
+    row(544.1, "2030/03/09", "轉賬交易", withdrawal="1,093.45", balance="9,895.31")
     put(113, 553.1, "FPS DD/UTILITY C/REF02")
-    row(566.3, "2030/03/20", "利息", deposit="46.27", balance="9,938.57")
-    row(579.5, "2030/03/25", "今期結餘", balance="9,938.57")
+    row(566.3, "2030/03/20", "利息", deposit="46.27", balance="9,941.58")
+    row(579.5, "2030/03/25", "今期結餘", balance="9,941.58")
     heading(598.6, "外幣儲蓄", "000-000-0-000002-0")
     put(113, 630.2, "CNY")
     row(643.4, "2030/03/12", "轉賬交易", deposit="1,742.83", balance="1,742.83")
@@ -1698,7 +1698,7 @@ def cncbi_debit(out_dir: Path) -> None:
     put(56.7, 140.0, "CUSTOMER NAME", 8.0)
     title(249.6, "您的財務概況", "Your Portfolio Summary")
     put(84.9, 447.6, "Deposits")
-    right(303.9, 447.6, "12,827.15")
+    right(303.9, 447.6, "12,827.66")
 
     pdf.new_page()
     page(2)
@@ -1712,12 +1712,12 @@ def cncbi_debit(out_dir: Path) -> None:
     top = row(top, "07/08/2030", "多幣扣賬卡", "MCY Debit Card", withdrawal="314.27", balance="12,960.12")  # fmt: skip
     top = line(top, 109.7, "(Apple Pay: 0000)")
     top = line(top, 110.5, "MERCHANT C CITY D HKG TRAN DATE 06/08/2030")
-    top = row(top, "07/08/2030", "現金回贈", "Cash Rebate", deposit="3.14", balance="12,963.26")  # fmt: skip
+    top = row(top, "07/08/2030", "現金回贈", "Cash Rebate", deposit="3.65", balance="12,963.77")  # fmt: skip
     top = line(top, 110.5, "MERCHANT C CITY D HKG")
-    top = row(top, "15/08/2030", "本行內部轉賬支出", "Int. Transfer W/D", withdrawal="869.53", balance="12,093.73")  # fmt: skip
-    top = row(top, "30/08/2030", "利息存入", "Interest Credit", deposit="1.97", balance="12,095.70")  # fmt: skip
-    top = row(top, "30/08/2030", "賬戶結餘", "C/F BALANCE", balance="12,095.70")
-    top = summary(top + 1.5, "1,183.80", "5,932.59")
+    top = row(top, "15/08/2030", "本行內部轉賬支出", "Int. Transfer W/D", withdrawal="869.53", balance="12,094.24")  # fmt: skip
+    top = row(top, "30/08/2030", "利息存入", "Interest Credit", deposit="1.97", balance="12,096.21")  # fmt: skip
+    top = row(top, "30/08/2030", "賬戶結餘", "C/F BALANCE", balance="12,096.21")
+    top = summary(top + 1.5, "1,183.80", "5,933.10")
     top = block(top, "000-0-00000700", "CNY")
     top = row(top, "01/08/2030", "承上結餘", "B/F BALANCE", balance="731.45")
     top = row(top, "30/08/2030", "賬戶結餘", "C/F BALANCE", balance="731.45")
@@ -2065,9 +2065,9 @@ def dbshk_debit(out_dir: Path) -> None:
     words(36.9, 145.4, "港幣存款 HKD Deposits", 8)
     right(595.9, 146.3, "2,425.28", 8)
     words(36.9, 159.6, "外幣存款 FCY Deposits", 8)
-    right(595.9, 160.4, "3,083.87", 8)
+    right(595.9, 160.4, "3,084.47", 8)
     words(36.9, 174.0, "總計 Total", 8)
-    right(595.9, 174.8, "5,509.15", 8)
+    right(595.9, 174.8, "5,509.75", 8)
 
     pdf.new_page()
     furniture(3, dated=True)
@@ -2093,9 +2093,9 @@ def dbshk_debit(out_dir: Path) -> None:
     top = detail(top, "000001") + 5.7
     top = row(top, "15-APR-2030", "銀聯二維碼支付 UPI QR PAY MERCHANT C", "CNY", withdrawal="71.36", balance="2,499.21")  # fmt: skip
     top = detail(top, "000002") + 5.7
-    top = row(top, "30-APR-2030", "利息 INTEREST", "CNY", deposit="0.07", balance="2,499.28")  # fmt: skip
+    top = row(top, "30-APR-2030", "利息 INTEREST", "CNY", deposit="0.62", balance="2,499.83")  # fmt: skip
     top = detail(top, "INTEREST POSTING") + 5.7
-    top = closing(top, "CNY", "2,499.28", "2,712.58")
+    top = closing(top, "CNY", "2,499.83", "2,713.18")
     top = opening(top, "HKD", "2,639.18")
     top = row(top, "11-APR-2030", "流動理財轉賬提取 MB TRF W/D 000000002", "HKD", withdrawal="214.53", balance="2,424.65")  # fmt: skip
     top = detail(top, "00000000000000000003") + 5.7
@@ -2513,9 +2513,9 @@ def cncb_credit(out_dir: Path) -> None:
         pdf,
         "2030-03-20",
         "2030-04-08",
-        ("486.30", "486.30", "31.40", "31.40", "3.10"),
+        ("486.30", "486.30", "28.86", "28.86", "3.31"),
         [
-            ("20300305", "20300306", "CNY 31.40", "CNY 31.40", ["消费 store-a"]),
+            ("20300305", "20300306", "CNY 28.86", "CNY 28.86", ["消费 store-a"]),
             ("20300312", "20300312", "CNY -486.30", "CNY -486.30",
              ["自助还款－示例银行借记卡", "代扣"]),
         ],
@@ -2525,7 +2525,7 @@ def cncb_credit(out_dir: Path) -> None:
         pdf,
         "2030-04-20",
         "2030-05-09",
-        ("31.40", "1072.00", "317.00", "-723.60", "0.00"),
+        ("28.86", "1072.00", "317.00", "-726.14", "0.00"),
         [
             ("20300403", "20300404", "CNY 45.00", "CNY 45.00", ["消费 store-a"]),
             ("20300406", "20300407", "CNY 200.00", "CNY 200.00", ["网上消费 shop-b"]),
@@ -2766,9 +2766,9 @@ def revolut(out_dir: Path) -> None:
         (483.5, "Mar 5, 2030", "MERCHANT A", "$37.83", "", "$316.89",
          [("Total without Fees", "$37.83"), ("To: MERCHANT A, City-a, ST", ""), card]),
         (518.0, "Mar 9, 2030", "MERCHANT B", "$20.38", "", "$296.51",
-         [("Standard Exchange Rate outside market hours: $0.20", ""),
-          ("Total without Fees", "$20.18"),
-          ("Revolut Rate $1.00 = 7.19 CNY (ECB rate* $1.00 = 7.21 CNY)", "145.09 CNY"),
+         [("Standard Exchange Rate outside market hours: $0.62", ""),
+          ("Total without Fees", "$19.76"),
+          ("Revolut Rate $1.00 = 7.19 CNY (ECB rate* $1.00 = 7.21 CNY)", "142.07 CNY"),
           ("To: MERCHANT B*shop, City-b, CHN", ""), card]),
         (563.0, "Mar 12, 2030", "Standard Delivery Charge", "$10.71", "", "$285.80",
          [card]),
@@ -2803,9 +2803,9 @@ def revolut(out_dir: Path) -> None:
         192.2, [("Total without Fees", "$8.96"), ("To: MERCHANT C, City-c", ""), card]
     )
     fees = [
-        (258.8, f"Summary of fees from {span}", "$10.91"),
-        (313.5, "Summary of fees (prior month): February", "$2.35"),
-        (368.3, "Summary of fees · Year-to-Date", "$13.26"),
+        (258.8, f"Summary of fees from {span}", "$11.33"),
+        (313.5, "Summary of fees (prior month): February", "$2.34"),
+        (368.3, "Summary of fees · Year-to-Date", "$13.67"),
     ]
     for top, heading, amount in fees:
         put(39.7, top, heading, 12.4)

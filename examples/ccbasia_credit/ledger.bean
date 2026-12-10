@@ -9,5 +9,5 @@ option "operating_currency" "HKD"
   Expenses:Shopping
 
 2030-03-14 * "store-z" "recorded in the ledger, absent from the statement"
-  Liabilities:CreditCard:CCBAsia  -46.00 HKD
+  Liabilities:CreditCard:CCBAsia  -44.62 HKD
   Expenses:Shopping

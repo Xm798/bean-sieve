@@ -22,7 +22,7 @@
 
 ; Source: ledger.bean:16
 2030-07-15 * "store-b" "recorded in the ledger, absent from the statement"
-  Assets:Bank:ICBCAsia:HKDSavings  -23.40 HKD
+  Assets:Bank:ICBCAsia:HKDSavings  -24.07 HKD
   Expenses:Shopping
 
 

@@ -346,11 +346,11 @@ class TestExport:
 
     def test_summary_joins_description(self, tmp_path):
         rows: list[ExportRow] = [
-            ("20300105", "网银贷记业务|来账", "CNY", "+17.30", "17.30", "memo-a", "")
+            ("20300105", "网银贷记业务|来账", "CNY", "+17.59", "17.59", "memo-a", "")
         ]
         [txn] = parse(Export(rows=rows).write(tmp_path / "e.pdf"))
         assert txn.description == "网银贷记业务来账 | memo-a"
-        assert txn.metadata == {"balance": "17.30", "summary": "memo-a"}
+        assert txn.metadata == {"balance": "17.59", "summary": "memo-a"}
 
     def test_reversal_is_refund(self, tmp_path):
         provider = BEAChinaDebitProvider()
@@ -402,13 +402,13 @@ class TestExport:
     @pytest.mark.parametrize(
         ("row", "reason"),
         [
-            (("20300105", "来账", "CNY", "17.30", "17.30", "", ""), "交易金额"),
+            (("20300105", "来账", "CNY", "17.59", "17.59", "", ""), "交易金额"),
             (("20300105", "来账", "CNY", "+0.00", "0.00", "", ""), "0.00"),
-            (("20300105", "来账", "CNY", "+17.30", "-17.30", "", ""), "交易后余额"),
-            (("20300105", "来账", "USD", "+17.30", "17.30", "", ""), "币种"),
-            (("20300105", "", "CNY", "+17.30", "17.30", "", ""), "交易类型"),
-            (("20300401", "来账", "CNY", "+17.30", "17.30", "", ""), "outside"),
-            (("20300231", "来账", "CNY", "+17.30", "17.30", "", ""), "交易日期"),
+            (("20300105", "来账", "CNY", "+17.59", "-17.59", "", ""), "交易后余额"),
+            (("20300105", "来账", "USD", "+17.59", "17.59", "", ""), "币种"),
+            (("20300105", "", "CNY", "+17.59", "17.59", "", ""), "交易类型"),
+            (("20300401", "来账", "CNY", "+17.59", "17.59", "", ""), "outside"),
+            (("20300231", "来账", "CNY", "+17.59", "17.59", "", ""), "交易日期"),
         ],
     )
     def test_rejects_row(self, tmp_path, row, reason):
@@ -490,19 +490,19 @@ class TestStatement:
             (Statement(after_rows=[(211.0, "续行摘要")]), "交易日期"),
             (Statement(currency="USD"), "货币"),
             (
-                Statement(rows=[("2030/03/01", "来账", "17.30", "0.00", "17.30")]),
+                Statement(rows=[("2030/03/01", "来账", "17.59", "0.00", "17.59")]),
                 "outside",
             ),  # fmt: skip
             (
-                Statement(rows=[("2030/02/01", "来账", "17.30", "17.30", "17.30")]),
+                Statement(rows=[("2030/02/01", "来账", "17.59", "17.59", "17.59")]),
                 "exactly one",
             ),  # fmt: skip
             (
-                Statement(rows=[("2030/02/01", "来账", "0.00", "0.00", "17.30")]),
+                Statement(rows=[("2030/02/01", "来账", "0.00", "0.00", "17.59")]),
                 "exactly one",
             ),  # fmt: skip
             (
-                Statement(rows=[("2030/02/01", "来账", "-17.30", "0.00", "17.30")]),
+                Statement(rows=[("2030/02/01", "来账", "-17.59", "0.00", "17.59")]),
                 "存入",
             ),  # fmt: skip
             (

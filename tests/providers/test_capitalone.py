@@ -272,30 +272,30 @@ def test_payments_summary_sign_in_one_span(tmp_path: Path) -> None:
 
 def test_credit_balances_are_signed(tmp_path: Path) -> None:
     statement = _purchases_only(
-        [("01/05", "MERCHANT E CA", "$20.00")],
-        "$20.00",
-        previous="- $50.00",
-        new="- $30.00",
+        [("01/05", "MERCHANT E CA", "$21.95")],
+        "$21.95",
+        previous="- $58.61",
+        new="- $36.66",
     )
 
     _, _, txns = _parse(statement, tmp_path)
 
-    assert [t.amount for t in txns] == [Decimal("20.00")]
+    assert [t.amount for t in txns] == [Decimal("21.95")]
 
 
 def test_payments_only(tmp_path: Path) -> None:
     statement = _Statement(
         sections=[
-            _Section("PAYMENTS AND CREDITS", [("01/10", "PAYMENT-A", "- $1,200.00")])
+            _Section("PAYMENTS AND CREDITS", [("01/10", "PAYMENT-A", "- $1,187.46")])
         ],
-        previous="$1,200.00",
-        payments=["$1,200.00"],
+        previous="$1,187.46",
+        payments=["$1,187.46"],
     )
 
     _, _, txns = _parse(statement, tmp_path)
 
     assert [(t.date, t.amount) for t in txns] == [
-        (date(2031, 1, 10), Decimal("-1200.00"))
+        (date(2031, 1, 10), Decimal("-1187.46"))
     ]
 
 
@@ -328,11 +328,11 @@ def test_coverage_is_the_printed_cycle(tmp_path: Path) -> None:
 def test_coverage_per_section_card(tmp_path: Path) -> None:
     statement = _Statement(
         sections=[
-            _Section("PURCHASES", [("01/05", "MERCHANT E CA", "$20.00")]),
-            _Section("PURCHASES", [("01/06", "MERCHANT F CA", "$30.00")], card="1357"),
+            _Section("PURCHASES", [("01/05", "MERCHANT E CA", "$21.95")]),
+            _Section("PURCHASES", [("01/06", "MERCHANT F CA", "$31.89")], card="1357"),
         ],
-        transactions="+ $50.00",
-        new="$50.00",
+        transactions="+ $53.84",
+        new="$53.84",
     )
 
     provider, path, txns = _parse(statement, tmp_path)
@@ -340,14 +340,14 @@ def test_coverage_per_section_card(tmp_path: Path) -> None:
     assert [t.card_last4 for t in txns] == ["2468", "1357"]
     coverages = provider.coverage(path, txns)
     assert [(c.account, [t.amount for t in c.rows]) for c in coverages] == [
-        ("2468", [Decimal("20.00")]),
-        ("1357", [Decimal("30.00")]),
+        ("2468", [Decimal("21.95")]),
+        ("1357", [Decimal("31.89")]),
     ]
 
 
 def test_coverage_header_card_comes_first(tmp_path: Path) -> None:
     statement = _purchases_only(
-        [("01/05", "MERCHANT E CA", "$20.00")], "$20.00", card="9999"
+        [("01/05", "MERCHANT E CA", "$21.95")], "$21.95", card="9999"
     )
     statement.sections[0].card = "1357"
 
@@ -387,10 +387,10 @@ def test_unsupported_section_raises(tmp_path: Path, title: str) -> None:
     ("field_name", "value", "label"),
     [
         ("fees", "+ $10.00", "Fees Charged"),
-        ("interest", "+ $1.23", "Interest Charged"),
-        ("cash_advances", "+ $20.00", "Cash Advances"),
+        ("interest", "+ $1.67", "Interest Charged"),
+        ("cash_advances", "+ $21.95", "Cash Advances"),
         ("total_fees", "$10.00", "TOTAL FEES FOR THIS PERIOD"),
-        ("total_interest", "$1.23", "TOTAL INTEREST FOR THIS PERIOD"),
+        ("total_interest", "$1.67", "TOTAL INTEREST FOR THIS PERIOD"),
     ],
 )
 def test_non_zero_fee_interest_or_cash_raises(
@@ -469,61 +469,61 @@ def test_unexpected_line_in_section_raises(tmp_path: Path) -> None:
 
 
 def test_purchase_with_minus_sign_raises(tmp_path: Path) -> None:
-    statement = _purchases_only([("01/05", "MERCHANT E CA", "- $20.00")], "$20.00")
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "- $21.95")], "$21.95")
 
     _raises(statement, tmp_path, "wrong sign for the PURCHASES section")
 
 
 def test_unsigned_payment_raises(tmp_path: Path) -> None:
     statement = _Statement(
-        sections=[_Section("PAYMENTS AND CREDITS", [("01/10", "PAYMENT-A", "$20.00")])],
-        previous="$20.00",
-        payments=["$20.00"],
+        sections=[_Section("PAYMENTS AND CREDITS", [("01/10", "PAYMENT-A", "$21.95")])],
+        previous="$21.95",
+        payments=["$21.95"],
     )
 
     _raises(statement, tmp_path, "wrong sign for the PAYMENTS AND CREDITS section")
 
 
 def test_rows_continue_on_a_later_page_under_fresh_headings(tmp_path: Path) -> None:
-    statement = _purchases_only([("01/05", "MERCHANT E CA", "$20.00")], "$90.00")
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$98.22")
     statement.continued = [
-        _Section("PURCHASES", [("01/06", "MERCHANT F CA", "$30.00")]),
-        _Section("PURCHASES", [("01/07", "MERCHANT G CA", "$40.00")], card="1357"),
+        _Section("PURCHASES", [("01/06", "MERCHANT F CA", "$31.89")]),
+        _Section("PURCHASES", [("01/07", "MERCHANT G CA", "$44.38")], card="1357"),
     ]
 
     provider, path, txns = _parse(statement, tmp_path)
 
     assert [(t.amount, t.card_last4, t.source_line) for t in txns] == [
-        (Decimal("20.00"), "2468", 1),
-        (Decimal("30.00"), "2468", 2),
-        (Decimal("40.00"), "1357", 3),
+        (Decimal("21.95"), "2468", 1),
+        (Decimal("31.89"), "2468", 2),
+        (Decimal("44.38"), "1357", 3),
     ]
     coverages = provider.coverage(path, txns)
     assert [(c.account, len(c.rows)) for c in coverages] == [("2468", 2), ("1357", 1)]
 
 
 def test_rows_continuing_without_heading_raise(tmp_path: Path) -> None:
-    statement = _purchases_only([("01/05", "MERCHANT E CA", "$20.00")], "$20.00")
-    statement.orphan_rows = [("01/06", "MERCHANT F CA", "$30.00")]
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$21.95")
+    statement.orphan_rows = [("01/06", "MERCHANT F CA", "$31.89")]
 
     _raises(statement, tmp_path, "page 3: row .* outside every section")
 
 
 def test_invalid_row_date_raises(tmp_path: Path) -> None:
-    statement = _purchases_only([("13/05", "MERCHANT E CA", "$20.00")], "$20.00")
+    statement = _purchases_only([("13/05", "MERCHANT E CA", "$21.95")], "$21.95")
 
     _raises(statement, tmp_path, "page 2: invalid month/day 13/05")
 
 
 def test_missing_trans_line_raises(tmp_path: Path) -> None:
-    statement = _purchases_only([("01/05", "MERCHANT E CA", "$20.00")], "$20.00")
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$21.95")
     statement.sections[0].trans_line = False
 
     _raises(statement, tmp_path, "expected 'TRANS.' under the PURCHASES heading")
 
 
 def test_missing_column_header_raises(tmp_path: Path) -> None:
-    statement = _purchases_only([("01/05", "MERCHANT E CA", "$20.00")], "$20.00")
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$21.95")
     statement.sections[0].column_header = False
 
     _raises(statement, tmp_path, "expected 'DATE PURCHASES AMOUNT'")

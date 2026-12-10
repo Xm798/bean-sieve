@@ -529,7 +529,7 @@ LEDGER = """
   Expenses:Misc
 
 2031-01-15 * "payee-x" "absent from the statement"
-  Assets:Bank:HSBCHK:HKD  -37.40 HKD
+  Assets:Bank:HSBCHK:HKD  -38.94 HKD
   Expenses:Misc
 """
 

@@ -13,7 +13,7 @@ option "operating_currency" "HKD"
 
 ; Booked on the card trade date; the statement row is posted two days later.
 2030-02-25 * "MERCHANT A" "shopping"
-  Assets:Bank:BOCHK:HKD  -57.30 HKD
+  Assets:Bank:BOCHK:HKD  -54.29 HKD
   Expenses:Shopping
 
 2030-03-02 * "EMPLOYER B" "salary"

@@ -9,7 +9,7 @@
     source: "bochk_debit"
     matched_rule: "^REBATE MCI:"
     transaction_type: "轉賬交易"
-    balance: "3037.15"
+    balance: "3040.16"
     Assets:Bank:BOCHK:HKD  7.93 HKD
     Income:Rebate:BOCHK  -7.93 HKD
 
@@ -18,7 +18,7 @@
     source: "bochk_debit"
     matched_rule: "UTILITY C"
     transaction_type: "轉賬交易"
-    balance: "9892.30"
+    balance: "9895.31"
     Assets:Bank:BOCHK:HKD  -1093.45 HKD
     Expenses:Utilities  1093.45 HKD
 
@@ -36,7 +36,7 @@
     source: "bochk_debit"
     matched_rule: "^利息$"
     transaction_type: "利息"
-    balance: "9938.57"
+    balance: "9941.58"
     Assets:Bank:BOCHK:HKD  46.27 HKD
     Income:Bank:Interest  -46.27 HKD
 
@@ -64,4 +64,4 @@
 
 
 2030-03-26 balance Assets:Bank:BOCHK:CNY  1543.86 CNY
-2030-03-26 balance Assets:Bank:BOCHK:HKD  9938.57 HKD
+2030-03-26 balance Assets:Bank:BOCHK:HKD  9941.58 HKD

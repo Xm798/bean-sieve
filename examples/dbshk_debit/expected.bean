@@ -32,9 +32,9 @@
     card_last4: "0600"
     source: "dbshk_debit"
     matched_rule: "^利息"
-    balance: "2499.28"
-    Assets:Bank:DBSHK:Savings  0.07 CNY
-    Income:Bank:Interest  -0.07 CNY
+    balance: "2499.83"
+    Assets:Bank:DBSHK:Savings  0.62 CNY
+    Income:Bank:Interest  -0.62 CNY
 
 2030-04-30 * "利息 INTEREST INTEREST POSTING"
     card_last4: "0600"
@@ -58,6 +58,6 @@
   Expenses:Shopping
 
 
-2030-05-01 balance Assets:Bank:DBSHK:Savings  2499.28 CNY
+2030-05-01 balance Assets:Bank:DBSHK:Savings  2499.83 CNY
 2030-05-01 balance Assets:Bank:DBSHK:Savings  2425.28 HKD
 2030-05-01 balance Assets:Bank:DBSHK:Savings  47.55 USD

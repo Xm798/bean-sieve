@@ -374,7 +374,7 @@ def test_coverage_per_sub_account(statement: Path) -> None:
 def test_quiet_sub_account_still_covers_its_cycle(tmp_path: Path) -> None:
     path = write_statement(
         tmp_path / "quiet.pdf",
-        [hkd_block(previous="47.00", rows=[]), rmb_block()],
+        [hkd_block(previous="46.77", rows=[]), rmb_block()],
     )
     provider = HSBCHKCreditProvider()
     txns = provider.parse(path)
@@ -392,8 +392,8 @@ def test_consecutive_statements_chain_their_cycles(tmp_path: Path) -> None:
     december = write_statement(
         tmp_path / "dec.pdf",
         [
-            hkd_block(previous="26.00", rows=[Row("01DEC", "30NOV", "CAFE-A", "23.00", city="HKG", country="HK")]),
-            rmb_block(previous="34.00", rows=[], split=None),
+            hkd_block(previous="25.24", rows=[Row("01DEC", "30NOV", "CAFE-A", "22.71", city="HKG", country="HK")]),
+            rmb_block(previous="35.46", rows=[], split=None),
         ],
         statement_date="02 DEC 2030",
     )  # fmt: skip
@@ -417,10 +417,10 @@ def test_coverage_reaches_back_to_rows_posted_before_the_estimated_cycle(
 ) -> None:
     # The statement drifted from the previous month's closing day, so the
     # month_cycle estimate starts after the earliest posting.
-    early = Row("01NOV", "01NOV", "CAFE-A", "23.00", city="HKG", country="HK")
+    early = Row("01NOV", "01NOV", "CAFE-A", "22.71", city="HKG", country="HK")
     path = write_statement(
         tmp_path / "dec.pdf",
-        [hkd_block(previous="26.00", rows=[early]), rmb_block(previous="34.00", rows=[], split=None)],
+        [hkd_block(previous="25.24", rows=[early]), rmb_block(previous="35.46", rows=[], split=None)],
         statement_date="02 DEC 2030",
     )  # fmt: skip
     provider = HSBCHKCreditProvider()
@@ -435,7 +435,7 @@ def test_coverage_reaches_back_to_rows_posted_before_the_estimated_cycle(
         tmp_path,
         [
             "01/11/2030,01/11/2030,CAFE-A                   HONG KONG    HK,"
-            '"-23.00"\t,HKD,POSTED,cafe-a,HONG KONG,HKG,DEBIT'
+            '"-22.71"\t,HKD,POSTED,cafe-a,HONG KONG,HKG,DEBIT'
         ],
         filename="TransactionHistory_8888.csv",
     )
@@ -488,7 +488,7 @@ def test_due_date_and_information_page_are_ignored(statement: Path) -> None:
             id="trans-after-post",
         ),
         pytest.param(
-            [hkd_block(previous="23.00", rows=[Row("31FEB", "28FEB", "CAFE-A", "23.00", city="HKG", country="HK")])],
+            [hkd_block(previous="22.71", rows=[Row("31FEB", "28FEB", "CAFE-A", "22.71", city="HKG", country="HK")])],
             "05 MAR 2031",
             "invalid month/day 02/31 in HKD row 1",
             id="impossible-row-date",
@@ -519,7 +519,7 @@ def test_summary_total_mismatch_is_rejected(tmp_path: Path) -> None:
 
 
 def test_row_after_statement_balance_is_rejected(tmp_path: Path) -> None:
-    late = Row("04JAN", "03JAN", "CAFE-A", "23.00", city="HKG", country="HK")
+    late = Row("04JAN", "03JAN", "CAFE-A", "22.71", city="HKG", country="HK")
     path = write_statement(tmp_path / "bad.pdf", [hkd_block(trailer=[late])])
     with pytest.raises(ValueError, match="Row after the HKD statement balance"):
         HSBCHKCreditProvider().parse(path)
@@ -568,7 +568,7 @@ CSV_ROWS = [
     "30/12/2030,03/01/2031,CAFE-A                   HONG KONG    HK,"
     '"-128.59"\t,HKD,POSTED,cafe-a,HONG KONG,HKG,DEBIT',
     "08/01/2031,09/01/2031,MARKET-D                 HONG KONG    HK,"
-    '"-87.00"\t,HKD,POSTED,market-d,HONG KONG,HKG,DEBIT',
+    '"-88.63"\t,HKD,POSTED,market-d,HONG KONG,HKG,DEBIT',
 ]
 
 
@@ -602,7 +602,7 @@ def test_single_csv_output_is_unchanged_by_coverage(
     missing = result.match_result.missing
     assert [(t.date, t.amount) for t in missing] == [
         (date(2030, 12, 30), Decimal("128.59")),
-        (date(2031, 1, 8), Decimal("87.00")),
+        (date(2031, 1, 8), Decimal("88.63")),
     ]
     assert {t.account for t in result.processed} == {"Liabilities:CreditCard:HSBCHK"}
 
@@ -641,7 +641,7 @@ def test_overlapping_csvs_clip_the_later_one(tmp_path: Path) -> None:
     first = write_csv(first_dir, CSV_ROWS, filename="TransactionHistory_8888.csv")
     later = (
         "15/01/2031,16/01/2031,SHOP-B                   HONG KONG    HK,"
-        '"-26.00"\t,HKD,POSTED,shop-b,HONG KONG,HKG,DEBIT'
+        '"-25.24"\t,HKD,POSTED,shop-b,HONG KONG,HKG,DEBIT'
     )
     second = write_csv(
         second_dir, [CSV_ROWS[0], later], filename="TransactionHistory_8888.csv"

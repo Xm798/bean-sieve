@@ -26,16 +26,16 @@ HEADER = [
     "交易名称",
 ]
 
-# Newest first, as the export lists them; opening balance 4.70.
+# Newest first, as the export lists them; opening balance 4.36.
 ROWS = [
-    ["2030-12-01 00:00:01", "+318.57", "1149.67", "*payee-f", "****0000",
-     "bank-c", "2030120142042093237984793743961", "经营星红包"],
-    ["2030-05-06 12:00:00", "-158.62", "831.10", "支付宝", "****************0000",
-     "支付宝", "2030050650638458770255266720178", "购买理财"],
-    ["2030-05-06 12:00:00", "+158.62", "989.72", "", "", "",
-     "2030050628765875230875390787003", "支付宝转入"],
-    ["2030-02-03 10:11:12", "+826.40", "831.10", "fund-e|...", "00000000|...",
-     "bank-a|...", "2030020325515777527941912233526", "他行汇入"],
+    ["2030-12-01 00:00:01", "+318.57", "1149.33", "*payee-f", "****0000",
+     "bank-c", "2030120100000000000000000000009", "经营星红包"],
+    ["2030-05-06 12:00:00", "-158.62", "830.76", "支付宝", "****************0000",
+     "支付宝", "2030050600000000000000000000005", "购买理财"],
+    ["2030-05-06 12:00:00", "+158.62", "989.38", "", "", "",
+     "2030050600000000000000000000004", "支付宝转入"],
+    ["2030-02-03 10:11:12", "+826.40", "830.76", "fund-e|...", "00000000|...",
+     "bank-a|...", "2030020300000000000000000000001", "他行汇入"],
 ]  # fmt: skip
 
 
@@ -135,17 +135,17 @@ class TestParse:
         assert first.time == time(10, 11, 12)
         assert first.currency == "CNY"
         assert first.card_last4 == "5814"
-        assert first.order_id == "2030020325515777527941912233526"
+        assert first.order_id == "2030020300000000000000000000001"
         assert first.payee == "fund-e|..."
         assert first.provider == "mybank_debit"
         assert first.post_date is None
         assert first.metadata == {
-            "balance": "831.10",
+            "balance": "830.76",
             "counterparty_account": "00000000|...",
             "counterparty_bank": "bank-a|...",
         }
         assert inflow.payee is None
-        assert inflow.metadata == {"balance": "989.72"}
+        assert inflow.metadata == {"balance": "989.38"}
 
     def test_statement_period_is_the_printed_range(self, tmp_path: Path):
         txns = MYBankDebitProvider().parse(_export(tmp_path))
@@ -173,7 +173,7 @@ class TestParse:
 2030-01-01 open Income:Rebate:MYBank
 
 2030-12-04 * "payee-f" "rebate"
-  order_id: "2030120142042093237984793743961"
+  order_id: "2030120100000000000000000000009"
   Assets:Bank:MYBank  318.57 CNY
   Income:Rebate:MYBank
 """
@@ -199,7 +199,7 @@ providers:
         run_full_reconcile(
             tmp_path, [_export(tmp_path)], config, ledger, output_path=out
         )
-        assert "2031-01-01 balance Assets:Bank:MYBank  1149.67 CNY" in out.read_text(
+        assert "2031-01-01 balance Assets:Bank:MYBank  1149.33 CNY" in out.read_text(
             encoding="utf-8"
         )
 
@@ -275,7 +275,7 @@ class TestCoverage:
   Expenses:Shopping
 
 2031-06-15 * "store-b" "on the end stamp"
-  Assets:Bank:MYBank  -20.00 CNY
+  Assets:Bank:MYBank  -21.43 CNY
   Expenses:Shopping
 """
         result = run_full_reconcile(tmp_path, [quiet], _CONFIG, ledger)
@@ -304,11 +304,11 @@ class TestCoverage:
   Expenses:Shopping
 
 2031-03-15 * "store-b" "between the exports"
-  Assets:Bank:MYBank  -20.00 CNY
+  Assets:Bank:MYBank  -21.43 CNY
   Expenses:Shopping
 
 2031-04-01 * "store-c" "inside the second"
-  Assets:Bank:MYBank  -30.00 CNY
+  Assets:Bank:MYBank  -31.11 CNY
   Expenses:Shopping
 """
         result = run_full_reconcile(tmp_path, [first, second], _CONFIG, ledger)
@@ -379,7 +379,7 @@ class TestErrors:
             (0, "2030/12/01 00:00:01", "交易时间 in row 9"),
             (1, "318.57", "交易金额 in row 9"),
             (1, "+1,318.57", "交易金额 in row 9"),
-            (2, "-1149.67", "余额 in row 9"),
+            (2, "-1149.33", "余额 in row 9"),
             (6, "", "Empty 交易流水号 in row 9"),
             (0, None, "交易时间 in row 9"),
         ],
@@ -388,7 +388,7 @@ class TestErrors:
         _raises(_export(tmp_path, _with(0, col, value)), match)
 
     def test_non_text_cell(self, tmp_path: Path):
-        _raises(_export(tmp_path, _with(0, 2, 1149.67)), "Non-text cell in row 9")
+        _raises(_export(tmp_path, _with(0, 2, 1149.33)), "Non-text cell in row 9")
 
     def test_cell_right_of_the_table(self, tmp_path: Path):
         rows = [list(r) for r in ROWS]

@@ -6,7 +6,7 @@ option "operating_currency" "CNY"
 2030-01-01 open Expenses:Shopping CNY
 
 2030-03-05 * "store-a" "消费"
-  Liabilities:CreditCard:CNCB:1234  -31.40 CNY
+  Liabilities:CreditCard:CNCB:1234  -28.86 CNY
   Expenses:Food:Meal
 
 2030-04-03 * "store-a" "消费"

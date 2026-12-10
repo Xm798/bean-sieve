@@ -146,10 +146,10 @@ CNY = [
         bal="2,499.21",
     ),
     cont("000002"),
-    row("30-APR-2030", "利息 INTEREST", "CNY", dep="0.07", bal="2,499.28"),
+    row("30-APR-2030", "利息 INTEREST", "CNY", dep="0.62", bal="2,499.83"),
     cont("INTEREST POSTING"),
-    close("CNY", "2,499.28"),
-    eq("2,712.58"),
+    close("CNY", "2,499.83"),
+    eq("2,713.18"),
 ]
 HKD = [
     bf("HKD", "2,639.18"),
@@ -186,7 +186,7 @@ USD = [
     close("USD", "47.55"),
     eq("371.29"),
 ]
-TOTALS = ("2,425.28", "3,083.87")
+TOTALS = ("2,425.28", "3,084.47")
 
 
 def first_page(*lines: Line) -> Page:
@@ -212,8 +212,8 @@ def section(*lines: Line) -> list[Page]:
 
 
 def hkd_only(*lines: Line) -> list[Page]:
-    """One HKD block holding ``lines`` between B/F 140.00 and the end."""
-    return section(bf("HKD", "140.00"), *lines)
+    """One HKD block holding ``lines`` between B/F 148.69 and the end."""
+    return section(bf("HKD", "148.69"), *lines)
 
 
 def _put(page: fitz.Page, x: float, top: float, put: Put) -> None:
@@ -393,7 +393,7 @@ class TestParse:
             (date(2030, 4, 3), "CNY", Decimal("-3817.42"), "轉賬存入 TRF DEP PAYER A FRN20300403PAYC0000000000", "0600", {"balance": "3817.42"}),
             (date(2030, 4, 9), "CNY", Decimal("1246.85"), "銀聯APPLE PAY支付 UPI APPLE PAY MERCHANT B STORE B 000001", "0600", {"balance": "2570.57"}),
             (date(2030, 4, 15), "CNY", Decimal("71.36"), "銀聯二維碼支付 UPI QR PAY MERCHANT C 000002", "0600", {"balance": "2499.21"}),
-            (date(2030, 4, 30), "CNY", Decimal("-0.07"), "利息 INTEREST INTEREST POSTING", "0600", {"balance": "2499.28"}),
+            (date(2030, 4, 30), "CNY", Decimal("-0.62"), "利息 INTEREST INTEREST POSTING", "0600", {"balance": "2499.83"}),
             (date(2030, 4, 11), "HKD", Decimal("214.53"), "流動理財轉賬提取 MB TRF W/D 000000002 00000000000000000003", "0600", {"balance": "2424.65"}),
             (date(2030, 4, 30), "HKD", Decimal("-0.63"), "利息 INTEREST INTEREST POSTING", "0600", {"balance": "2425.28"}),
             (date(2030, 4, 22), "USD", Decimal("-1158.67"), "CR REF0000001 REF0000002 PAYER D REF0000002 PAYER D", "0600", {"balance": "1544.91"}),
@@ -415,10 +415,10 @@ class TestParse:
 
     def test_row_on_the_brought_forward_date(self, tmp_path: Path):
         pages = hkd_only(
-            row(BF_DATE, "轉賬存入 TRF DEP PAYER A", "HKD", dep="40.00", bal="180.00"),
-            close("HKD", "180.00"),
+            row(BF_DATE, "轉賬存入 TRF DEP PAYER A", "HKD", dep="44.84", bal="193.53"),
+            close("HKD", "193.53"),
         )
-        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("180.00", "0.00")))
+        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("193.53", "0.00")))
 
         assert [(t.date, t.statement_period) for t in txns] == [
             (date(2030, 4, 1), (date(2030, 4, 1), date(2030, 4, 30))),
@@ -426,43 +426,43 @@ class TestParse:
 
     def test_row_without_continuation_lines(self, tmp_path: Path):
         pages = hkd_only(
-            row("05-APR-2030", "利息 INTEREST", "HKD", dep="0.13", bal="140.13"),
-            close("HKD", "140.13"),
+            row("05-APR-2030", "利息 INTEREST", "HKD", dep="0.63", bal="149.32"),
+            close("HKD", "149.32"),
         )
-        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("140.13", "0.00")))
+        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("149.32", "0.00")))
 
         assert [t.description for t in txns] == ["利息 INTEREST"]
 
     def test_page_break_inside_a_block(self, tmp_path: Path):
         pages = [
             first_page(
-                bf("HKD", "140.00"),
+                bf("HKD", "148.69"),
                 row(
                     "05-APR-2030",
                     "轉賬提取 TRANSFER WITHDRAWAL 000000001",
                     "HKD",
-                    wd="20.00",
-                    bal="120.00",
+                    wd="28.83",
+                    bal="119.86",
                 ),
                 cont("TO PAYEE E"),
                 CONTINUED_INTO,
             ),
             next_page(
-                row("06-APR-2030", "利息 INTEREST", "HKD", dep="0.13", bal="120.13"),
+                row("06-APR-2030", "利息 INTEREST", "HKD", dep="0.63", bal="120.49"),
                 cont("INTEREST POSTING"),
-                close("HKD", "120.13"),
+                close("HKD", "120.49"),
             ),
             [TITLE, OTHERS],
         ]
-        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("120.13", "0.00")))
+        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("120.49", "0.00")))
 
         assert [(t.date, t.amount, t.description) for t in txns] == [
             (
                 date(2030, 4, 5),
-                Decimal("20.00"),
+                Decimal("28.83"),
                 "轉賬提取 TRANSFER WITHDRAWAL 000000001 TO PAYEE E",
             ),
-            (date(2030, 4, 6), Decimal("-0.13"), "利息 INTEREST INTEREST POSTING"),
+            (date(2030, 4, 6), Decimal("-0.63"), "利息 INTEREST INTEREST POSTING"),
         ]
 
     def test_section_ends_on_a_page_without_title(self, tmp_path: Path):
@@ -472,7 +472,7 @@ class TestParse:
         )
 
     def test_fcy_total_within_rounding(self, tmp_path: Path):
-        path = write_pdf(tmp_path / "s.pdf", totals=("2,425.28", "3,083.89"))
+        path = write_pdf(tmp_path / "s.pdf", totals=("2,425.28", "3,084.49"))
         assert len(parse(path)) == 8
 
     def test_page_break_between_a_row_and_its_description_line(self, tmp_path: Path):
@@ -491,13 +491,13 @@ class TestParse:
 
     def test_fcy_total_sums_every_account(self, tmp_path: Path):
         pages = section(
-            *quiet("USD", "4.00", "33.00"),
+            *quiet("USD", "4.00", "30.81"),
             *quiet("HKD", "6.00"),
             *table_header(OTHER_ACCOUNT),
-            *quiet("USD", "3.00", "24.00"),
-            *quiet("HKD", "9.00"),
+            *quiet("USD", "3.00", "21.48"),
+            *quiet("HKD", "9.53"),
         )
-        path = write_pdf(tmp_path / "s.pdf", pages, totals=("15.00", "57.00"))
+        path = write_pdf(tmp_path / "s.pdf", pages, totals=("15.53", "52.29"))
 
         assert parse(path) == []
 
@@ -505,17 +505,17 @@ class TestParse:
         pages = section(
             *quiet("HKD", "6.00"),
             *table_header(OTHER_ACCOUNT),
-            bf("HKD", "10.00"),
-            row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="12.00"),
-            close("HKD", "12.00"),
+            bf("HKD", "10.27"),
+            row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="12.27"),
+            close("HKD", "12.27"),
         )
-        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("18.00", "0.00")))
+        txns = parse(write_pdf(tmp_path / "s.pdf", pages, totals=("18.27", "0.00")))
 
         assert [(t.card_last4, t.currency, t.amount) for t in txns] == [("0800", "HKD", Decimal("-2.00"))]  # fmt: skip
 
 
-CNY_BF = bf("CNY", "40.00")
-CNY_ROW = row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00", bal="43.00")
+CNY_BF = bf("CNY", "37.55")
+CNY_ROW = row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00", bal="40.55")
 
 
 class TestErrors:
@@ -542,31 +542,31 @@ class TestErrors:
             ([first_page(*quiet("HKD", "6.00"), *table_header("000-000-000010600"), *quiet("USD"))], {}, "two account numbers end in 0600"),
             ([first_page(bf("HKD", "6.00"), *table_header(OTHER_ACCOUNT))], {}, "account heading inside an open block"),
             (section(CNY_BF, CNY_ROW, [Put(200, "STRAY TEXT")]), {}, "unexpected line"),
-            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", None, dep="3.00", bal="43.00")), {}, "dated line without a currency"),
-            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "USD", dep="3.00", bal="43.00")), {}, "USD row in the CNY block"),
-            (section(CNY_BF, close("USD", "40.00")), {}, "USD row in the CNY block"),
+            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", None, dep="3.00", bal="40.55")), {}, "dated line without a currency"),
+            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "USD", dep="3.00", bal="40.55")), {}, "USD row in the CNY block"),
+            (section(CNY_BF, close("USD", "37.55")), {}, "USD row in the CNY block"),
             (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00")), {}, "row prints no balance"),
             (section(CNY_BF, *quiet("USD")), {}, "brought-forward row before the CNY block closed"),
-            (section(CNY_BF, close("CNY", "40.00"), *quiet("USD")), {}, "HKD-equivalent line missing"),
-            (section(CNY_BF, close("CNY", "40.00"), OTHERS), {}, "HKD-equivalent line missing"),
-            ([first_page(CNY_BF, close("CNY", "40.00")), [[Put(36.9, "OTHER CONTENT", 11)]]], {}, "section ends before an HKD-equivalent line"),
-            (section(CNY_BF, close("CNY", "40.00"), CONTINUED_INTO), {}, "HKD-equivalent line missing"),
+            (section(CNY_BF, close("CNY", "37.55"), *quiet("USD")), {}, "HKD-equivalent line missing"),
+            (section(CNY_BF, close("CNY", "37.55"), OTHERS), {}, "HKD-equivalent line missing"),
+            ([first_page(CNY_BF, close("CNY", "37.55")), [[Put(36.9, "OTHER CONTENT", 11)]]], {}, "section ends before an HKD-equivalent line"),
+            (section(CNY_BF, close("CNY", "37.55"), CONTINUED_INTO), {}, "HKD-equivalent line missing"),
             (section(*quiet("HKD"), eq("0.00")), {}, "misplaced HKD-equivalent line"),
-            (section(CNY_BF, close("CNY", "40.00"), eq("0.00", "CNY")), {}, "malformed HKD-equivalent line"),
-            (section(CNY_BF, close("CNY", "40.00"), [Put(305.8, "HKD"), Put(410.3, "4.00", right=True)]), {}, "malformed HKD-equivalent line"),
-            (section(CNY_BF, close("CNY", "40.00"), [Put(250, "X"), *eq("4.00")]), {}, "malformed HKD-equivalent line"),
+            (section(CNY_BF, close("CNY", "37.55"), eq("0.00", "CNY")), {}, "malformed HKD-equivalent line"),
+            (section(CNY_BF, close("CNY", "37.55"), [Put(305.8, "HKD"), Put(410.3, "4.00", right=True)]), {}, "malformed HKD-equivalent line"),
+            (section(CNY_BF, close("CNY", "37.55"), [Put(250, "X"), *eq("4.00")]), {}, "malformed HKD-equivalent line"),
             (section(CNY_BF, CNY_ROW, [Put(102.1, "x"), Put(410.3, "4.00", right=True)]), {}, "amounts on an undated line"),
             (section(CNY_BF, cont("FRN20300403PAYC0000000000")), {}, "unexpected line"),
             (section(bf("HKD", "0.00"), row("05-APR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00"), CNY_BF, cont("x")), {}, "description line before the first CNY row"),
-            (section(CNY_BF, CNY_ROW, close("CNY", "43.00"), eq("4.00"), cont("x")), {}, "description line after the CNY closing row"),
+            (section(CNY_BF, CNY_ROW, close("CNY", "40.55"), eq("4.00"), cont("x")), {}, "description line after the CNY closing row"),
             ([[TITLE, CASH, *table_header(), CONTINUED_FROM, *quiet("HKD")], [TITLE, OTHERS]], {}, "unexpected line"),
             (section(*quiet("HKD"), *table_header(OTHER_ACCOUNT), CONTINUED_FROM, *quiet("HKD")), {}, "unexpected line"),
-            ([first_page(CNY_BF, close("CNY", "40.00"), CONTINUED_INTO), next_page(eq("4.00")), [TITLE, OTHERS]], {}, "HKD-equivalent line missing"),
+            ([first_page(CNY_BF, close("CNY", "37.55"), CONTINUED_INTO), next_page(eq("4.00")), [TITLE, OTHERS]], {}, "HKD-equivalent line missing"),
             ([first_page(bf("HKD", "3.00"), CONTINUED_INTO), next_page(close("HKD", "3.00"), number=OTHER_ACCOUNT), [TITLE, OTHERS]], {}, "account heading inside an open block"),
             ([first_page(bf("HKD", "3.00"), CONTINUED_INTO), [TITLE, CONTINUED_FROM, close("HKD", "3.00")], [TITLE, OTHERS]], {}, "line before the column header"),
             (section(CNY_BF, CNY_ROW, close("CNY", "43.01")), {}, "closing balance 43.01"),
-            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00", bal="46.00")), {}, "the rows add up to 43.00"),
-            (section(CNY_BF, row("31-FEB-2030", "利息 INTEREST", "CNY", dep="3.00", bal="43.00")), {}, "unreadable date"),
+            (section(CNY_BF, row("05-APR-2030", "利息 INTEREST", "CNY", dep="3.00", bal="43.55")), {}, "the rows add up to 40.55"),
+            (section(CNY_BF, row("31-FEB-2030", "利息 INTEREST", "CNY", dep="3.00", bal="40.55")), {}, "unreadable date"),
             (section(CNY_BF, [*CNY_ROW[:-1], Put(340, "X"), CNY_ROW[-1]]), {}, "text in the currency column"),
             (section(CNY_BF, [*CNY_ROW, Put(308.0, "HKD", 7.5)]), {}, "two currencies on one line"),
             ([first_page(*quiet("HKD"), CONTINUED_INTO, [Put(102.1, "late")])], {}, "line after the continued-into marker"),
@@ -576,9 +576,9 @@ class TestErrors:
             (section(bf("HKD", "0.00"), close("HKD", "0.00", "29-APR-2030")), {}, "closing date 2030-04-29 differs from the statement date 2030-04-30; such a statement has not been seen"),
             (section(bf("HKD", "0.00"), close("HKD", "0.00", "01-MAY-2030")), {}, "closing date 2030-05-01 differs from the statement date 2030-04-30"),
             (section(bf("HKD", "0.00"), row("31-MAR-2030", "利息 INTEREST", "HKD", dep="2.00", bal="2.00"), close("HKD", "2.00")), {"totals": ("2.00", "0.00")}, "outside the period"),
-            (None, {"totals": ("2,425.29", "3,083.87")}, "overview HKD Deposits 2425.29"),
+            (None, {"totals": ("2,425.29", "3,084.47")}, "overview HKD Deposits 2425.29"),
             (None, {"totals": ("2,425.28", "3,083.90")}, "overview FCY Deposits 3083.90"),
-            (None, {"totals": (None, "3,083.87")}, "expected one HKD Deposits total"),
+            (None, {"totals": (None, "3,084.47")}, "expected one HKD Deposits total"),
             (None, {"totals": ("2,425.28", None)}, "expected one FCY Deposits total"),
         ],
     )  # fmt: skip
@@ -619,7 +619,7 @@ class TestErrors:
 USD_BF = bf("USD", "6.00")
 USD_ROW = row("05-APR-2030", "利息 INTEREST", "USD", dep="3.00", bal="9.00")
 NO_CUR_ROW = row("05-APR-2030", "利息 INTEREST", None, dep="3.00", bal="9.00")
-USD_DONE = [close("USD", "9.00"), eq("71.00")]
+USD_DONE = [close("USD", "9.00"), eq("72.05")]
 
 
 class TestTableLineKinds:
@@ -633,8 +633,8 @@ class TestTableLineKinds:
             ([USD_BF, USD_ROW, *USD_DONE], None),
             ([USD_BF, close("USD", "6.00"), NO_CUR_ROW], "HKD-equivalent line missing"),
             ([USD_BF, NO_CUR_ROW], "dated line without a currency"),
-            ([USD_BF, close("USD", "6.00"), eq("71.00")], None),
-            ([USD_BF, USD_ROW, eq("71.00")], "misplaced HKD-equivalent line"),
+            ([USD_BF, close("USD", "6.00"), eq("72.05")], None),
+            ([USD_BF, USD_ROW, eq("72.05")], "misplaced HKD-equivalent line"),
             ([USD_BF, close("USD", "6.00"), cont("x")], "HKD-equivalent line missing"),
             ([USD_BF, USD_ROW, cont("x"), *USD_DONE], None),
         ],
@@ -650,7 +650,7 @@ class TestTableLineKinds:
         ],
     )  # fmt: skip
     def test_line_kind(self, tmp_path: Path, lines, message):
-        path = write_pdf(tmp_path / "s.pdf", section(*lines), totals=("0.00", "71.00"))
+        path = write_pdf(tmp_path / "s.pdf", section(*lines), totals=("0.00", "72.05"))
         if message is None:
             assert len(parse(path)) == (1 if USD_ROW in lines else 0)
         else:
@@ -678,10 +678,10 @@ class TestCoverage:
 
     def test_two_accounts(self, tmp_path: Path):
         pages = section(
-            *quiet("HKD", "6.00"), *table_header(OTHER_ACCOUNT), *quiet("HKD", "9.00")
+            *quiet("HKD", "6.00"), *table_header(OTHER_ACCOUNT), *quiet("HKD", "9.53")
         )
         provider = DBSHKDebitProvider()
-        path = write_pdf(tmp_path / "s.pdf", pages, totals=("15.00", "0.00"))
+        path = write_pdf(tmp_path / "s.pdf", pages, totals=("15.53", "0.00"))
 
         assert [c.account for c in provider.coverage(path, provider.parse(path))] == ["0600", "0800"]  # fmt: skip
 

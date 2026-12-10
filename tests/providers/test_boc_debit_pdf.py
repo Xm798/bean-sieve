@@ -374,7 +374,7 @@ def test_pdf_without_rows_covers_its_range(tmp_path: Path) -> None:
 def test_csv_covers_its_booked_span(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
-        [_row(date="2030/01/09", expense="30.00"), _row(date="2030/01/02", expense="10.00")],
+        [_row(date="2030/01/09", expense="32.55"), _row(date="2030/01/02", expense="10.00")],
     )  # fmt: skip
     provider = BOCDebitProvider()
     txns = provider.parse(path)
@@ -564,11 +564,11 @@ def test_pdf_outranks_an_overlapping_csv(tmp_path: Path, pdf_first: bool) -> Non
 def test_overlapping_csvs_compete(tmp_path: Path) -> None:
     first = _write(
         tmp_path,
-        [_row(date="2031/01/20", expense="20.00"), _row(date="2031/01/10", expense="10.00")],
+        [_row(date="2031/01/20", expense="21.66"), _row(date="2031/01/10", expense="10.00")],
     ).rename(tmp_path / "first.csv")  # fmt: skip
     second = _write(
         tmp_path,
-        [_row(date="2031/01/30", expense="30.00"), _row(date="2031/01/20", expense="20.00")],
+        [_row(date="2031/01/30", expense="32.55"), _row(date="2031/01/20", expense="21.66")],
     ).rename(tmp_path / "second.csv")  # fmt: skip
 
     result = _reconcile(tmp_path, [first, second])
@@ -584,12 +584,12 @@ def test_single_csv_output_is_unchanged_by_coverage(tmp_path: Path) -> None:
     """One download covers its span: same pending file and Extra as without selection."""
     csv = _write(
         tmp_path,
-        [_row(date="2031/01/20", expense="20.00"), _row(date="2031/01/10", expense="10.00")],
+        [_row(date="2031/01/20", expense="21.66"), _row(date="2031/01/10", expense="10.00")],
     )  # fmt: skip
     ledger = "".join(
         f'{day} * "ledger-{tag}" "entry"\n  Assets:Bank:BOC  -{amount} CNY\n  Expenses:Misc\n\n'
         for day, tag, amount in [
-            ("2031-01-09", "before", "1.10"),
+            ("2031-01-09", "before", "1.31"),
             ("2031-01-10", "first-day", "2.22"),
             ("2031-01-20", "last-day", "45.71"),
             ("2031-01-21", "after", "4.83"),

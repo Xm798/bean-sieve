@@ -40,6 +40,6 @@
 
 ; Source: ledger.bean:17
 2031-01-18 * "store-z" "recorded in the ledger, absent from the statement"
-  Liabilities:CreditCard:CapitalOne  -31.40 USD
+  Liabilities:CreditCard:CapitalOne  -32.49 USD
   Expenses:Shopping
 

@@ -12,15 +12,15 @@
 
 2030-03-04 ! "Currency Exchange (EUR→USD)"
     order_id: "BALANCE-7300000001"
-    Assets:Bank:Wise  -500.00 EUR
-    Expenses:Bank:Fee  2.50 EUR
-    Assets:Bank:Wise  547.25 USD @@ 497.50 EUR
+    Assets:Bank:Wise  -518.75 EUR
+    Expenses:Bank:Fee  2.27 EUR
+    Assets:Bank:Wise  566.32 USD @@ 516.48 EUR
 
 2030-03-10 * "LANDLORD B" "Sent money to LANDLORD B"
     order_id: "TRANSFER-7200000002"
-    Assets:Bank:Wise  -353.20 EUR
-    Expenses:Bank:Fee  3.20 EUR
-    Expenses:Housing:Rent  350.00 EUR
+    Assets:Bank:Wise  -362.56 EUR
+    Expenses:Bank:Fee  3.37 EUR
+    Expenses:Housing:Rent  359.19 EUR
 
 2030-03-20 * "MERCHANT G" "Paid to MERCHANT G"
     order_id: "DIRECT_DEBIT-73000008"
@@ -30,19 +30,19 @@
 
 2030-03-25 * "Topped up account"
     order_id: "TRANSFER-7200000005"
-    Assets:Bank:Wise  300.00 EUR
-    Assets:Bank:Checking  -300.00 EUR
+    Assets:Bank:Wise  314.78 EUR
+    Assets:Bank:Checking  -314.78 EUR
 
 2030-04-03 ! "PAYEE E" "向 PAYEE E 汇款"
     order_id: "TRANSFER-7200000006"
-    Assets:Bank:Wise  -120.00 EUR
-    Expenses:FIXME  120.00 EUR
+    Assets:Bank:Wise  -119.92 EUR
+    Expenses:FIXME  119.92 EUR
 
 2030-04-08 ! "PAYER F" "从 PAYER F 收款，参考为 ref-f"
     order_id: "TRANSFER-7200000007"
     reference: "ref-f"
-    Assets:Bank:Wise  60.00 EUR
-    Income:FIXME  -60.00 EUR
+    Assets:Bank:Wise  59.92 EUR
+    Income:FIXME  -59.92 EUR
 
 ; --- Summary ---
 ; Matched: 1, Missing: 7, Extra: 1, Ignored refund pairs: 1
@@ -50,7 +50,7 @@
 ; ============================================================
 ; Ignored refund pairs (1)
 ; ============================================================
-; 2030-03-12 -> 2030-03-14  161.70 EUR  PAYEE C  Sent money to PAYEE C
+; 2030-03-12 -> 2030-03-14  159.31 EUR  PAYEE C  Sent money to PAYEE C
 
 ; ============================================================
 ; Extra entries in ledger (1)
@@ -59,9 +59,9 @@
 
 ; Source: ledger.bean:16
 2030-03-22 * "store-h" "recorded in the ledger, absent from the statement"
-  Assets:Bank:Wise  -30.00 EUR
+  Assets:Bank:Wise  -27.22 EUR
   Expenses:Shopping
 
 
-2030-04-09 balance Assets:Bank:Wise  577.80 EUR
-2030-03-21 balance Assets:Bank:Wise  531.26 USD
+2030-04-09 balance Assets:Bank:Wise  562.29 EUR
+2030-03-21 balance Assets:Bank:Wise  550.33 USD

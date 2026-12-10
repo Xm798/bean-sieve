@@ -121,8 +121,8 @@ PAGE_2 = [
     row(
         "2030-05-25 14:00:00",
         "跨行汇款",
-        "-905.00",
-        "1,060.00",
+        "-902.62",
+        "1,062.38",
         "holder-a",
         "6222000000000000055",
         "手机银行",
@@ -283,7 +283,7 @@ class TestParse:
             (date(2030, 5, 9), time(19, 30, 45), Decimal("-247.00"), "CNY", "微信零钱提现", "示例支付科技服务有限责任公司", "1824.30", "3100****0037", "快捷支付"),
             (date(2030, 5, 12), time(7, 7, 7), Decimal("3.00"), "CNY", "小额费", None, "1821.30", None, "中间业务后台方式"),
             (date(2030, 5, 20), time(23, 59, 58), Decimal("-143.70"), "CNY", "利息", "示例银行", "1965.00", "6222000000000000044", "批量业务"),
-            (date(2030, 5, 25), time(14, 0, 0), Decimal("905.00"), "CNY", "跨行汇款", "holder-a", "1060.00", "6222000000000000055", "手机银行"),
+            (date(2030, 5, 25), time(14, 0, 0), Decimal("902.62"), "CNY", "跨行汇款", "holder-a", "1062.38", "6222000000000000055", "手机银行"),
         ]  # fmt: skip
 
     def test_card_source_line_and_period(self, provider, history):
@@ -306,7 +306,7 @@ class TestParse:
                         "2030-05-06 12:01:02",
                         "消费",
                         "-52.70",
-                        "47.30",
+                        "46.23",
                         "payee-a",
                         "3100****0031",
                     )
@@ -423,7 +423,7 @@ class TestRejects:
         ("cells", "message"),
         [
             ({"交易日期": "2030-05-12|07:07"}, "page 2 row 1 has no date and time"),
-            ({"收入/支出金额": "12.00"}, "page 2 row 1 has no signed amount"),
+            ({"收入/支出金额": "12.65"}, "page 2 row 1 has no signed amount"),
             ({"余额": "-1,821.30"}, "page 2 row 1 has no balance"),
             ({"币种": "比特币"}, "page 2 row 1 has an unknown currency"),
             ({"序号": "00001"}, "is on another sub-account"),
@@ -503,7 +503,7 @@ class TestCoverage:
             tmp_path,
             [
                 {"date": "2030-06-10", "summary": "消费", "expense": "5.00"},
-                {"date": "2030-06-03", "summary": "消费", "expense": "40.00"},
+                {"date": "2030-06-03", "summary": "消费", "expense": "44.52"},
             ],
             card_suffix="1234",
             filename="b.csv",
@@ -521,8 +521,8 @@ class TestCoverage:
 
 # Newest first, as the download lists them; May repeats PAGE_2.
 DOWNLOAD_ROWS = [
-    {"date": "2030-06-03", "summary": "消费", "expense": "40.00"},
-    {"date": "2030-05-25", "summary": "跨行汇款", "expense": "905.00"},
+    {"date": "2030-06-03", "summary": "消费", "expense": "44.52"},
+    {"date": "2030-05-25", "summary": "跨行汇款", "expense": "902.62"},
     {"date": "2030-05-20", "summary": "利息", "income": "143.70"},
 ]
 
@@ -539,7 +539,7 @@ class TestReconcile:
             'option "operating_currency" "CNY"\n'
             "2030-01-01 open Assets:Bank:ICBC CNY\n"
             '2030-05-21 * "store-h" "ledger only"\n'
-            "  Assets:Bank:ICBC  -42.00 CNY\n"
+            "  Assets:Bank:ICBC  -41.62 CNY\n"
             "  Expenses:Shopping\n",
             encoding="utf-8",
         )
@@ -568,7 +568,7 @@ class TestReconcile:
             create_icbc_csv(tmp_path, DOWNLOAD_ROWS, card_suffix="1234"),
         ]
         output = self._run(tmp_path, paths, keep_overlap=False)
-        assert output.count("905.00 CNY") == 2  # one entry, two postings
-        assert output.count("40.00 CNY") == 2
+        assert output.count("902.62 CNY") == 2  # one entry, two postings
+        assert output.count("44.52 CNY") == 2
         # The ledger-only entry lies in the PDF's range, so it is Extra.
         assert "ledger only" in output.split("Extra entries", 1)[1]

@@ -26,7 +26,7 @@ PITCH = 5.1
 ORIGIN = 45.5
 HKD_ACCOUNT = "6200-0000-1111-3006"
 RMB_ACCOUNT = "8800-0000-1111-3006"
-HKD_SUMMARY = ["136.80", "399.95", "83.70", "0.00", "0.00", "179.45CR"]
+HKD_SUMMARY = ["136.80", "396.59", "83.70", "0.00", "0.00", "176.09CR"]
 RMB_SUMMARY = ["0.00", "456.35", "1,504.95", "0.00", "0.00", "1,048.60"]
 SUMMARY_EDGES = [111.0, 208.5, 290.1, 371.2, 452.9, 535.0]
 
@@ -62,7 +62,7 @@ def at(col: int, text: str) -> str:
 RATES = [
     at(19, "*** FINANCE CHARGE ***"),
     at(42, "ANNUAL RATE          APR"),
-    at(19, "RETAIL PURCHASE           31.20%           35.60%"),
+    at(19, "RETAIL PURCHASE           29.23%           33.96%"),
     at(19, "CASH ADVANCE              26.70%           35.10%"),
 ]
 LAST_ITEM = at(19, "*-*-*-*-*-*-* LAST ITEM *-*-*-*-*-*-*")
@@ -71,7 +71,7 @@ CONTINUE = at(30, "CONTINUE TO NEXT PAGE")
 HKD_ROWS = [
     row("12/02/31", "11/02/31", "SHOP ALPHA LTD", "83.70", "HONG KONG", "HKG", "100000021131000001"),
     row("20/02/31", "20/02/31", "IBANKING PAYMENT FROM 000011112222", "136.80CR"),
-    row("09/03/31", "09/03/31", "Card Welcome Offer", "260.00CR"),
+    row("09/03/31", "09/03/31", "Card Welcome Offer", "256.64CR"),
     row("09/03/31", "09/03/31", "LAST STATEMENT MONTHLY CASH REBATE", "3.15CR"),
 ]  # fmt: skip
 RMB_ROWS = [
@@ -143,7 +143,7 @@ def write_statement(
             put(page, 437.9 - PITCH * (len(closing.split()[0]) - 1), 215.0, closing)
         if due:
             put(page, 437.9 - PITCH * (len(due.split()[0]) - 1), 242.3, due)
-        put(page, 443.0, 269.5, "HKD30000")
+        put(page, 443.0, 269.5, "HKD27600")
         for (account, amounts), top in zip(summaries, (278.5, 333.0), strict=False):
             put(page, 73.3, top + 3.0, "Account", "helv", 7)
             put(page, 126.7, top, account)
@@ -229,7 +229,7 @@ class TestParse:
             (date(2031, 2, 20), date(2031, 2, 20), "HKD", "3006", Decimal("-136.80"), "IBANKING PAYMENT FROM 000011112222", 3),
             (date(2031, 2, 28), date(2031, 2, 28), "CNY", "3006", Decimal("-455.09"), "FPS FUND TRANSFER PAYER-A", 4),
             (date(2031, 3, 2), date(2031, 3, 3), "CNY", "3006", Decimal("1236.55"), "MERCHANTCWITHAVERYLONGNAMEINCITYXYZ", 5),
-            (date(2031, 3, 9), date(2031, 3, 9), "HKD", "3006", Decimal("-260.00"), "Card Welcome Offer", 6),
+            (date(2031, 3, 9), date(2031, 3, 9), "HKD", "3006", Decimal("-256.64"), "Card Welcome Offer", 6),
             (date(2031, 3, 9), date(2031, 3, 9), "HKD", "3006", Decimal("-3.15"), "LAST STATEMENT MONTHLY CASH REBATE", 7),
             (date(2031, 3, 9), date(2031, 3, 9), "CNY", "3006", Decimal("-1.26"), "ODD DOLLARS", 8),
         ]  # fmt: skip
@@ -334,7 +334,7 @@ class TestCoverage:
             quiet,
             closing="10 APR 2031",
             summaries=[
-                (HKD_ACCOUNT, ["179.45CR", "0.00", "0.00", "0.00", "0.00", "179.45CR"]),
+                (HKD_ACCOUNT, ["176.09CR", "0.00", "0.00", "0.00", "0.00", "176.09CR"]),
                 (RMB_ACCOUNT, ["1,048.60", "0.00", "0.00", "0.00", "0.00", "1,048.60"]),
             ],
         )
@@ -401,7 +401,7 @@ class TestErrors:
 
     def test_foreign_currency_sub_line(self, tmp_path: Path) -> None:
         pages = standard_pages()
-        pages[0].insert(2, at(19, "USD 12.34"))
+        pages[0].insert(2, at(19, "USD 13.25"))
         self.assert_rejected(self.write(tmp_path, pages=pages), "unrecognised line")
 
     def test_wrapped_row_on_the_next_page(self, tmp_path: Path) -> None:
@@ -478,7 +478,7 @@ class TestErrors:
 
     def test_row_posted_after_the_statement_date(self, tmp_path: Path) -> None:
         pages = standard_pages()
-        pages[0][3] = row("10/03/31", "09/03/31", "Card Welcome Offer", "260.00CR")
+        pages[0][3] = row("10/03/31", "09/03/31", "Card Welcome Offer", "256.64CR")
         self.assert_rejected(self.write(tmp_path, pages=pages), "after the statement")
 
     def test_invalid_statement_date(self, tmp_path: Path) -> None:
@@ -498,5 +498,5 @@ class TestErrors:
         pages[0][2] = row(
             "20/02/31", "20/02/31", "IBANKING PAYMENT FROM 000011112222", "136.80CR"
         )
-        pages[0][2] = pages[0][2][:84] + "12.34" + pages[0][2][89:]
+        pages[0][2] = pages[0][2][:84] + "13.25" + pages[0][2][89:]
         self.assert_rejected(self.write(tmp_path, pages=pages), "unrecognised row")

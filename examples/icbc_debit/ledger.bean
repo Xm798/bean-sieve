@@ -10,7 +10,7 @@ option "operating_currency" "CNY"
 2030-01-01 open Income:Bank:Interest CNY
 
 2030-10-25 * "示例商户甲乙丙丁戊" "消费"
-  Assets:Bank:ICBC  -47.30 CNY
+  Assets:Bank:ICBC  -43.85 CNY
   Expenses:Shopping
 
 2030-11-26 * "shop-d" "晚餐"

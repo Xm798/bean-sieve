@@ -419,9 +419,9 @@ class TestCoverage:
     @pytest.mark.parametrize("reverse", [False, True])
     def test_consecutive_statements(self, tmp_path: Path, reverse: bool):
         def month(name: str, closing: str, trans: str, post: str) -> Path:
-            row = triplet(trans, post, ACTIVITY_1, ref(1), "HKD 14.00", "CNY 12.16")
-            values = ("0.00", "0.00", "14.00", "0.00", "0.00", "14.00", "14.00")
-            head = header(statement_date=closing, outstanding="HKD 14.00", balance="14.00")  # fmt: skip
+            row = triplet(trans, post, ACTIVITY_1, ref(1), "HKD 14.82", "CNY 12.86")
+            values = ("0.00", "0.00", "14.82", "0.00", "0.00", "14.82", "14.82")
+            head = header(statement_date=closing, outstanding="HKD 14.82", balance="14.82")  # fmt: skip
             return write_pdf(tmp_path / name, _single(*row, head=head, tail=summary(values)))  # fmt: skip
 
         feb = month("feb.pdf", "Feb 14,2030", "Feb 01,2030", "Feb 02,2030")

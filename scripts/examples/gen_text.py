@@ -208,13 +208,13 @@ def icbc_debit(out_dir: Path) -> None:
     pages = [
         [
             ("2030-10-20", "09:00:00", "开户", "+0.00", "0.00", "（空）", "（空）", "柜面"),
-            ("2030-10-22", "10:20:31", "他行汇入", "+800.00", "800.00", "payer-a", "6222****0011", "其他"),
-            ("2030-10-25", "12:01:02", "消费", "-47.30", "752.70", "示例商户甲乙丙丁|戊", "3100****0031", "快捷支付"),
-            ("2030-10-28", "19:30:45", "微信零钱提|现", "+150.00", "902.70", "示例支付科技服务有限责任公司", "3100****0037", "快捷支付"),
+            ("2030-10-22", "10:20:31", "他行汇入", "+806.99", "806.99", "payer-a", "6222****0011", "其他"),
+            ("2030-10-25", "12:01:02", "消费", "-43.85", "763.14", "示例商户甲乙丙丁|戊", "3100****0031", "快捷支付"),
+            ("2030-10-28", "19:30:45", "微信零钱提|现", "+150.24", "913.38", "示例支付科技服务有限责任公司", "3100****0037", "快捷支付"),
         ],
         [
-            ("2030-10-30", "07:07:07", "小额费", "-2.00", "900.70", "（空）", "（空）", "中间业务后|台方式"),
-            ("2030-10-31", "14:00:00", "跨行汇款", "-900.70", "0.00", "测试用户", "6222****5678", "手机银行"),
+            ("2030-10-30", "07:07:07", "小额费", "-2.00", "911.38", "（空）", "（空）", "中间业务后|台方式"),
+            ("2030-10-31", "14:00:00", "跨行汇款", "-911.38", "0.00", "测试用户", "6222****5678", "手机银行"),
             ("2030-11-01", "08:30:00", "工资", "+6,000.00", "6,000.00", "employer-a", "1100****0001", "批量业务"),
         ],
     ]  # fmt: skip
@@ -467,7 +467,7 @@ def _write_wise(out: Path, rows: list[list[str]]) -> None:
 
 @generator("wise")
 def wise(out_dir: Path) -> None:
-    conversion = ("EUR", "USD", "1.10000", "547.25")
+    conversion = ("EUR", "USD", "1.09650", "566.32")
     rent_url = _WISE_TRANSFER_URL + "7200000002"
     returned_url = _WISE_TRANSFER_URL + "7200000003"
     # Oldest first. The second EUR export overlaps the first from 03-18 and
@@ -475,42 +475,42 @@ def wise(out_dir: Path) -> None:
     direct_debit = (
         "DIRECT_DEBIT-73000004",
         "18-03-2030 07:00:00.600",
-        "-45.00",
+        "-47.18",
         "EUR",
-        "337.80",
+        "307.51",
         "DEBIT",
         "DIRECT_DEBIT",
     )
     top_up = (
         "TRANSFER-7200000005",
         "25-03-2030 19:30:00.700",
-        "300.00",
+        "314.78",
         "EUR",
-        "637.80",
+        "622.29",
         "CREDIT",
         "MONEY_ADDED",
     )
     eur_march = [
         _wise_row("TRANSFER-7200000001", "02-03-2030 09:00:00.100", "1236.00", "EUR", "Received money from EMPLOYER A with reference salary-03", "1236.00", "CREDIT", "DEPOSIT", reference="salary-03", payer="EMPLOYER A"),
-        _wise_row("FEE-BALANCE-7300000001", "04-03-2030 10:00:00.200", "-2.50", "EUR", "Wise Charges for: BALANCE-7300000001", "1233.50", "DEBIT", "CONVERSION", fees="0"),
-        _wise_row("BALANCE-7300000001", "04-03-2030 10:00:00.201", "-497.50", "EUR", "Converted 500.00 EUR to 547.25 USD", "736.00", "DEBIT", "CONVERSION", exchange=conversion, fees="2.50"),
-        _wise_row("FEE-TRANSFER-7200000002", "10-03-2030 08:30:00.300", "-3.20", "EUR", "Wise Charges for: TRANSFER-7200000002", "732.80", "DEBIT", "TRANSFER", payee="Wise", fees="0"),
-        _wise_row("TRANSFER-7200000002", "10-03-2030 08:30:00.301", "-350.00", "EUR", "Sent money to LANDLORD B", "382.80", "DEBIT", "TRANSFER", payee="LANDLORD B", payee_account="XX00 0000 0000 0000 01", attachment=rent_url, fees="3.20"),
-        _wise_row("FEE-TRANSFER-7200000003", "12-03-2030 16:00:00.400", "-1.70", "EUR", "Wise Charges for: TRANSFER-7200000003", "381.10", "DEBIT", "TRANSFER", payee="Wise", fees="0"),
-        _wise_row("TRANSFER-7200000003", "12-03-2030 16:00:00.401", "-160.00", "EUR", "Sent money to PAYEE C", "221.10", "DEBIT", "TRANSFER", payee="PAYEE C", payee_account="XX00 0000 0000 0000 02", attachment=returned_url, fees="1.70"),
-        _wise_row("TRANSFER-7200000003", "14-03-2030 11:00:00.500", "161.70", "EUR", "Sent money to PAYEE C", "382.80", "CREDIT", "TRANSFER", payee="PAYEE C", payee_account="XX00 0000 0000 0000 02", attachment=returned_url, fees="1.70"),
+        _wise_row("FEE-BALANCE-7300000001", "04-03-2030 10:00:00.200", "-2.27", "EUR", "Wise Charges for: BALANCE-7300000001", "1233.73", "DEBIT", "CONVERSION", fees="0"),
+        _wise_row("BALANCE-7300000001", "04-03-2030 10:00:00.201", "-516.48", "EUR", "Converted 518.75 EUR to 566.32 USD", "717.25", "DEBIT", "CONVERSION", exchange=conversion, fees="2.27"),
+        _wise_row("FEE-TRANSFER-7200000002", "10-03-2030 08:30:00.300", "-3.37", "EUR", "Wise Charges for: TRANSFER-7200000002", "713.88", "DEBIT", "TRANSFER", payee="Wise", fees="0"),
+        _wise_row("TRANSFER-7200000002", "10-03-2030 08:30:00.301", "-359.19", "EUR", "Sent money to LANDLORD B", "354.69", "DEBIT", "TRANSFER", payee="LANDLORD B", payee_account="XX00 0000 0000 0000 01", attachment=rent_url, fees="3.37"),
+        _wise_row("FEE-TRANSFER-7200000003", "12-03-2030 16:00:00.400", "-1.59", "EUR", "Wise Charges for: TRANSFER-7200000003", "353.10", "DEBIT", "TRANSFER", payee="Wise", fees="0"),
+        _wise_row("TRANSFER-7200000003", "12-03-2030 16:00:00.401", "-157.72", "EUR", "Sent money to PAYEE C", "195.38", "DEBIT", "TRANSFER", payee="PAYEE C", payee_account="XX00 0000 0000 0000 02", attachment=returned_url, fees="1.59"),
+        _wise_row("TRANSFER-7200000003", "14-03-2030 11:00:00.500", "159.31", "EUR", "Sent money to PAYEE C", "354.69", "CREDIT", "TRANSFER", payee="PAYEE C", payee_account="XX00 0000 0000 0000 02", attachment=returned_url, fees="1.59"),
         _wise_row(*direct_debit[:4], "Paid to MERCHANT D", *direct_debit[4:], reference="dd-ref-d", merchant="MERCHANT D"),
         _wise_row(*top_up[:4], "Topped up account", *top_up[4:]),
     ]  # fmt: skip
     eur_april = [
         _wise_row(*direct_debit[:4], "向 MERCHANT D 付款", *direct_debit[4:], reference="dd-ref-d", merchant="MERCHANT D"),
         _wise_row(*top_up[:4], "为账户充值", *top_up[4:]),
-        _wise_row("TRANSFER-7200000006", "03-04-2030 12:00:00.800", "-120.00", "EUR", "向 PAYEE E 汇款", "517.80", "DEBIT", "TRANSFER", payee="PAYEE E", payee_account="XX00 0000 0000 0000 03"),
-        _wise_row("TRANSFER-7200000007", "08-04-2030 09:45:00.900", "60.00", "EUR", "从 PAYER F 收款，参考为 ref-f", "577.80", "CREDIT", "DEPOSIT", reference="ref-f", payer="PAYER F"),
+        _wise_row("TRANSFER-7200000006", "03-04-2030 12:00:00.800", "-119.92", "EUR", "向 PAYEE E 汇款", "502.37", "DEBIT", "TRANSFER", payee="PAYEE E", payee_account="XX00 0000 0000 0000 03"),
+        _wise_row("TRANSFER-7200000007", "08-04-2030 09:45:00.900", "59.92", "EUR", "从 PAYER F 收款，参考为 ref-f", "562.29", "CREDIT", "DEPOSIT", reference="ref-f", payer="PAYER F"),
     ]  # fmt: skip
     usd_march = [
-        _wise_row("BALANCE-7300000001", "04-03-2030 10:00:00.201", "547.25", "USD", "Converted 500.00 EUR to 547.25 USD", "547.25", "CREDIT", "CONVERSION", exchange=conversion),
-        _wise_row("DIRECT_DEBIT-73000008", "20-03-2030 06:15:00.100", "-15.99", "USD", "Paid to MERCHANT G", "531.26", "DEBIT", "DIRECT_DEBIT", reference="dd-ref-g", merchant="MERCHANT G"),
+        _wise_row("BALANCE-7300000001", "04-03-2030 10:00:00.201", "566.32", "USD", "Converted 518.75 EUR to 566.32 USD", "566.32", "CREDIT", "CONVERSION", exchange=conversion),
+        _wise_row("DIRECT_DEBIT-73000008", "20-03-2030 06:15:00.100", "-15.99", "USD", "Paid to MERCHANT G", "550.33", "DEBIT", "DIRECT_DEBIT", reference="dd-ref-g", merchant="MERCHANT G"),
     ]  # fmt: skip
     _write_wise(out_dir / "Wise_EUR_20300301-20300331.csv", eur_march)
     _write_wise(out_dir / "Wise_EUR_20300316-20300415.csv", eur_april)

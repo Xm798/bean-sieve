@@ -58,8 +58,8 @@ def _row(
 DEPOSIT = _row(
     "TRANSFER-7000000001",
     "02-03-2031 09:15:20.100",
-    "520.00",
-    "520.00",
+    "538.08",
+    "538.08",
     "CREDIT",
     "DEPOSIT",
     Payment_Reference="ref-a",
@@ -68,8 +68,8 @@ DEPOSIT = _row(
 CONVERSION_FEE = _row(
     "FEE-BALANCE-7100000001",
     "03-03-2031 10:00:00.200",
-    "-1.25",
-    "518.75",
+    "-1.22",
+    "536.86",
     "DEBIT",
     "CONVERSION",
     total_fees="0",
@@ -77,21 +77,21 @@ CONVERSION_FEE = _row(
 CONVERSION_SELL = _row(
     "BALANCE-7100000001",
     "03-03-2031 10:00:00.201",
-    "-298.75",
-    "220.00",
+    "-308.31",
+    "228.55",
     "DEBIT",
     "CONVERSION",
-    total_fees="1.25",
+    total_fees="1.22",
     Exchange_From="EUR",
     Exchange_To="USD",
     Exchange_Rate="1.12000",
-    Exchange_To_Amount="334.60",
+    Exchange_To_Amount="345.31",
 )
 TRANSFER_FEE = _row(
     "FEE-TRANSFER-7000000002",
     "05-03-2031 14:30:10.300",
-    "-2.40",
-    "217.60",
+    "-2.37",
+    "226.18",
     "DEBIT",
     "TRANSFER",
     total_fees="0",
@@ -101,29 +101,29 @@ TRANSFER_OUT = _row(
     "TRANSFER-7000000002",
     "05-03-2031 14:30:10.301",
     "-143.70",
-    "73.90",
+    "82.48",
     "DEBIT",
     "TRANSFER",
-    total_fees="2.40",
+    total_fees="2.37",
     Payee_Name="PAYEE B",
     Payee_Account_Number="XX00 0000 0000 0000 00",
 )
 TRANSFER_RETURN = _row(
     "TRANSFER-7000000002",
     "06-03-2031 08:00:00.400",
-    "146.10",
-    "220.00",
+    "146.07",
+    "228.55",
     "CREDIT",
     "TRANSFER",
-    total_fees="2.40",
+    total_fees="2.37",
     Payee_Name="PAYEE B",
     Payee_Account_Number="XX00 0000 0000 0000 00",
 )
 TOP_UP = _row(
     "TRANSFER-7000000003",
     "08-03-2031 18:45:00.500",
-    "95.00",
-    "315.00",
+    "94.69",
+    "323.24",
     "CREDIT",
     "MONEY_ADDED",
 )
@@ -141,21 +141,21 @@ EUR_ROWS = [
 CONVERSION_BUY = _row(
     "BALANCE-7100000001",
     "03-03-2031 10:00:00.201",
-    "334.60",
-    "334.60",
+    "345.31",
+    "345.31",
     "CREDIT",
     "CONVERSION",
     currency="USD",
     Exchange_From="EUR",
     Exchange_To="USD",
     Exchange_Rate="1.12000",
-    Exchange_To_Amount="334.60",
+    Exchange_To_Amount="345.31",
 )
 DIRECT_DEBIT = _row(
     "DIRECT_DEBIT-71000002",
     "07-03-2031 07:20:30.600",
     "-23.45",
-    "311.15",
+    "321.86",
     "DEBIT",
     "DIRECT_DEBIT",
     currency="USD",
@@ -166,7 +166,7 @@ USD_TRANSFER = _row(
     "TRANSFER-7000000004",
     "09-03-2031 22:10:05.700",
     "-97.85",
-    "213.30",
+    "224.01",
     "DEBIT",
     "TRANSFER",
     currency="USD",
@@ -230,34 +230,34 @@ class TestParse:
 
         assert deposit.date == date(2031, 3, 2)
         assert deposit.time == time(9, 15, 20)
-        assert deposit.amount == Decimal("-520.00")
+        assert deposit.amount == Decimal("-538.08")
         assert deposit.payee == "PAYER A"
         assert deposit.fee is None
         assert deposit.metadata[REFERENCE] == "ref-a"
         assert deposit.metadata["type"] == "DEPOSIT"
-        assert deposit.metadata["balance"] == "520.00"
+        assert deposit.metadata["balance"] == "538.08"
 
-        assert exchange.amount == Decimal("300.00")
-        assert exchange.fee == Decimal("1.25")
-        assert exchange.price_amount == Decimal("334.60")
+        assert exchange.amount == Decimal("309.53")
+        assert exchange.fee == Decimal("1.22")
+        assert exchange.price_amount == Decimal("345.31")
         assert exchange.price_currency == "USD"
         assert exchange.description == "Currency Exchange (EUR→USD)"
         assert exchange.metadata["exchange_rate"] == "1.12000"
-        assert exchange.metadata["balance"] == "220.00"
+        assert exchange.metadata["balance"] == "228.55"
         assert exchange.payee is None
 
-        assert sent.amount == Decimal("146.10")
-        assert sent.fee == Decimal("2.40")
+        assert sent.amount == Decimal("146.07")
+        assert sent.fee == Decimal("2.37")
         assert sent.payee == "PAYEE B"
-        assert sent.metadata["balance"] == "73.90"
+        assert sent.metadata["balance"] == "82.48"
         assert IS_REFUND not in sent.metadata
 
-        assert returned.amount == Decimal("-146.10")
+        assert returned.amount == Decimal("-146.07")
         assert returned.fee is None
         assert returned.metadata[IS_REFUND] is True
-        assert returned.metadata["balance"] == "220.00"
+        assert returned.metadata["balance"] == "228.55"
 
-        assert top_up.amount == Decimal("-95.00")
+        assert top_up.amount == Decimal("-94.69")
         assert top_up.payee is None
         assert top_up.metadata["type"] == "MONEY_ADDED"
 
@@ -271,7 +271,7 @@ class TestParse:
         txns = WiseProvider().parse(_write(tmp_path / "usd.csv", USD_ROWS))
 
         buy, direct_debit, transfer = txns
-        assert buy.amount == Decimal("-334.60")
+        assert buy.amount == Decimal("-345.31")
         assert buy.price_amount is None
         assert buy.order_id == "BALANCE-7100000001"
         assert direct_debit.amount == Decimal("23.45")
@@ -316,7 +316,7 @@ class TestRejects:
                 [_with(TRANSFER_OUT, Amount="143.70", Total_fees="0.00")],
                 "contradicts",
             ),
-            ([_with(TOP_UP, Amount="-95.00", Running_Balance="-95.00")], "contradicts"),
+            ([_with(TOP_UP, Amount="-94.69", Running_Balance="-94.69")], "contradicts"),
             ([_with(TOP_UP, Date="09-03-2031")], "Date"),
             ([_with(TOP_UP, Date_Time="2031-03-08 18:45:00")], "Date"),
             ([_with(TOP_UP, Amount="n/a")], "not a number"),
@@ -351,11 +351,11 @@ class TestRejects:
             ([_with(CONVERSION_BUY, Exchange_To_Amount="1.00")], "does not fit"),
             ([_with(TOP_UP, Total_fees="1.00")], "Total fees"),
             ([DEPOSIT, _with(TOP_UP, Currency="USD")], "mixes currencies"),
-            ([DEPOSIT, _with(TOP_UP, Running_Balance="600.00")], "Running Balance"),
+            ([DEPOSIT, _with(TOP_UP, Running_Balance="574.95")], "Running Balance"),
             ([TOP_UP, DEPOSIT], "newest first"),
             ([DEPOSIT, TOP_UP, TOP_UP], "repeated"),
             (
-                [DEPOSIT, _with(TRANSFER_FEE, Running_Balance="517.60")],
+                [DEPOSIT, _with(TRANSFER_FEE, Running_Balance="535.71")],
                 "has no TRANSFER-7000000002",
             ),
             (
@@ -363,15 +363,15 @@ class TestRejects:
                     DEPOSIT,
                     CONVERSION_FEE,
                     CONVERSION_SELL,
-                    _with(TRANSFER_OUT, Running_Balance="76.30"),
+                    _with(TRANSFER_OUT, Running_Balance="84.85"),
                 ],
                 "has no fee row",
             ),
             (
                 [
                     DEPOSIT,
-                    _with(TRANSFER_FEE, Amount="-2.00", Running_Balance="518.00"),
-                    _with(TRANSFER_OUT, Running_Balance="374.30"),
+                    _with(TRANSFER_FEE, Amount="-2.00", Running_Balance="536.08"),
+                    _with(TRANSFER_OUT, Running_Balance="392.38"),
                 ],
                 "does not match",
             ),
@@ -478,9 +478,9 @@ class TestReconcile:
         result, text = _reconcile(tmp_path, [eur, usd])
 
         assert len(result.match_result.missing) == 7
-        assert "Assets:Bank:Wise  -300.00 EUR" in text
-        assert "Expenses:FIXME  1.25 EUR" in text
-        assert "Assets:Bank:Wise  334.60 USD @@ 298.75 EUR" in text
+        assert "Assets:Bank:Wise  -309.53 EUR" in text
+        assert "Expenses:FIXME  1.22 EUR" in text
+        assert "Assets:Bank:Wise  345.31 USD @@ 308.31 EUR" in text
 
     def test_refund_pair_ignored(self, tmp_path: Path) -> None:
         eur = _write(tmp_path / "eur.csv", EUR_ROWS)
@@ -545,9 +545,9 @@ class TestReconcile:
             t for t in result.match_result.missing if t.order_id == "BALANCE-7100000001"
         ]
         assert len(exchanges) == 2
-        assert all(t.price_amount == Decimal("334.60") for t in exchanges)
-        assert text.count("Assets:Bank:Wise  334.60 USD @@ 298.75 EUR") == 2
-        assert "Assets:Bank:Wise  334.60 USD\n" not in text
+        assert all(t.price_amount == Decimal("345.31") for t in exchanges)
+        assert text.count("Assets:Bank:Wise  345.31 USD @@ 308.31 EUR") == 2
+        assert "Assets:Bank:Wise  345.31 USD\n" not in text
 
     @pytest.mark.parametrize("sell_file_first", [False, True])
     def test_conversion_split_across_clipped_exports_is_booked_once(
@@ -569,4 +569,4 @@ class TestReconcile:
         missing = result.match_result.missing
         assert len(missing) == 7
         assert [t.order_id for t in missing].count("BALANCE-7100000001") == 1
-        assert text.count("Assets:Bank:Wise  334.60 USD @@ 298.75 EUR") == 1
+        assert text.count("Assets:Bank:Wise  345.31 USD @@ 308.31 EUR") == 1

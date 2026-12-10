@@ -71,20 +71,20 @@ def hkd_block() -> list[Line]:
     return [
         *heading(),
         row("2030/02/25", "承前結餘", bal="3,086.52"),
-        row("2030/02/27", "POS轉賬交易", wd="57.30", bal="3,029.22"),
+        row("2030/02/27", "POS轉賬交易", wd="54.29", bal="3,032.23"),
         detail("MCI:2030/02/25/ MERCHANT A"),
         detail("REF0001"),
-        row("2030/02/27", "轉賬交易", dep="7.93", bal="3,037.15"),
+        row("2030/02/27", "轉賬交易", dep="7.93", bal="3,040.16"),
         detail("REBATE MCI:2030/02/25/ HKD"),
         detail("7.93/MERCHANT A REF0001"),
-        row("2030/03/02", "轉賬交易", dep="9,418.60", bal="12,455.75"),
+        row("2030/03/02", "轉賬交易", dep="9,418.60", bal="12,458.76"),
         detail("FPS/PAYEE B"),
         detail("NAME/FRN2030030200"),
         detail("01"),
-        row("2030/03/05", "自動櫃員機現金交易", wd="1,470.00", bal="10,985.75"),
+        row("2030/03/05", "自動櫃員機現金交易", wd="1,470.00", bal="10,988.76"),
         detail("ATM"),
-        row("2030/03/20", "利息", dep="46.27", bal="11,032.02"),
-        row("2030/03/25", "今期結餘", bal="11,032.02"),
+        row("2030/03/20", "利息", dep="46.27", bal="11,035.03"),
+        row("2030/03/25", "今期結餘", bal="11,035.03"),
     ]
 
 
@@ -218,11 +218,11 @@ class TestParse:
              t.metadata["transaction_type"], t.metadata["balance"])
             for t in txns
         ] == [
-            (date(2030, 2, 25), date(2030, 2, 27), Decimal("57.30"), "HKD", "HKD", "MERCHANT A REF0001", "POS轉賬交易", "3029.22"),
-            (date(2030, 2, 27), None, Decimal("-7.93"), "HKD", "HKD", "REBATE MCI:2030/02/25/ HKD 7.93/MERCHANT A REF0001", "轉賬交易", "3037.15"),
-            (date(2030, 3, 2), None, Decimal("-9418.60"), "HKD", "HKD", "FPS/PAYEE B NAME/FRN2030030200 01", "轉賬交易", "12455.75"),
-            (date(2030, 3, 5), None, Decimal("1470.00"), "HKD", "HKD", "ATM", "自動櫃員機現金交易", "10985.75"),
-            (date(2030, 3, 20), None, Decimal("-46.27"), "HKD", "HKD", "利息", "利息", "11032.02"),
+            (date(2030, 2, 25), date(2030, 2, 27), Decimal("54.29"), "HKD", "HKD", "MERCHANT A REF0001", "POS轉賬交易", "3032.23"),
+            (date(2030, 2, 27), None, Decimal("-7.93"), "HKD", "HKD", "REBATE MCI:2030/02/25/ HKD 7.93/MERCHANT A REF0001", "轉賬交易", "3040.16"),
+            (date(2030, 3, 2), None, Decimal("-9418.60"), "HKD", "HKD", "FPS/PAYEE B NAME/FRN2030030200 01", "轉賬交易", "12458.76"),
+            (date(2030, 3, 5), None, Decimal("1470.00"), "HKD", "HKD", "ATM", "自動櫃員機現金交易", "10988.76"),
+            (date(2030, 3, 20), None, Decimal("-46.27"), "HKD", "HKD", "利息", "利息", "11035.03"),
             (date(2030, 3, 12), None, Decimal("-1742.83"), "CNY", "CNY", "FPS/PAYEE C/FRN203003", "轉賬交易", "1742.83"),
             (date(2030, 3, 18), None, Decimal("237.61"), "CNY", "CNY", "FPS/PAYEE D/F20300318", "轉賬交易", "1505.22"),
             (date(2030, 3, 20), None, Decimal("-38.64"), "CNY", "CNY", "利息", "利息", "1543.86"),
@@ -318,10 +318,10 @@ class TestParse:
             *SECTION_START,
             *heading("外幣儲蓄", FX_NO),
             cur("USD"),
-            row("2030/02/25", "承前結餘", bal="140.00"),
-            row("2030/03/05", "自動櫃員機現金交易", wd="35.00", bal="105.00"),
+            row("2030/02/25", "承前結餘", bal="141.77"),
+            row("2030/03/05", "自動櫃員機現金交易", wd="30.55", bal="111.22"),
             detail("ATM"),
-            row("2030/03/25", "今期結餘", bal="105.00"),
+            row("2030/03/25", "今期結餘", bal="111.22"),
             *SECTION_END,
         ]
         txns = parse(write_pdf(tmp_path / "s.pdf", [lines]))

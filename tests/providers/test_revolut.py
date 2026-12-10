@@ -49,9 +49,9 @@ def _rows() -> list[_Row]:
         _Row("Mar 5, 2030", "MERCHANT A", "$37.83", "", "$316.89",
              [("Total without Fees", "$37.83"), ("To: MERCHANT A, City-a, ST", ""), _CARD]),
         _Row("Mar 9, 2030", "MERCHANT B", "$20.38", "", "$296.51",
-             [("Standard Exchange Rate outside market hours: $0.20", ""),
-              ("Total without Fees", "$20.18"),
-              ("Revolut Rate $1.00 = 7.19 CNY (ECB rate* $1.00 = 7.21 CNY)", "145.09 CNY"),
+             [("Standard Exchange Rate outside market hours: $0.62", ""),
+              ("Total without Fees", "$19.76"),
+              ("Revolut Rate $1.00 = 7.19 CNY (ECB rate* $1.00 = 7.21 CNY)", "142.07 CNY"),
               ("To: MERCHANT B*shop, City-b, CHN", ""), _CARD]),
         _Row("Mar 12, 2030", "Standard Delivery Charge", "$10.71", "", "$285.80", [_CARD]),
         _Row("Mar 18, 2030", "To USD High Yield Savings", "$100.25", "", "$185.55"),
@@ -82,7 +82,7 @@ class _Statement:
     trailing: list[tuple[float, str, float]] = field(default_factory=list)
     page2_rows: list[_Row] = field(default_factory=list)
     reverted: list[_Row] | None = field(default_factory=_reverted)
-    fees: str = "$10.91"
+    fees: str = "$11.33"
     ranged_fees: bool = True
     other_fees: bool = True
     extra_heading: str | None = None
@@ -199,8 +199,8 @@ class _Statement:
             )
         if self.other_fees:
             fees += [
-                ("Summary of fees (prior month): February", "$2.35"),
-                ("Summary of fees · Year-to-Date", "$13.26"),
+                ("Summary of fees (prior month): February", "$2.34"),
+                ("Summary of fees · Year-to-Date", "$13.67"),
             ]
         for heading, amount in fees:
             put(39.7, top, heading, _HEADING)
@@ -232,7 +232,7 @@ def test_parses_every_row_shape(tmp_path: Path) -> None:
     assert [(t.date, t.amount, t.fee) for t in txns] == [
         (date(2030, 3, 3), Decimal("-283.70"), None),
         (date(2030, 3, 5), Decimal("37.83"), None),
-        (date(2030, 3, 9), Decimal("20.38"), Decimal("0.20")),
+        (date(2030, 3, 9), Decimal("20.38"), Decimal("0.62")),
         (date(2030, 3, 12), Decimal("10.71"), None),
         (date(2030, 3, 18), Decimal("100.25"), None),
         (date(2030, 3, 27), Decimal("-38.76"), None),
@@ -253,7 +253,7 @@ def test_parses_every_row_shape(tmp_path: Path) -> None:
             "balance": "296.51",
             "counterparty": "MERCHANT B*shop, City-b, CHN",
             "card": "0000",
-            ORIGINAL_AMOUNT: "145.09",
+            ORIGINAL_AMOUNT: "142.07",
             ORIGINAL_CURRENCY: "CNY",
             "exchange_rate": "7.19",
         },
@@ -453,7 +453,7 @@ _LAYOUT_ERRORS: list[tuple[_Statement, str]] = [
             ),  # fmt: skip
             r"page 2: reverted row 1 \(2030-03-21\): unexpected details",
         ),
-        (_Statement(fees="$10.92"), "fees in the rows total 10.91, .* prints 10.92"),
+        (_Statement(fees="$11.34"), "fees in the rows total 11.33, .* prints 11.34"),
         (
             _Statement(
                 page2_rows=[_Row("Mar 30, 2030", "MERCHANT D", "$7.66", "", "$216.65")]
@@ -495,7 +495,7 @@ _LAYOUT_ERRORS: list[tuple[_Statement, str]] = [
             "transaction table line 17: unexpected line",
         ),
         (
-            _Statement(fees_span=None, other_fees=False, fees="10.91"),
+            _Statement(fees_span=None, other_fees=False, fees="11.33"),
             "unreadable fee total",
         ),
         (
@@ -505,12 +505,12 @@ _LAYOUT_ERRORS: list[tuple[_Statement, str]] = [
                     details=[
                         d
                         if not d[0].startswith("Revolut Rate")
-                        else (d[0], "145.09 USD")
+                        else (d[0], "142.07 USD")
                         for d in _rows()[2].details
                     ],
                 )
             ),
-            "original amount '145.09 USD' is not in CNY",
+            "original amount '142.07 USD' is not in CNY",
         ),
 ]  # fmt: skip
 

@@ -6,13 +6,13 @@
 
 2030-10-22 ! "payer-a" "他行汇入"
     source: "icbc_debit"
-    Assets:Bank:ICBC  800.00 CNY
-    Income:FIXME  -800.00 CNY
+    Assets:Bank:ICBC  806.99 CNY
+    Income:FIXME  -806.99 CNY
 
 2030-10-28 ! "示例支付科技服务有限责任公司" "微信零钱提现"
     source: "icbc_debit"
-    Assets:Bank:ICBC  150.00 CNY
-    Income:FIXME  -150.00 CNY
+    Assets:Bank:ICBC  150.24 CNY
+    Income:FIXME  -150.24 CNY
 
 2030-10-30 * "小额费"
     source: "icbc_debit"
@@ -21,8 +21,8 @@
 
 2030-10-31 * "测试用户" "跨行汇款"
     source: "icbc_debit"
-    Assets:Bank:ICBC  -900.70 CNY
-    Assets:Bank:CMB  900.70 CNY
+    Assets:Bank:ICBC  -911.38 CNY
+    Assets:Bank:CMB  911.38 CNY
 
 2030-11-01 * "employer-a" "工资"
     source: "icbc_debit"

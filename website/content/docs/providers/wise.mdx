@@ -26,9 +26,9 @@ Bean-Sieve 读取 CSV 的第一行，与余额账单的 23 列表头（`"Transfe
 
 ```beancount
 2030-03-04 ! "Currency Exchange (EUR→USD)"
-    Assets:Bank:Wise  -500.00 EUR
-    Expenses:Bank:Fee  2.50 EUR
-    Assets:Bank:Wise  547.25 USD @@ 497.50 EUR
+    Assets:Bank:Wise  -518.75 EUR
+    Expenses:Bank:Fee  2.27 EUR
+    Assets:Bank:Wise  566.32 USD @@ 516.48 EUR
 ```
 
 ## 配置示例
@@ -90,7 +90,7 @@ rules:
 bean-sieve reconcile Wise_EUR_20300301-20300331.csv Wise_EUR_20300316-20300415.csv Wise_USD_20300301-20300331.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-3 月 4 日的换汇在欧元和美元文件里各有一行，合并成一笔 `@@` 交易，2.50 欧元手续费记到 `Expenses:Bank:Fee`；3 月 10 日的房租汇款并入了 3.20 欧元手续费；开启 `ignore_refund_pairs` 后，3 月 12 日的汇款和 3 月 14 日的退回配对忽略并列在注释块中。账本里已有的 3 月 18 日直接扣款被匹配，不再输出；3 月 22 日那笔在账单里找不到，被列为 Extra。
+3 月 4 日的换汇在欧元和美元文件里各有一行，合并成一笔 `@@` 交易，2.27 欧元手续费记到 `Expenses:Bank:Fee`；3 月 10 日的房租汇款并入了 3.37 欧元手续费；开启 `ignore_refund_pairs` 后，3 月 12 日的汇款和 3 月 14 日的退回配对忽略并列在注释块中。账本里已有的 3 月 18 日直接扣款被匹配，不再输出；3 月 22 日那笔在账单里找不到，被列为 Extra。
 
 第二个欧元文件是中文导出，从 3 月 18 日起与第一个文件重叠。重叠的两笔只按第一个文件输出一次，4 月的两笔照常输出，描述是中文。末尾按币种各有一条余额断言。
 

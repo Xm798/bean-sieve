@@ -22,9 +22,9 @@ option "operating_currency" "USD"
   Assets:Bank:SoFi:Savings  1640.00 USD
 
 2030-03-17 * "To Checking"
-  Assets:Bank:SoFi:Savings  -250.00 USD
-  Assets:Bank:SoFi:Checking  250.00 USD
+  Assets:Bank:SoFi:Savings  -235.38 USD
+  Assets:Bank:SoFi:Checking  235.38 USD
 
 2030-03-26 * "store-f" "recorded in the ledger, absent from the statement"
-  Assets:Bank:SoFi:Checking  -12.00 USD
+  Assets:Bank:SoFi:Checking  -12.65 USD
   Expenses:Shopping

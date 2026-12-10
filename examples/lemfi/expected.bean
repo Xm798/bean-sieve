@@ -38,7 +38,7 @@
 
 ; Source: ledger.bean:19
 2031-01-20 * "store-h" "recorded in the ledger, absent from the statement"
-  Assets:Lemfi:USD  -37.00 USD
+  Assets:Lemfi:USD  -36.44 USD
   Expenses:Shopping
 
 

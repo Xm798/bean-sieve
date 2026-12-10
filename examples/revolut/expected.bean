@@ -11,12 +11,12 @@
     balance: "296.51"
     counterparty: "MERCHANT B*shop, City-b, CHN"
     card: "0000"
-    original_amount: "145.09"
+    original_amount: "142.07"
     original_currency: "CNY"
     exchange_rate: "7.19"
     Assets:Revolut:USD  -20.38 USD
-    Expenses:Bank:Fee  0.20 USD
-    Expenses:Travel  145.09 CNY @@ 20.18 USD
+    Expenses:Bank:Fee  0.62 USD
+    Expenses:Travel  142.07 CNY @@ 19.76 USD
 
 2030-03-12 * "Standard Delivery Charge"
     card_last4: "USD"

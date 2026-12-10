@@ -146,9 +146,9 @@ def hkd_block(g: Geometry) -> list[Line]:
         type_line(g, "TRF DR"),
         detail(g, "FOCT3011060000000002 PAYEE B"),
         row(g, "12/11/2030", "網上轉賬支出", "i-banking Transfer W/D", w="653.48", bal="6,524.25"),
-        row(g, "29/11/2030", "利息存入", "Interest Credit", d="0.83", bal="6,525.08"),
-        cf(g, "6,525.08"),
-        summary(g, "1,131.70", "2,372.39"),
+        row(g, "29/11/2030", "利息存入", "Interest Credit", d="0.77", bal="6,525.02"),
+        cf(g, "6,525.02"),
+        summary(g, "1,131.70", "2,372.33"),
     ]  # fmt: skip
 
 
@@ -160,10 +160,10 @@ def jpy_block(g: Geometry) -> list[Line]:
         row(g, "14/11/2030", "多幣扣賬卡", "MCY Debit Card", w="3,148.00", bal="25,124.00"),
         detail(g, "(Apple Pay: 0000)"),
         detail(g, "MERCHANT C CITY D KOR TRAN DATE 13/11/2030"),
-        row(g, "14/11/2030", "現金回贈", "Cash Rebate", d="31.00", bal="25,155.00"),
+        row(g, "14/11/2030", "現金回贈", "Cash Rebate", d="173.00", bal="25,297.00"),
         detail(g, "MERCHANT C CITY D KOR"),
-        cf(g, "25,155.00"),
-        summary(g, "3,148.00", "6,956.00"),
+        cf(g, "25,297.00"),
+        summary(g, "3,148.00", "7,098.00"),
     ]  # fmt: skip
 
 
@@ -289,11 +289,11 @@ EXPECTED = [
     (date(2030, 11, 12), date(2030, 11, 12), Decimal("653.48"), "HKD", "0900", "i-banking Transfer W/D", None, None, "i-banking Transfer W/D", "6524.25"),
     (date(2030, 11, 12), date(2030, 11, 12), Decimal("-6925.00"), "JPY", "0600", "i-banking Transfer Dep.", None, None, "i-banking Transfer Dep.", "28272.00"),
     (date(2030, 11, 13), date(2030, 11, 14), Decimal("3148.00"), "JPY", "0600", "MCY Debit Card (Apple Pay: 0000) MERCHANT C CITY D KOR", None, None, "MCY Debit Card", "25124.00"),
-    (date(2030, 11, 14), date(2030, 11, 14), Decimal("-31.00"), "JPY", "0600", "Cash Rebate MERCHANT C CITY D KOR", None, None, "Cash Rebate", "25155.00"),
+    (date(2030, 11, 14), date(2030, 11, 14), Decimal("-173.00"), "JPY", "0600", "Cash Rebate MERCHANT C CITY D KOR", None, None, "Cash Rebate", "25297.00"),
     (date(2030, 11, 15), date(2030, 11, 15), Decimal("-1719.38"), "USD", "0800", "Remittance Credit IRR00000000001", None, None, "Remittance Credit", "2046.12"),
     (date(2030, 11, 20), date(2030, 11, 20), Decimal("487.65"), "USD", "0800", "Remittance Debit OCH00000000002", None, None, "Remittance Debit", "1558.47"),
     (date(2030, 11, 22), date(2030, 11, 22), Decimal("92.13"), "USD", "0800", "Int. Transfer W/D", None, None, "Int. Transfer W/D", "1466.34"),
-    (date(2030, 11, 29), date(2030, 11, 29), Decimal("-0.83"), "HKD", "0900", "Interest Credit", None, None, "Interest Credit", "6525.08"),
+    (date(2030, 11, 29), date(2030, 11, 29), Decimal("-0.77"), "HKD", "0900", "Interest Credit", None, None, "Interest Credit", "6525.02"),
 ]  # fmt: skip
 PERIOD = (date(2030, 11, 1), date(2030, 11, 29))
 
@@ -555,7 +555,7 @@ class TestCoverage:
         path = tmp_path / "CNCBI.csv"
         path.write_text(
             "过账日,交易日,账项资料,支出,收入,结余,\n"
-            '02/11/2030,02/11/2030,利息存入,,4.70,"40.00",\n',
+            '02/11/2030,02/11/2030,利息存入,,4.36,"48.47",\n',
             encoding="utf-8",
         )
         provider = CNCBIDebitProvider()

@@ -22,22 +22,22 @@ TABLE_HEADER = ["DATE", "TYPE", "DESCRIPTION", "AMOUNT", "BALANCE"]
 
 # Newest first, as printed: (date, type, description, amount, balance, id).
 CHECKING_ROWS = [
-    ("Mar 31, 2030", "Interest Earned", "Interest earned", "$3.11", "$4,285.40", "309-1"),
-    ("Mar 24, 2030", "Debit Card", "STORE-E", "-$19.85", "$4,282.29", "308-900008001"),
-    ("Mar 20, 2030", "Bonus", "promo-d bonus", "$145.00", "$4,302.14", "307-900007001"),
-    ("Mar 17, 2030", "Deposit", "From Savings - 2222", "$250.00", "$4,157.14", "306-900006002"),
+    ("Mar 31, 2030", "Interest Earned", "Interest earned", "$2.96", "$4,273.57", "309-1"),
+    ("Mar 24, 2030", "Debit Card", "STORE-E", "-$19.85", "$4,270.61", "308-900008001"),
+    ("Mar 20, 2030", "Bonus", "promo-d bonus", "$147.94", "$4,290.46", "307-900007001"),
+    ("Mar 17, 2030", "Deposit", "From Savings - 2222", "$235.38", "$4,142.52", "306-900006002"),
     ("Mar 9, 2030", "Withdrawal", "To Savings - 2222", "-$1,640.00", "$3,907.14", "304-900004001"),
     ("Mar 5, 2030", "Direct Payment", "utility-c payment", "-$87.65", "$5,547.14", "303-900003001"),
     ("Mar 5, 2030", "Debit Card", "MERCHANT B", "-$43.21", "$5,634.79", "302-900002001"),
     ("Mar 2, 2030", "Direct Deposit", "employer-a salary", "$2,468.00", "$5,678.00", "301-900001001"),
 ]  # fmt: skip
-CHECKING_SUMMARY = ("$4,285.40", "$3.11", "$3,210.00")
+CHECKING_SUMMARY = ("$4,273.57", "$2.96", "$3,210.00")
 SAVINGS_ROWS = [
-    ("Mar 31, 2030", "Interest Earned", "Interest earned", "$8.19", "$2,198.19", "53-1"),
-    ("Mar 17, 2030", "Withdrawal", "To Checking - 1111", "-$250.00", "$2,190.00", "52-900006001"),
-    ("Mar 9, 2030", "Deposit", "From Checking - 1111", "$1,640.00", "$2,440.00", "51-900004002"),
+    ("Mar 31, 2030", "Interest Earned", "Interest earned", "$8.19", "$2,147.35", "53-1"),
+    ("Mar 17, 2030", "Withdrawal", "To Checking - 1111", "-$235.38", "$2,139.16", "52-900006001"),
+    ("Mar 9, 2030", "Deposit", "From Checking - 1111", "$1,640.00", "$2,374.54", "51-900004002"),
 ]  # fmt: skip
-SAVINGS_SUMMARY = ("$2,198.19", "$8.19", "$800.00")
+SAVINGS_SUMMARY = ("$2,147.35", "$8.19", "$734.54")
 
 Line = list[str]
 Page = list[Line]
@@ -207,8 +207,8 @@ class TestParse:
         assert salary.source_file == path
         assert salary.statement_period == (date(2030, 3, 1), date(2030, 3, 31))
         assert purchase.amount == Decimal("43.21")
-        assert interest.amount == Decimal("-3.11")
-        assert interest.metadata["balance"] == "4285.40"
+        assert interest.amount == Decimal("-2.96")
+        assert interest.metadata["balance"] == "4273.57"
 
     def test_coinciding_ids_stay_apart(self, tmp_path: Path):
         rows = [*SAVINGS_ROWS]
@@ -224,7 +224,7 @@ class TestParse:
         assert txns[0].description == "employer-a salary"
 
     def test_empty_account(self, tmp_path: Path):
-        empty = _savings([], ("$800.00", "$0.00", "$800.00"))
+        empty = _savings([], ("$734.54", "$0.00", "$734.54"))
         provider = SoFiDebitProvider()
         path = _statement(tmp_path, _checking(), empty)
 
@@ -250,7 +250,7 @@ class TestParse:
         assert len(_parse(_statement(tmp_path, checking, _savings()))) == 11
 
     def test_interest_mismatch_only_warns(self, tmp_path: Path, caplog):
-        summary = ("$2,198.19", "$7.00", "$800.00")
+        summary = ("$2,147.35", "$7.00", "$734.54")
         path = _statement(tmp_path, _checking(), _savings(summary=summary))
         with caplog.at_level(logging.WARNING):
             txns = _parse(path)
@@ -319,23 +319,23 @@ class TestLayoutErrors:
                 id="four-cell-row",
             ),
             pytest.param(
-                lambda: (_savings(_swap(SAVINGS_ROWS, 1, amount="250.00")),),
+                lambda: (_savings(_swap(SAVINGS_ROWS, 1, amount="235.38")),),
                 "unreadable amount",
                 id="unreadable-amount",
             ),
             pytest.param(
                 lambda: (_savings(_swap(SAVINGS_ROWS, 1, balance="$2,191.00")),),
-                "balance after 52-900006001 is 2191.00, the rows add up to 2190.00",
+                "balance after 52-900006001 is 2191.00, the rows add up to 2139.16",
                 id="balance-chain",
             ),
             pytest.param(
-                lambda: (_savings(summary=("$2,198.20", "$8.19", "$800.00")),),
-                "current balance 2198.20, the rows add up to 2198.19",
+                lambda: (_savings(summary=("$2,147.36", "$8.19", "$734.54")),),
+                "current balance 2147.36, the rows add up to 2147.35",
                 id="closing-balance",
             ),
             pytest.param(
-                lambda: (_savings([], ("$800.01", "$0.00", "$800.00")),),
-                "current balance 800.01, the rows add up to 800.00",
+                lambda: (_savings([], ("$734.55", "$0.00", "$734.54")),),
+                "current balance 734.55, the rows add up to 734.54",
                 id="empty-account-balance",
             ),
             pytest.param(
@@ -346,7 +346,7 @@ class TestLayoutErrors:
             pytest.param(
                 lambda: (
                     _edit_first_page(
-                        _savings(), ["$2,198.19", "$8.19", "1.00%"], ["$2,198.19"]
+                        _savings(), ["$2,147.35", "$8.19", "1.00%"], ["$2,147.35"]
                     ),
                 ),  # fmt: skip
                 "account summary values missing",
@@ -463,7 +463,7 @@ class TestLayoutErrors:
             pytest.param(
                 lambda: (
                     _edit_first_page(
-                        _savings(), ["$800.00", "$9.00"], ["n/a", "$9.00"]
+                        _savings(), ["$734.54", "$9.00"], ["n/a", "$9.00"]
                     ),
                 ),  # fmt: skip
                 "unreadable beginning balance",
@@ -567,7 +567,7 @@ class TestCoverage:
             SoFiDebitProvider().coverage(tmp_path / "s.pdf", [])
 
     def test_overlapping_copy_dropped_per_account(self, tmp_path: Path):
-        empty = _savings([], ("$800.00", "$0.00", "$800.00"))
+        empty = _savings([], ("$734.54", "$0.00", "$734.54"))
         first = _statement(tmp_path, _checking(), empty, name="a.pdf")
         second = _statement(tmp_path, name="b.pdf")
 

@@ -31,7 +31,7 @@ description: 解析 Revolut（美国）账户的对账单 PDF，与账本对账
 每行交易下面可能有几行小字明细：`From:`（充值来源）、`To:`（商户名称和城市）、`Card:`（卡号，只保留后四位）、`Total without Fees`（不含手续费的金额），外币消费还有非交易时段的换汇费（`Standard Exchange Rate outside market hours`）和 Revolut 汇率及原币金额。
 
 - 金额以 `$` 开头，不带正负号：`Money out` 列是支出，`Money in` 列是收入。
-- 外币消费的换汇费写进 `fee`，记到 `fee_account`（未配置时为 `defaults.fee_account`）；`Money out` 是含换汇费的扣款，对方科目得到的是不含手续费的金额，并以原币金额 `@@` 定价，例如 `Expenses:Travel  145.09 CNY @@ 20.18 USD`。
+- 外币消费的换汇费写进 `fee`，记到 `fee_account`（未配置时为 `defaults.fee_account`）；`Money out` 是含换汇费的扣款，对方科目得到的是不含手续费的金额，并以原币金额 `@@` 定价，例如 `Expenses:Travel  142.07 CNY @@ 19.76 USD`。
 - 交易表没有交易编号，匹配按日期、金额和币种进行；外币消费也可以按原币金额匹配。
 
 解析时会逐项核对：每行余额等于上一行余额加减本行金额，最后一行等于期末余额；支出、收入合计与 Balance summary 一致；`Total without Fees` 等于扣款减换汇费；换汇费与卡片寄送费（`Standard Delivery Charge`）之和等于本期费用合计；每笔交易的日期都在对账单起止日期之内，且不早于上一行。任何一项对不上，或者出现没见过的版面（交易表跨页续排、描述折成两行、没见过的明细行、交易表为空、Balance summary 里有 Account 以外的产品），Bean-Sieve 都会报错并指出文件和页码，不跳过可疑的行。
@@ -94,7 +94,7 @@ rules:
 bean-sieve reconcile 2030-03_Revolut_statement.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 3 月 3 日充值和 3 月 5 日 MERCHANT A 的消费被匹配，不再输出。3 月 9 日 MERCHANT B 的人民币消费输出为一笔扣款 20.38 美元、换汇费 0.20 美元、对方科目 `145.09 CNY @@ 20.18 USD` 的分录；卡片寄送费、转入储蓄和推荐奖励按规则输出。Reverted 表里 3 月 21 日 MERCHANT C 的授权被撤销，不输出。账本里 3 月 24 日那笔在账单里找不到，被列为 Extra。末尾的余额断言取期末余额 224.31 美元。
+账本里已有的 3 月 3 日充值和 3 月 5 日 MERCHANT A 的消费被匹配，不再输出。3 月 9 日 MERCHANT B 的人民币消费输出为一笔扣款 20.38 美元、换汇费 0.62 美元、对方科目 `142.07 CNY @@ 19.76 USD` 的分录；卡片寄送费、转入储蓄和推荐奖励按规则输出。Reverted 表里 3 月 21 日 MERCHANT C 的授权被撤销，不输出。账本里 3 月 24 日那笔在账单里找不到，被列为 Extra。末尾的余额断言取期末余额 224.31 美元。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 

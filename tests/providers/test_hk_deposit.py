@@ -81,8 +81,8 @@ class TestAmountColumns:
         found = AmountColumns.from_header(header, LABELS)
 
         assert found is not None
-        assert found.column(amount(380, "16.00")) is W
-        assert found.column(amount(480, "16.00")) is D
+        assert found.column(amount(380, "15.51")) is W
+        assert found.column(amount(480, "15.51")) is D
 
     def test_unlabelled_cell_bounds_the_band_before_it(self):
         header = [*HEADER, cell(580, "Note")]
@@ -90,7 +90,7 @@ class TestAmountColumns:
 
         assert found is not None
         assert found.bands[-1] == (B, 530, 580)
-        assert found.column(amount(590, "16.00")) is None
+        assert found.column(amount(590, "15.51")) is None
 
     @pytest.mark.parametrize(
         "header",
@@ -140,9 +140,9 @@ class TestSplitLine:
         assert split_line(line, columns(), FILE).amounts == {}
 
     def test_amount_left_of_the_bands_is_text(self):
-        parts = split_line([cell(110, "16.00")], columns(), FILE)
+        parts = split_line([cell(110, "15.51")], columns(), FILE)
 
-        assert [c.text for c in parts.text] == ["16.00"]
+        assert [c.text for c in parts.text] == ["15.51"]
         assert parts.amounts == {}
 
     @pytest.mark.parametrize(
@@ -189,19 +189,19 @@ class TestBlockReader:
     def test_opening_rows_continuations_closing(self):
         r = reader()
         block = r.enter("HKD", "HKD")
-        r.add(block, date(2030, 1, 1), "B/F BALANCE", {B: Decimal("140.00")})
-        r.add(block, date(2030, 1, 3), "TRANSFER", {D: Decimal("37.15"), B: Decimal("177.15")})  # fmt: skip
+        r.add(block, date(2030, 1, 1), "B/F BALANCE", {B: Decimal("134.53")})
+        r.add(block, date(2030, 1, 3), "TRANSFER", {D: Decimal("37.15"), B: Decimal("171.68")})  # fmt: skip
         r.add(block, None, "payee-a", {})
         r.add(block, None, "REF-1", {})
         r.add(block, date(2030, 1, 4), "CARD", {W: Decimal("6.85")})
-        r.add(block, date(2030, 1, 31), "C/F BALANCE", {B: Decimal("170.30")})
+        r.add(block, date(2030, 1, 31), "C/F BALANCE", {B: Decimal("164.83")})
 
-        assert block.opening == (date(2030, 1, 1), Decimal("140.00"))
-        assert block.closing == (date(2030, 1, 31), Decimal("170.30"))
+        assert block.opening == (date(2030, 1, 1), Decimal("134.53"))
+        assert block.closing == (date(2030, 1, 31), Decimal("164.83"))
         assert [
             (row.descriptions, row.amount, row.printed_balance) for row in block.rows
         ] == [
-            (["TRANSFER", "payee-a", "REF-1"], Decimal("-37.15"), Decimal("177.15")),
+            (["TRANSFER", "payee-a", "REF-1"], Decimal("-37.15"), Decimal("171.68")),
             (["CARD"], Decimal("6.85"), None),
         ]
 
@@ -364,9 +364,9 @@ class TestDescriptionAbove:
         ("lines", "message"),
         [
             ([(None, "payee-a", {})], "line before the block's first dated row"),
-            ([(1, "B/F BALANCE", {B: "3.50"}), (None, "payee-a", {W: "1.22"})], "line before the block's first dated row"),
+            ([(1, "B/F BALANCE", {B: "3.37"}), (None, "payee-a", {W: "1.22"})], "line before the block's first dated row"),
             ([(3, "DEPOSIT", {}), (4, "WITHDRAWAL", {})], "line dated 2030-01-04 below 1 description lines without an amount"),
-            ([(3, "DEPOSIT", {}), (1, "B/F BALANCE", {B: "3.50"})], "line dated 2030-01-01 below 1 description lines without an amount"),
+            ([(3, "DEPOSIT", {}), (1, "B/F BALANCE", {B: "3.37"})], "line dated 2030-01-01 below 1 description lines without an amount"),
             ([(3, "CARD", {W: "1.22"}), (None, "", {W: "2.96"})], "row of 2030-01-03 has no description"),
             ([(3, "CARD", {B: "1.22"})], "exactly one of deposit and withdrawal: row 1"),
         ],
@@ -508,48 +508,48 @@ def chain(opening: str | None, *lines: tuple[int, str, dict], closing: str | Non
 
 class TestBalanceChain:
     def test_running_balance_on_every_row(self):
-        block = chain("160.00", (3, "-3.65", "163.65"), (4, "12.00", "151.65"), closing="151.65")  # fmt: skip
+        block = chain("169.25", (3, "-3.65", "172.90"), (4, "11.63", "161.27"), closing="161.27")  # fmt: skip
 
-        assert [row.balance for row in block.rows] == [Decimal("163.65"), Decimal("151.65")]  # fmt: skip
-        assert block.closing == (date(2030, 1, 31), Decimal("151.65"))
+        assert [row.balance for row in block.rows] == [Decimal("172.90"), Decimal("161.27")]  # fmt: skip
+        assert block.closing == (date(2030, 1, 31), Decimal("161.27"))
 
     def test_without_opening_starts_at_zero(self):
-        block = chain(None, (3, "-26.00", "26.00"))
+        block = chain(None, (3, "-26.81", "26.81"))
 
-        assert block.rows[0].balance == Decimal("26.00")
+        assert block.rows[0].balance == Decimal("26.81")
 
     def test_balance_printed_on_some_rows(self):
-        block = chain("70.00", (3, "6.00", None), (3, "6.00", "58.00"), (4, "6.00", None), closing="52.00")  # fmt: skip
+        block = chain("70.53", (3, "6.00", None), (3, "6.00", "58.53"), (4, "6.00", None), closing="52.53")  # fmt: skip
 
-        assert [row.balance for row in block.rows] == [Decimal(v) for v in ("64.00", "58.00", "52.00")]  # fmt: skip
-        assert [row.printed_balance for row in block.rows] == [None, Decimal("58.00"), None]  # fmt: skip
+        assert [row.balance for row in block.rows] == [Decimal(v) for v in ("64.53", "58.53", "52.53")]  # fmt: skip
+        assert [row.printed_balance for row in block.rows] == [None, Decimal("58.53"), None]  # fmt: skip
 
     def test_unprinted_rows_checked_by_the_next_printed_balance(self):
-        with pytest.raises(ValueError, match="is 59.00, the rows add up to 58.00"):
-            chain("70.00", (3, "6.00", None), (3, "6.00", "59.00"))
+        with pytest.raises(ValueError, match="is 59.53, the rows add up to 58.53"):
+            chain("70.53", (3, "6.00", None), (3, "6.00", "59.53"))
 
     def test_unprinted_rows_checked_by_the_closing(self):
-        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance 53.00"):
-            chain("70.00", (3, "6.00", "64.00"), (4, "12.00", None), closing="53.00")
+        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance 53.01"):
+            chain("70.53", (3, "6.00", "64.53"), (4, "12.52", None), closing="53.01")
 
     def test_without_closing_checks_to_last_printed_balance(self):
-        block = chain("70.00", (3, "6.00", "64.00"), (4, "6.00", None))
+        block = chain("70.53", (3, "6.00", "64.53"), (4, "6.00", None))
 
         assert block.closing is None
-        assert block.rows[-1].balance == Decimal("58.00")
+        assert block.rows[-1].balance == Decimal("58.53")
 
     def test_row_mismatch_raises(self):
         with pytest.raises(ValueError, match=f"{FILE}: HKD: balance after the row of 2030-01-04 .* is 6.00, the rows add up to 7.00"):  # fmt: skip
             chain(None, (3, "-9.00", "9.00"), (4, "2.00", "6.00"))
 
     def test_closing_mismatch_raises(self):
-        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance 11.00"):
-            chain(None, (3, "-9.00", "9.00"), closing="11.00")
+        with pytest.raises(ValueError, match=f"{FILE}: HKD: closing balance 10.87"):
+            chain(None, (3, "-9.00", "9.00"), closing="10.87")
 
     def test_empty_block_closes_on_its_opening(self):
-        assert chain("27.00", closing="27.00").closing == (date(2030, 1, 31), Decimal("27.00"))  # fmt: skip
-        with pytest.raises(ValueError, match="closing balance 27.01"):
-            chain("27.00", closing="27.01")
+        assert chain("28.34", closing="28.34").closing == (date(2030, 1, 31), Decimal("28.34"))  # fmt: skip
+        with pytest.raises(ValueError, match="closing balance 28.35"):
+            chain("28.34", closing="28.35")
 
 
 def _row(day: int, flow: str) -> Row:

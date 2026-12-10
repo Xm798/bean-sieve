@@ -12,8 +12,8 @@
 
 2030-08-07 * "Cash Rebate MERCHANT C CITY D HKG"
     source: "cncbi_debit"
-    Assets:Bank:CNCBI:HKD  3.14 HKD
-    Income:Bank:Rebate  -3.14 HKD
+    Assets:Bank:CNCBI:HKD  3.65 HKD
+    Income:Bank:Rebate  -3.65 HKD
 
 2030-08-15 * "Int. Transfer W/D"
     source: "cncbi_debit"
