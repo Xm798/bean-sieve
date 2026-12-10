@@ -1,8 +1,8 @@
 """Local web interface for ``bean-sieve serve``.
 
-The server binds to the loopback address only and handles one request at a
-time: statements arrive in the request body and are written to a temporary
-directory for the run, so nothing leaves the machine.
+The server binds to the loopback address only. Statements arrive in the
+request body and are written to a temporary directory for the run, so nothing
+leaves the machine.
 """
 
 from __future__ import annotations
@@ -11,9 +11,10 @@ import base64
 import binascii
 import json
 import tempfile
+import threading
 from collections import Counter
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any, cast
@@ -29,13 +30,19 @@ class RequestError(Exception):
     """A request the user can correct; its message is shown on the page."""
 
 
-class SieveServer(HTTPServer):
+class SieveServer(ThreadingHTTPServer):
+    """Each connection gets a thread, so a browser's idle preconnect socket
+    cannot hold up the page; reconciliations still run one at a time."""
+
+    daemon_threads = True
+
     def __init__(
         self, port: int, config_path: Path | None, ledger_path: Path | None
     ) -> None:
         super().__init__((HOST, port), _Handler)
         self.config_path = config_path
         self.ledger_path = ledger_path
+        self.reconcile_lock = threading.Lock()
 
     @property
     def port(self) -> int:
@@ -112,7 +119,15 @@ def describe_result(result: ReconcileResult) -> dict[str, Any]:
         ],
         "missing": [_transaction(txn) for txn in result.processed],
         "extra": [_posting(posting) for posting in mr.extra],
-        "ambiguous": [d.model_dump(mode="json") for d in mr.match_diagnostics],
+        "ambiguous": [
+            {
+                "source": _location(d.file, d.line),
+                "chosen_account": d.chosen_account,
+                "alternatives": d.alternatives,
+                "message": d.message,
+            }
+            for d in mr.match_diagnostics
+        ],
         "dropped": [_dropped(row) for row in result.dropped_rows],
         "unreported_providers": list(result.unreported_providers),
     }
@@ -208,7 +223,13 @@ class _Handler(BaseHTTPRequestHandler):
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected JSON"}
             )
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Bad Content-Length"})
+            return
         if length > MAX_BODY:
             self._send_json(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Request too large"}
@@ -218,7 +239,8 @@ class _Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(body, dict):
                 raise RequestError("Expected a JSON object")
-            payload = reconcile_request(body, self.sieve.config_path)
+            with self.sieve.reconcile_lock:
+                payload = reconcile_request(body, self.sieve.config_path)
         except json.JSONDecodeError:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
         except Exception as e:  # shown on the page, as the CLI prints it

@@ -2,8 +2,10 @@
 ``examples/alipay`` statement."""
 
 import base64
+import http.client
 import json
 import os
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -50,7 +52,7 @@ def _request(
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -133,3 +135,22 @@ def test_rejects_a_cross_origin_post(server: str) -> None:
         headers={"Origin": "https://evil.example"},
     )
     assert status == 403
+
+
+@pytest.mark.parametrize("length", ["-1", "abc"])
+def test_rejects_a_malformed_content_length(server: str, length: str) -> None:
+    host, port = server.removeprefix("http://").split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+    conn.putrequest("POST", "/api/reconcile")
+    conn.putheader("Content-Type", "application/json")
+    conn.putheader("Content-Length", length)
+    conn.endheaders()
+    assert conn.getresponse().status == 400
+    conn.close()
+
+
+def test_answers_while_another_connection_sits_idle(server: str) -> None:
+    host, port = server.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port))):
+        status, _ = _request(server + "/api/defaults")
+    assert status == 200

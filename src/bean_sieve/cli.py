@@ -452,7 +452,11 @@ def serve(ledger, config_path, port, no_browser):
     from .web import create_server
 
     config_file = resolve_config_path(config_path)
-    config = load_config(config_file) if config_file else None
+    try:
+        config = load_config(config_file) if config_file else None
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {config_file}: {escape(str(e))}")
+        raise click.Abort() from None
     try:
         ledger_path = resolve_ledger_path(ledger, config, config_file).resolve()
     except click.UsageError:

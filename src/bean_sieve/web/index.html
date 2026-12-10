@@ -245,6 +245,8 @@ const $ = (id) => document.getElementById(id);
 const chosen = [];
 let result = null;
 let active = "missing";
+// The server accepts 256 MiB of JSON; base64 inflates the files by a third.
+const MAX_UPLOAD = 180 * 1024 * 1024;
 
 fetch("/api/defaults").then((r) => r.json()).then((d) => {
   if (d.ledger && !$("ledger").value) $("ledger").value = d.ledger;
@@ -325,11 +327,16 @@ const VIEWS = {
     color: "--missing",
     rows: (r) => r.missing,
     note: (r) => {
-      const c = r.summary.categorization;
-      const fixme = c.fixme || 0;
+      const fixme = r.summary.categorization.fixme || 0;
       const total = r.missing.length;
-      return `账本里没有的交易，写入 pending.bean。${total - fixme} 条已按规则分类` +
+      let text = `账本里没有、写入 pending.bean 的 ${total} 条交易。${total - fixme} 条已按规则分类` +
         (fixme ? `，${fixme} 条的对方账户待补（FIXME）。` : "。");
+      // The summary counts as the CLI does: rows an ignore rule removed (listed
+      // under 丢弃) and entries a provider hook appended stay in it.
+      if (r.summary.missing !== total) {
+        text += `汇总的缺失数 ${r.summary.missing} 与命令行一致，还包含被 ignore 规则排除的行和数据源追加的分录。`;
+      }
+      return text;
     },
     empty: "账单里的交易账本都有记录。",
     head: ["日期", "收付款方 / 描述", "金额", "账户", "对方账户", "来源"],
@@ -376,7 +383,7 @@ const VIEWS = {
     empty: "没有歧义匹配。",
     head: ["位置", "选中账户", "候选", "说明"],
     row: (x) => [
-      el("td", { class: "src" }, `${x.file}:${x.line}`), accountCell(x.chosen_account),
+      el("td", { class: "src" }, x.source), accountCell(x.chosen_account),
       el("td", { class: "num" }, String(x.alternatives)), el("td", {}, x.message),
     ],
   },
@@ -402,10 +409,12 @@ const VIEWS = {
 function renderBar(r) {
   const s = r.summary;
   const dropped = Object.values(s.dropped).reduce((a, b) => a + b, 0);
+  // Rows an ignore rule removed are counted under 丢弃, so 缺失 takes the
+  // rows written to pending.bean rather than the summary count.
   const parts = [
     ["--matched", s.matched],
     ["--refund", s.ignored_refund_pairs * 2],
-    ["--missing", s.missing],
+    ["--missing", r.missing.length],
     ["--dropped", dropped],
   ].filter(([, n]) => n > 0);
   const total = parts.reduce((a, [, n]) => a + n, 0);
@@ -413,7 +422,7 @@ function renderBar(r) {
     el("span", { style: `flex:${n};background:var(${color});animation-delay:${i * 60}ms` })));
   $("bar-left").textContent = `账单 ${total} 行：已匹配 ${s.matched}` +
     (s.ignored_refund_pairs ? `，退款对 ${s.ignored_refund_pairs}` : "") +
-    `，缺失 ${s.missing}` + (dropped ? `，丢弃 ${dropped}` : "");
+    `，缺失 ${r.missing.length}` + (dropped ? `，丢弃 ${dropped}` : "");
   $("bar-right").textContent = `账本多出 ${s.extra} 条`;
 }
 
@@ -476,6 +485,9 @@ $("form").addEventListener("submit", async (event) => {
   showError("");
   if (!chosen.length) return showError("请先选择至少一个账单文件。");
   if (!$("ledger").value.trim()) return showError("请填写账本路径，例如 ~/books/main.bean。");
+  if (chosen.reduce((sum, f) => sum + f.size, 0) > MAX_UPLOAD) {
+    return showError(`账单文件合计超过 ${formatSize(MAX_UPLOAD)}，请分批对账。`);
+  }
   const run = $("run");
   run.disabled = true;
   run.replaceChildren(el("span", { class: "spinner" }), "对账中");
