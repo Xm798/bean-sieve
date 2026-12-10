@@ -119,6 +119,30 @@ def boc_debit(out_dir: Path) -> None:
     write_text(out_dir / "中国银行借记卡.csv", content, encoding="utf-16-le")
 
 
+@generator("lemfi")
+def lemfi(out_dir: Path) -> None:
+    # date, description, details, money out, money in, balance
+    rows = [
+        ("Jan 03, 2031 09:15", "Topup via BANK A, CO. *0000", "Via Apple Pay", "", "318.70", "350.30"),
+        ("Jan 03, 2031 21:47", "Sent money to PAYEE A", "WalletPay, +10000000000", "96.85", "", "253.45"),
+        ("Jan 07, 2031 18:42", "Received cash back", "", "", "3.95", "257.40"),
+        ("Feb 11, 2031 07:05", "Topup via BANK B *0000", "Via Apple Pay", "", "1,392.80", "1,650.20"),
+        ("Feb 11, 2031 07:05", "Sent money to PAYEE B", "Bank, 000000000000, Purpose", "712.35", "", "937.85"),
+        ("Feb 11, 2031 07:05", "Sent money to PAYEE B", "Bank, 000000000000, Purpose", "468.40", "", "469.45"),
+    ]  # fmt: skip
+    # Lemfi quotes the date cell always and any other cell holding a comma.
+    lines = [
+        "\ufeffDate,Description,Details,Money out (USD),Money in (USD),Balance (USD)"
+    ]
+    for cells in rows:
+        quoted = [
+            f'"{cell}"' if i == 0 or "," in cell else cell
+            for i, cell in enumerate(cells)
+        ]
+        lines.append(",".join(quoted))
+    write_text(out_dir / "Lemfi_20310103-20310211.csv", "\n".join(lines) + "\n")
+
+
 @generator("icbc_debit")
 def icbc_debit(out_dir: Path) -> None:
     header = (

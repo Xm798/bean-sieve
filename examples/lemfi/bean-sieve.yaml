@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: USD
+  date_tolerance: 1
+  flag: "!"
+  output_metadata:
+    - time
+    - source
+
+providers:
+  lemfi:
+    # Balance after the last row, as a balance assertion.
+    balance: true
+    # The key is the wallet currency named in the column headers.
+    accounts:
+      USD: Assets:Lemfi:USD
+
+rules:
+  - description: "^Topup via BANK A"
+    contra_account: Assets:Bank:BankA
+  - description: "^Topup via BANK B"
+    contra_account: Assets:Bank:BankB
+  - description: "^Sent money to PAYEE A"
+    contra_account: Expenses:Transfer:PayeeA
+  - description: "^Received cash back"
+    contra_account: Income:Rebate:Lemfi

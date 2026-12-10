@@ -157,6 +157,7 @@ from .banks.debit import cncbi as cncbi_debit  # noqa: E402, F401
 from .banks.debit import hsbchk as hsbchk_debit  # noqa: E402, F401
 from .banks.debit import (  # noqa: E402, F401
     icbc,
+    lemfi,
     pab,
     welab,
     wise,

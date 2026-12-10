@@ -231,6 +231,12 @@ providers:
       CNY: Assets:Bank:WeLab:CNY
       USD: Assets:Bank:WeLab:USD
 
+  lemfi:
+    # Lemfi 钱包 CSV：键是表头里的币种代码，目前只支持 USD
+    accounts:
+      USD: Assets:Lemfi:USD
+    balance: true
+
   cncb_debit:
     # 键是明细第一行账号的后四位
     accounts:

@@ -13,24 +13,10 @@ from typing import Any
 
 from ....core.types import Transaction
 from ... import register_provider
+from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 
 logger = logging.getLogger(__name__)
-
-MONTH_MAP = {
-    "Jan": 1,
-    "Feb": 2,
-    "Mar": 3,
-    "Apr": 4,
-    "May": 5,
-    "Jun": 6,
-    "Jul": 7,
-    "Aug": 8,
-    "Sep": 9,
-    "Oct": 10,
-    "Nov": 11,
-    "Dec": 12,
-}
 
 # A currency section header, e.g.
 # "核心账户 Core Account (1234567890) - 港元 HKD (包括智安存 Include Money Safe)"
@@ -458,7 +444,7 @@ class WeLabProvider(BaseProvider):
         match = re.match(r"(\d{1,2})\s+(\w{3})\s+(\d{4})", date_str)
         if not match:
             return None
-        month = MONTH_MAP.get(match.group(2))
+        month = ENGLISH_MONTHS.get(match.group(2))
         if month is None:
             return None
         try:

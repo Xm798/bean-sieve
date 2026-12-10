@@ -195,6 +195,24 @@ def first_masked_card_last4(lines: Iterable[str]) -> str | None:
     return None
 
 
+# English month abbreviations, matched case-sensitively; strptime's %b follows
+# the process locale.
+ENGLISH_MONTHS: dict[str, int] = {
+    "Jan": 1,
+    "Feb": 2,
+    "Mar": 3,
+    "Apr": 4,
+    "May": 5,
+    "Jun": 6,
+    "Jul": 7,
+    "Aug": 8,
+    "Sep": 9,
+    "Oct": 10,
+    "Nov": 11,
+    "Dec": 12,
+}
+
+
 # Chinese currency names as statements print them. A provider adds its own
 # spellings (e.g. 人民币元) on top of this table.
 CURRENCY_CODES: dict[str, str] = {

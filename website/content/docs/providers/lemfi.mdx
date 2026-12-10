@@ -1,0 +1,104 @@
+---
+title: Lemfi
+description: 解析 Lemfi 钱包导出的 CSV 交易明细，与账本对账
+---
+
+## 账单下载方式
+
+在 Lemfi App 里打开要导出的币种钱包，找到账单（statement）导出入口，选择时间范围并导出 CSV。一个文件只含一个币种钱包的交易。Lemfi 同时提供 PDF 版月结单，Bean-Sieve 不解析 PDF，请选 CSV。
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="lemfi" />
+
+文件名不影响识别，默认的 `Lemfi_<起始日期>-<结束日期>.csv` 改名后照样能用。Bean-Sieve 读文件的第一行，它必须正好是这样的表头（三个金额列括号里的币种代码相同）：
+
+```text
+Date,Description,Details,Money out (USD),Money in (USD),Balance (USD)
+```
+
+目前只验证过美元钱包的导出。表头写着其他币种时文件仍会被认出，但解析时报错并说明该币种尚不支持，而不是按美元的格式去猜。
+
+每行一笔交易，按时间从早到晚排列：
+
+- 日期形如 `Jan 03, 2031 09:15`，只精确到分钟，秒记为 `00`。CSV 里没有时区，按文件里的时间原样记录。
+- `Money out` 和 `Money in` 两列只有一列有金额：前者是支出，后者是收入。金额不带符号，可能有千位分隔符。
+- 描述取 `Description` 原文，例如 `Topup via …`、`Sent money to …`、`Received cash back`。交易对方留空，规则可以直接匹配描述。
+- `Details` 列（充值方式、收款人的渠道和账号或手机号）不写进输出。
+- CSV 里没有交易编号，匹配按日期、金额和币种进行。
+
+解析时会逐行核对余额：上一行的 `Balance` 加上本行收入、减去本行支出，必须等于本行的 `Balance`。对不上、时间倒序、两列金额同时有值或同时为空、日期或金额格式不认识时，Bean-Sieve 报错并指出文件和行号，不会跳过可疑的行。
+
+## 配置示例
+
+```yaml title="bean-sieve.yaml" config
+providers:
+  lemfi:
+    balance: true
+    accounts:
+      USD: Assets:Lemfi:USD
+
+rules:
+  - description: "^Sent money to PAYEE A"
+    contra_account: Expenses:Transfer:PayeeA
+  - description: "^Received cash back"
+    contra_account: Income:Rebate:Lemfi
+```
+
+`accounts` 的键是表头里的币种代码，该文件的交易都记到对应的账户。`balance: true` 时，在最后一笔交易日期的次日生成一条余额断言，金额是最后一行的 `Balance`。
+
+CSV 不打印起止日期，对账范围是文件里第一笔到最后一笔交易的日期。同一钱包的几个导出时间上重叠时，命令行上靠前的文件优先，后面的文件只保留落在前者日期范围之外的行，同一笔交易不会输出两次。
+
+## 解析出的元数据字段
+
+| 字段 | 来源列 | 说明 |
+| :--- | :--- | :--- |
+| `balance` | Balance | 这笔交易后的余额，去掉千位分隔符 |
+
+默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.lemfi.output_metadata` 列出的字段会追加到全局列表上。
+
+## 已知限制
+
+- 只验证过美元钱包的导出，其他币种的文件会报错。遇到时请附上脱敏样例[提 issue](https://github.com/Xm798/bean-sieve/issues)。
+- CSV 里没有手续费和汇率：汇款只记扣掉的美元金额，收款方收到的外币金额和汇率不在文件里，手续费是否已含在 `Money out` 里也无从判断。
+- 重叠导出的去重按整天计算：命令行上靠前的文件若在某天中途结束，靠后的文件在同一天的行会被整天裁掉，即使前者并不包含这些行。请把较新（时间跨度更长）的导出放在前面；如果在交界那天看到覆盖范围不一致的警告，多半就是这种情况。
+- 失败或被退回的汇款尚未验证；这样的退回会作为一笔普通收入输出，不会和原汇款配对。
+- 下载步骤按 App 的一般流程描述，具体菜单名称以 App 为准。
+
+## 输出样例
+
+仓库的 [`examples/lemfi/`](https://github.com/Xm798/bean-sieve/tree/master/examples/lemfi) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile Lemfi_20310103-20310211.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+账本里已有的 1 月 3 日充值和 2 月 11 日 712.35 美元汇款被匹配，不再输出；2 月 11 日同一分钟的另一笔 468.40 美元汇款没有对应的规则，对方账户为 `Expenses:FIXME`；账本里 1 月 20 日那笔在账单里找不到，被列为 Extra。末尾的余额断言取最后一行的余额 469.45 美元。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+<include lang="csv" meta='title="Lemfi_20310103-20310211.csv"'>../../../generated/examples/lemfi/Lemfi_20310103-20310211.csv</include>
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/lemfi/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/lemfi/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/lemfi/expected.bean</include>
+
+</Tab>
+
+</Tabs>

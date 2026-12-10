@@ -11,24 +11,10 @@ from pathlib import Path
 from ....core.metadata_keys import IS_REFUND
 from ....core.types import ReconcileContext, Transaction
 from ... import register_provider
+from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 
 logger = logging.getLogger(__name__)
-
-MONTH_MAP = {
-    "Jan": 1,
-    "Feb": 2,
-    "Mar": 3,
-    "Apr": 4,
-    "May": 5,
-    "Jun": 6,
-    "Jul": 7,
-    "Aug": 8,
-    "Sep": 9,
-    "Oct": 10,
-    "Nov": 11,
-    "Dec": 12,
-}
 
 SECTION_MARKERS: dict[str, str] = {
     "HKD Savings 港元活期储蓄": "HKD",
@@ -295,7 +281,7 @@ class ZABankProvider(BaseProvider):
         if not match:
             return None
         day = int(match.group(1))
-        month = MONTH_MAP.get(match.group(2))
+        month = ENGLISH_MONTHS.get(match.group(2))
         year = int(match.group(3))
         if month is None:
             return None

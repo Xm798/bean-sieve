@@ -1,0 +1,21 @@
+option "operating_currency" "USD"
+
+2031-01-01 open Assets:Lemfi:USD USD
+2031-01-01 open Assets:Bank:BankA USD
+2031-01-01 open Assets:Bank:BankB USD
+2031-01-01 open Expenses:Transfer:PayeeA USD
+2031-01-01 open Expenses:Transfer:PayeeB USD
+2031-01-01 open Expenses:Shopping USD
+2031-01-01 open Income:Rebate:Lemfi USD
+
+2031-01-03 * "Topup via BANK A"
+  Assets:Bank:BankA  -318.70 USD
+  Assets:Lemfi:USD
+
+2031-02-11 * "PAYEE B" "remittance"
+  Assets:Lemfi:USD  -712.35 USD
+  Expenses:Transfer:PayeeB
+
+2031-01-20 * "store-h" "recorded in the ledger, absent from the statement"
+  Assets:Lemfi:USD  -37.00 USD
+  Expenses:Shopping
