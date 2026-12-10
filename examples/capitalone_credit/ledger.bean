@@ -1,0 +1,19 @@
+option "operating_currency" "USD"
+
+2030-01-01 open Assets:Bank:Checking USD
+2030-01-01 open Liabilities:CreditCard:CapitalOne USD
+2030-01-01 open Income:Rebate:CapitalOne USD
+2030-01-01 open Expenses:Food:Meal USD
+2030-01-01 open Expenses:Shopping USD
+
+2030-12-29 * "merchant-b" "lunch"
+  Liabilities:CreditCard:CapitalOne  -6.58 USD
+  Expenses:Food:Meal
+
+2031-01-08 * "card payment"
+  Liabilities:CreditCard:CapitalOne  164.39 USD
+  Assets:Bank:Checking
+
+2031-01-18 * "store-z" "recorded in the ledger, absent from the statement"
+  Liabilities:CreditCard:CapitalOne  -31.40 USD
+  Expenses:Shopping

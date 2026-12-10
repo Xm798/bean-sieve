@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -55,6 +56,48 @@ def span_runs(
     return runs
 
 
+@dataclass(frozen=True)
+class PdfCell:
+    """One printed cell: a span run, as span_runs() cuts it."""
+
+    top: float
+    x0: float
+    size: float
+    text: str
+
+
+def pdf_cells(file_path: Path) -> list[list[PdfCell]]:
+    """Return each page's cells, top to bottom, then left to right."""
+    return [
+        sorted(
+            (
+                PdfCell(span["bbox"][1], run[0]["bbox"][0], span["size"], text)
+                for block in layout["blocks"]
+                for line in block.get("lines", [])
+                for span in line["spans"]
+                for run in span_runs(span)
+                if run and (text := "".join(char["c"] for char in run).strip())
+            ),
+            key=_reading_order,
+        )
+        for layout in pdf_layouts(file_path)
+    ]
+
+
+def cell_lines(cells: Iterable[PdfCell]) -> list[list[PdfCell]]:
+    """Group one page's cells into printed lines, each read left to right.
+
+    Filtering the cells first keeps a column whose cells sit a hair off this
+    page's other lines from merging into them.
+    """
+    lines: list[list[PdfCell]] = []
+    for cell in sorted(cells, key=_reading_order):
+        if not lines or cell.top - lines[-1][0].top > _LINE_TOLERANCE:
+            lines.append([])
+        lines[-1].append(cell)
+    return [sorted(line, key=_cell_x) for line in lines]
+
+
 def pdf_lines(file_path: Path) -> list[list[str]]:
     """Return the PDF's printed lines, each as its cells read left to right.
 
@@ -65,34 +108,15 @@ def pdf_lines(file_path: Path) -> list[list[str]]:
 
 def pdf_page_lines(file_path: Path) -> list[list[list[str]]]:
     """Return each page's printed lines, as ``pdf_lines`` reads them."""
-    pages: list[list[list[str]]] = []
-    for layout in pdf_layouts(file_path):
-        cells = sorted(
-            cell
-            for block in layout["blocks"]
-            for line in block.get("lines", [])
-            for span in line["spans"]
-            for cell in _span_cells(span)
-        )
-        rows: list[list[tuple[float, float, str]]] = []
-        for cell in cells:
-            if not rows or cell[0] - rows[-1][0][0] > _LINE_TOLERANCE:
-                rows.append([])
-            rows[-1].append(cell)
-        pages.append(
-            [[text for _, _, text in sorted(row, key=_cell_x)] for row in rows]
-        )
-    return pages
-
-
-def _span_cells(span: dict[str, Any]) -> list[tuple[float, float, str]]:
-    top = span["bbox"][1]
     return [
-        (top, run[0]["bbox"][0], text)
-        for run in span_runs(span)
-        if run and (text := "".join(char["c"] for char in run).strip())
+        [[cell.text for cell in line] for line in cell_lines(page)]
+        for page in pdf_cells(file_path)
     ]
 
 
-def _cell_x(cell: tuple[float, float, str]) -> float:
-    return cell[1]
+def _reading_order(cell: PdfCell) -> tuple[float, float, str]:
+    return cell.top, cell.x0, cell.text
+
+
+def _cell_x(cell: PdfCell) -> float:
+    return cell.x0

@@ -1,0 +1,103 @@
+---
+title: Capital One 信用卡
+description: 解析 Capital One 的 Discover it 信用卡月度 PDF 账单，与账本对账
+---
+
+## 账单下载方式
+
+登录 Capital One 的 Discover 卡账户（账单首页印着的 `discover.capitalone.com`），在账单（Statements）页面下载某个月的 PDF 账单。文件名可以随意改，Bean-Sieve 不看文件名。
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="capitalone_credit" />
+
+目前只支持 Capital One 发出的 Discover it 信用卡月度账单 PDF，按第一页里的 `discover.capitalone.com` 识别。Capital One 的其他信用卡和银行账户账单版式不同，不在支持范围内；即使被误认，也会因为对不上下面这些版式要素而报错，不会输出错误的交易。
+
+Bean-Sieve 依次读取每一页：
+
+- 页眉的 `Card ending in` 给出卡号后四位，`OPEN TO CLOSE DATE` 给出账单周期。每一页页眉和 Account Summary 下方印的周期都必须一致。
+- 第一页左侧的 Account Summary：Previous Balance、Payments and Credits、Transactions、Cash Advances、Fees Charged、Interest Charged、New Balance。同一行右侧的 Payment Information 不参与解析。
+- 交易页左侧的 Transactions 表格，到 Fees and Interest Charged 为止；右侧的 Rewards Summary（返现积分）不参与解析。表格按持卡人分段，每段标题形如 `<持卡人> #<卡号后四位>: <类别>`，类别只认 `PAYMENTS AND CREDITS`（还款与入账，金额带 `-`，记为负数）和 `PURCHASES`（消费，记为正数）。
+
+交易行只印 `MM/DD`，年份取不晚于账单周期结束日的最近日期，所以跨年账单里 12 月的交易归到上一年。交易日早于周期开始的行（周期开始前刷卡、本期才入账）照常输出。
+
+读完后做以下核对，任何一项不符都会报错并写明文件：
+
+- `PAYMENTS AND CREDITS` 各行合计等于 Payments and Credits（这一项银行有时印成 `- $X`，有时印成 `$X`，按绝对值比较）。
+- `PURCHASES` 各行合计等于 Transactions。
+- Previous Balance − Payments and Credits + Transactions + Cash Advances + Fees Charged + Interest Charged = New Balance。
+- Cash Advances、Fees Charged、Interest Charged 以及 Fees and Interest Charged 里的两项本期合计都必须是 `$0.00`。
+
+## 配置示例
+
+```yaml title="bean-sieve.yaml" config
+defaults:
+  currency: USD
+
+providers:
+  capitalone_credit:
+    accounts:
+      "2468": Liabilities:CreditCard:CapitalOne
+
+rules:
+  - description: "^MERCHANT D"
+    target_payee: merchant-d
+    contra_account: Expenses:Shopping
+```
+
+`accounts` 的键是卡号后四位，即页眉 `Card ending in` 和分段标题 `#dddd` 里的数字。所有金额都按美元（`USD`）输出，账本里的信用卡账户需要允许这个币种。交易描述把商户名、电话或网址和州名写在一起，不拆出交易对方，规则按 `description` 写。
+
+## 解析出的元数据字段
+
+| 字段 | 来源 | 说明 |
+| :--- | :--- | :--- |
+| `card_last4` | 分段标题 | `#dddd` 里的卡号后四位 |
+
+账单没有记账日、参考号和交易时间。
+
+## 已知限制
+
+- 只认 `PAYMENTS AND CREDITS` 和 `PURCHASES` 两类分段。账单里出现手续费、利息、取现等分段，或这几项金额不为 0 时，整份账单报错，不做部分解析。
+- 交易表格跨页续印的版式还没见过：下一页没有新的分段标题就接着印交易行时会报错。
+- 没有附属卡账单的样本，附属卡交易按其分段标题里的卡号后四位记账。
+- 没有外币交易的样本，账单里出现汇率等附加行时会报错。
+- 一份账单就是一个周期，同一周期的两份账单一起传入时只采纳命令行里靠前的那份。
+- 不支持退款识别（`ignore_refund_pairs`）：商户退款的版式还没见过，而 `PAYMENTS AND CREDITS` 里的还款和返现不能当作退款，开启后不会配对任何交易。
+
+## 输出样例
+
+仓库的 [`examples/capitalone_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/capitalone_credit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile capitalone_203101.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+账单周期是 2030 年 12 月 27 日到 2031 年 1 月 26 日，`12/26` 那笔消费在周期开始前一天，归到 2030 年。账本里已有的 12 月 29 日消费和 1 月 8 日还款被匹配，不再输出；`MERCHANT D` 和 `CREDIT-B` 按规则记账，其余消费留给 `Expenses:FIXME`；账本里 1 月 18 日那笔在账单里找不到，被列为 Extra。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+账单文件 `capitalone_203101.pdf` 不是纯文本，这里不展开，可在 [`examples/capitalone_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/capitalone_credit) 下载。
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/capitalone_credit/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/capitalone_credit/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/capitalone_credit/expected.bean</include>
+
+</Tab>
+
+</Tabs>

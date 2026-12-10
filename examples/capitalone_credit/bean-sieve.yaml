@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: USD
+  date_tolerance: 1
+  flag: "!"
+
+providers:
+  capitalone_credit:
+    # Keys are the card suffix printed in the page header and section headings.
+    accounts:
+      "2468": Liabilities:CreditCard:CapitalOne
+
+rules:
+  - description: "^CREDIT-B"
+    contra_account: Income:Rebate:CapitalOne
+  - description: "^MERCHANT D"
+    target_payee: merchant-d
+    contra_account: Expenses:Shopping

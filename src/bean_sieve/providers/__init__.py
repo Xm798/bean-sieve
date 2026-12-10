@@ -131,6 +131,7 @@ from .banks.credit import (  # noqa: E402, F401
     boc,
     bocom,
     bosc,
+    capitalone,
     ccb,
     cgb,
     cib,

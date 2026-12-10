@@ -931,3 +931,118 @@ def sofi_debit(out_dir: Path) -> None:
         ],
     )  # fmt: skip
     statement.pdf.save(out_dir / "sofi_203003.pdf")
+
+
+@generator("capitalone_credit")
+def capitalone_credit(out_dir: Path) -> None:
+    # Tops and x positions follow the bank's US Letter layout. Helvetica keeps
+    # the labels about as narrow as the bank's font; china-s Latin glyphs are a
+    # full em wide and would run the summary labels into their amounts.
+    pdf = PdfPage(font_size=9, width=612, height=792, fontname="helv")
+    ascender = fitz.Font(pdf.fontname).ascender
+
+    def put(x: float, top: float, text: str, size: float = 9) -> None:
+        pdf.put(x, top + ascender * size, text, size)
+
+    def right(x1: float, top: float, text: str, size: float = 9) -> None:
+        put(x1 - fitz.get_text_length(text, pdf.fontname, size), top, text, size)
+
+    cycle = "12/27/2030 - 01/26/2031"
+
+    def header(number: int) -> None:
+        put(553.7, 11.8, f"Page {number} of 2", 8)
+        put(115.2, 18.1, "Discover it Card ending in 2468", 8)
+        put(115.2, 32.9, "CARDMEMBER SINCE 2030", 8)
+        put(115.2, 47.3, f"OPEN TO CLOSE DATE: {cycle}", 8)
+
+    header(1)
+    put(41.8, 66.0, "Account Summary", 13)
+    put(288.0, 67.0, "Payment Information", 13)
+    put(175.7, 70.2, cycle, 8)
+    put(288.0, 88.8, "New Balance")
+    put(378.2, 88.8, "Minimum Payment")
+    put(488.2, 88.8, "Payment Due Date")
+    summary = [
+        (89.5, "Previous Balance", "$213.46"),
+        (117.4, "Transactions", "+ $1,192.18"),
+        (131.3, "Cash Advances", "+ $0.00"),
+        (145.2, "Fees Charged", "+ $0.00"),
+        (159.1, "Interest Charged", "+ $0.00"),
+        (219.1, "Credit Line", "$2,500.00"),
+        (232.8, "Credit Line Available", "$1,274.50"),
+    ]
+    for top, label, value in summary:
+        put(38.2, top, label)
+        right(274.5, top, value)
+    # The bank prints this sign as a span of its own, left of the amount.
+    put(38.2, 103.4, "Payments and Credits")
+    right(274.5, 103.4, "$180.14")
+    right(274.5 - fitz.get_text_length("$180.14", pdf.fontname, 9) - 2, 103.4, "-")
+    # Payment Information values on the summary's lines.
+    put(288.0, 103.5, "$1,225.50")
+    put(378.2, 103.5, "$35.00")
+    put(488.2, 103.5, "02/20/2031")
+    put(38.2, 174.3, "New Balance:", 11)
+    right(274.5, 174.3, "$1,225.50", 11)
+    put(38.2, 380.0, "Pay or manage your account at", 8)
+    put(160.0, 380.0, "discover.capitalone.com", 8)
+
+    pdf.new_page()
+    header(2)
+    put(41.8, 66.7, "Transactions", 13)
+    put(418.1, 66.7, "Rewards Summary", 13)
+    put(102.5, 90.8, "Visit discover.capitalone.com  to see detailed transactions.")
+    # The Rewards Summary column shares tops with the table: CASHBACK BONUS
+    # BALANCE sits within a line's tolerance of the column header below it.
+    rewards = [
+        (87.2, "PREVIOUS BALANCE", "$27.94"),
+        (102.3, "EARNED THIS PERIOD", "$13.57"),
+        (117.4, "REDEEMED THIS PERIOD", "$0.00"),
+        (134.5, "CASHBACK BONUS BALANCE", "$41.51"),
+    ]
+    for top, label, value in rewards:
+        put(414.5, top, label)
+        put(575.0, top, value)
+    put(418.1, 169.7, "JAN-MAR")
+    put(557.5, 169.8, "Activated")
+
+    def section(top: float, title: str, rows: list[tuple[str, str, str]]) -> float:
+        put(38.2, top, f"CARDHOLDER A #2468: {title}", 8)
+        put(38.2, top + 14.9, "TRANS.", 8)
+        put(38.2, top + 24.7, "DATE", 8)
+        put(74.2, top + 24.7, title, 8)
+        put(371.0, top + 24.7, "AMOUNT", 8)
+        top += 37.6
+        for day, description, amount in rows:
+            put(38.2, top, day)
+            put(74.2, top, description)
+            right(406.0, top, amount)
+            top += 13.9
+        return top
+
+    top = section(
+        108.6,
+        "PAYMENTS AND CREDITS",
+        [("01/08", "PAYMENT-A", "- $164.39"), ("01/20", "CREDIT-B", "- $15.75")],
+    )
+    top = section(
+        top - 0.6,
+        "PURCHASES",
+        [
+            # Traded the day before the cycle that posts it.
+            ("12/26", "MERCHANT A 800-000-0000 CA", "$42.17"),
+            ("12/29", "MERCHANT B 800-000-0000 CA", "$6.58"),
+            ("01/03", "MERCHANT C CA", "$125.38"),
+            ("01/14", "MERCHANT D 800-000-0000 CA", "$1,018.05"),
+        ],
+    )
+    put(41.8, top + 5.6, "Fees and Interest Charged", 13)
+    put(38.2, top + 26.0, "TOTAL FEES FOR THIS PERIOD")
+    right(406.0, top + 26.0, "$0.00")
+    put(38.2, top + 53.6, "TOTAL INTEREST FOR THIS PERIOD")
+    right(406.0, top + 53.6, "$0.00")
+    put(41.8, top + 80.9, "Interest Charge Calculation", 13)
+    put(38.2, top + 105.4, "TYPE OF BALANCE", 8)
+    put(38.2, top + 118.0, "Purchases", 8)
+    put(494.4, 759.7, "Continued on next page", 8)
+    pdf.save(out_dir / "capitalone_203101.pdf")

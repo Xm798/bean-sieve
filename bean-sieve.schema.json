@@ -343,6 +343,7 @@
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["original_date", "section", "original_amount", "original_currency"] } } } }]
         },
         "bosc_credit": { "$ref": "#/$defs/providerConfig", "description": "上海银行信用卡" },
+        "capitalone_credit": { "$ref": "#/$defs/providerConfig", "description": "Capital One 信用卡" },
         "ccb_credit": { "$ref": "#/$defs/providerConfig", "description": "建设银行信用卡" },
         "cgb_credit": {
           "description": "广发银行信用卡",
