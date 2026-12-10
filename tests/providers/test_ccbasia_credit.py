@@ -17,7 +17,7 @@ from bean_sieve.core.metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY, RE
 from bean_sieve.providers import PROVIDERS, auto_detect_provider, get_provider
 from bean_sieve.providers.banks.credit.ccbasia import CCBAsiaCreditProvider
 from bean_sieve.providers.banks.debit.ccbasia import CCBAsiaDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import select_coverage, write_image_only_pdf
 from tests.website_exporter import load_exporter
 
 layout = load_exporter()
@@ -293,13 +293,7 @@ class TestDetection:
         assert [key for key, ids in claims.items() if key[0] != "ccbasia_credit" and "ccbasia_credit" in ids] == []  # fmt: skip
 
     def test_scanned_pdf_not_claimed(self, tmp_path: Path):
-        path = tmp_path / "advice.pdf"
-        doc = fitz.open()
-        page = doc.new_page()
-        pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 4, 4), False)
-        page.insert_image(fitz.Rect(50, 50, 250, 250), pixmap=pixmap)
-        doc.save(path)
-        doc.close()
+        path = write_image_only_pdf(tmp_path / "advice.pdf")
         assert not CCBAsiaCreditProvider.can_handle(path)
 
 

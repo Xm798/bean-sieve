@@ -10,21 +10,13 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from bean_sieve.core import output
 from bean_sieve.web import create_server
 
 EXAMPLE_DIR = Path(__file__).resolve().parent.parent / "examples" / "alipay"
-
-
-class _FrozenDatetime(datetime):
-    @classmethod
-    def now(cls, tz=None):  # noqa: ARG003
-        return cls(2000, 1, 1, 0, 0, 0)
 
 
 @pytest.fixture
@@ -79,9 +71,8 @@ def test_defaults_offer_the_configured_ledger(server: str) -> None:
 
 
 def test_reconcile_returns_cli_categories_and_output(
-    server: str, monkeypatch: pytest.MonkeyPatch
+    server: str, frozen_output_date: None
 ) -> None:
-    monkeypatch.setattr(output, "datetime", _FrozenDatetime)
     status, body = _request(
         server + "/api/reconcile",
         {

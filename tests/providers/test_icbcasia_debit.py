@@ -17,12 +17,16 @@ import pytest
 from bean_sieve.providers import PROVIDERS, auto_detect_provider, get_provider
 from bean_sieve.providers._pdf import cell_lines, pdf_cells
 from bean_sieve.providers.banks.debit.icbcasia import ICBCAsiaDebitProvider
-from tests.helpers import AMOUNT_RE, select_coverage
+from tests.helpers import (
+    AMOUNT_RE,
+    TOKEN,
+    reconcile_files,
+    select_coverage,
+    write_text_pdf,
+)
 
 ACCOUNT_NUMBER = "000-000-00000-0"
 CUSTOMER_NUMBER = "000000000000000"
-# Stands for a counterparty or card number printed in a description.
-TOKEN = "PAYEE-TOKEN-7Q"
 STATEMENT_DATE = "2030/07/23"
 OPENING_DATE = "2030/06/24"
 FRN = "FRN20300709PAYC0000000000005"
@@ -206,16 +210,6 @@ def parse(path: Path):
     return ICBCAsiaDebitProvider().parse(path)
 
 
-def _one_page(path: Path, *texts: str) -> Path:
-    doc = fitz.open()
-    page = doc.new_page()
-    for i, text in enumerate(texts):
-        page.insert_text((50, 60 + 20 * i), text, fontname=_font(text), fontsize=9)
-    doc.save(path)
-    doc.close()
-    return path
-
-
 class TestDetection:
     def test_registration(self):
         provider = get_provider("icbcasia_debit")
@@ -235,7 +229,8 @@ class TestDetection:
     @pytest.mark.parametrize("missing", MARKERS)
     def test_requires_all_three_markers(self, tmp_path: Path, missing: str):
         markers = [m for m in MARKERS if m != missing]
-        assert not ICBCAsiaDebitProvider.can_handle(_one_page(tmp_path / "s.pdf", *markers))  # fmt: skip
+        path = write_text_pdf(tmp_path / "s.pdf", *markers, step=20, font=_font, size=9)
+        assert not ICBCAsiaDebitProvider.can_handle(path)
 
     @pytest.mark.parametrize(
         "texts",
@@ -248,7 +243,9 @@ class TestDetection:
         ids=["icbc debit history", "icbc credit history", "icbc credit statement", "bochk"],
     )  # fmt: skip
     def test_other_statements_not_claimed(self, tmp_path: Path, texts):
-        path = _one_page(tmp_path / "ICBC_statement.pdf", *texts)
+        path = write_text_pdf(
+            tmp_path / "ICBC_statement.pdf", *texts, step=20, font=_font, size=9
+        )
         assert not ICBCAsiaDebitProvider.can_handle(path)
 
     def test_unreadable_file_not_claimed(self, tmp_path: Path):
@@ -572,24 +569,14 @@ class TestReconcile:
     def _run(self, tmp_path: Path, card_filter: dict | None = None):
         import yaml
 
-        from bean_sieve.api import full_reconcile
-
         provider: dict = {"accounts": self.ACCOUNTS}
         if card_filter:
             provider["card_filter"] = card_filter
-        (tmp_path / "bean-sieve.yaml").write_text(
-            yaml.safe_dump(
-                {"providers": {"icbcasia_debit": provider}}, allow_unicode=True
-            ),
-            encoding="utf-8",
+        config = yaml.safe_dump(
+            {"providers": {"icbcasia_debit": provider}}, allow_unicode=True
         )
-        (tmp_path / "main.bean").write_text(self.LEDGER, encoding="utf-8")
-        return full_reconcile(
-            statement_paths=[_two_sub_account_statement(tmp_path / "s.pdf")],
-            ledger_path=tmp_path / "main.bean",
-            config_path=tmp_path / "bean-sieve.yaml",
-            output_path=tmp_path / "pending.bean",
-        )
+        statement = _two_sub_account_statement(tmp_path / "s.pdf")
+        return reconcile_files(tmp_path, [statement], config, self.LEDGER)[0]
 
     def test_sub_accounts_reconcile_against_their_own_accounts(self, tmp_path: Path):
         result = self._run(tmp_path)

@@ -16,7 +16,7 @@ import pytest
 from bean_sieve.api import full_reconcile
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.cmbc import CMBCDebitProvider
-from tests.helpers import run_full_reconcile
+from tests.helpers import run_full_reconcile, write_text_pdf
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
@@ -174,16 +174,6 @@ def _build_statement(
     return path
 
 
-def _write_text_pdf(path: Path, *lines: str) -> Path:
-    doc = fitz.open()
-    page = doc.new_page()
-    for i, line in enumerate(lines):
-        page.insert_text((50, 50 + 20 * i), line, fontname="china-s")
-    doc.save(path)
-    doc.close()
-    return path
-
-
 class TestDetection:
     def test_provider_registration(self):
         provider = get_provider("cmbc_debit")
@@ -207,7 +197,9 @@ class TestDetection:
         [("个人账户对账单", "开户机构:测试银行"), ("对方行名:中国民生银行测试支行",)],
     )
     def test_needs_title_and_bank(self, tmp_path: Path, lines: tuple[str, ...]):
-        path = _write_text_pdf(tmp_path / "statement.pdf", *lines)
+        path = write_text_pdf(
+            tmp_path / "statement.pdf", *lines, y=50, step=20, font="china-s"
+        )
         assert not CMBCDebitProvider.can_handle(path)
 
     def test_example_statements_detect_as_their_own_provider(self):

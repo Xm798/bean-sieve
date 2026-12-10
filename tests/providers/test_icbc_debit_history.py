@@ -6,11 +6,10 @@ from pathlib import Path
 import fitz
 import pytest
 
-from bean_sieve.api import full_reconcile
 from bean_sieve.providers import auto_detect_provider
 from bean_sieve.providers.banks.credit.icbc import ICBCCreditProvider
 from bean_sieve.providers.banks.debit.icbc import ICBCDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import put_rotated, reconcile_files, select_coverage
 from tests.providers.test_icbc import create_icbc_csv
 
 EXAMPLES = Path(__file__).parents[2] / "examples"
@@ -153,14 +152,7 @@ def write_history(
         page.set_rotation(90)
 
         def put(x: float, y: float, text: str, size: float = 7, page=page) -> None:
-            # Centred on y; china-s advances every character by one em.
-            page.insert_text(
-                (x, y + len(text) * size / 2),
-                text,
-                fontname="china-s",
-                fontsize=size,
-                rotate=90,
-            )
+            put_rotated(page, x, y, text, size)
 
         top = {
             "title": "中国工商银行借记账户历史明细（电子版）",
@@ -529,29 +521,18 @@ DOWNLOAD_ROWS = [
 
 class TestReconcile:
     def _run(self, tmp_path: Path, paths: list[Path], *, keep_overlap: bool) -> str:
-        config = tmp_path / "bean-sieve.yaml"
-        config.write_text(
+        return reconcile_files(
+            tmp_path,
+            paths,
             'providers:\n  icbc_debit:\n    accounts:\n      "1234": Assets:Bank:ICBC\n',
-            encoding="utf-8",
-        )
-        ledger = tmp_path / "ledger.bean"
-        ledger.write_text(
             'option "operating_currency" "CNY"\n'
             "2030-01-01 open Assets:Bank:ICBC CNY\n"
             '2030-05-21 * "store-h" "ledger only"\n'
             "  Assets:Bank:ICBC  -41.62 CNY\n"
             "  Expenses:Shopping\n",
-            encoding="utf-8",
-        )
-        output = tmp_path / "pending.bean"
-        full_reconcile(
-            statement_paths=paths,
-            ledger_path=ledger,
-            config_path=config,
-            output_path=output,
+            ledger_name="ledger.bean",
             keep_overlap=keep_overlap,
-        )
-        return output.read_text(encoding="utf-8")
+        )[1]
 
     def test_single_download_is_unchanged_by_coverage(self, tmp_path):
         csv = create_icbc_csv(tmp_path, DOWNLOAD_ROWS, card_suffix="1234")

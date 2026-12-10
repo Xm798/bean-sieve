@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -11,6 +11,7 @@ from bean_sieve.config.schema import (
     RuleAction,
     RuleCondition,
 )
+from bean_sieve.core import output
 from bean_sieve.core.types import Transaction
 
 
@@ -20,6 +21,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="Rewrite examples/*/expected.bean from the current output",
     )
+
+
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):  # noqa: ARG003
+        return cls(2000, 1, 1, 0, 0, 0)
+
+
+@pytest.fixture
+def frozen_output_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze the `; Date:` header the writer stamps on its output."""
+    monkeypatch.setattr(output, "datetime", _FrozenDatetime)
 
 
 @pytest.fixture

@@ -19,7 +19,7 @@ import pytest
 from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
 from bean_sieve.providers import auto_detect_provider
 from bean_sieve.providers.banks.credit.cncb import CNCBCreditProvider
-from tests.helpers import select_coverage
+from tests.helpers import reconcile_files, select_coverage
 from tests.providers.test_cncb import create_cncb_xls
 
 CJK = "china-s"
@@ -774,17 +774,10 @@ LEDGER = """
 
 
 def _reconcile(tmp_path: Path, paths: list[Path], keep_overlap: bool):
-    from bean_sieve.api import full_reconcile
-
-    config = tmp_path / "bean-sieve.yaml"
-    config.write_text(CONFIG, encoding="utf-8")
-    ledger = tmp_path / "main.bean"
-    ledger.write_text(LEDGER, encoding="utf-8")
-    output = tmp_path / ("kept.bean" if keep_overlap else "pending.bean")
-    result = full_reconcile(
-        paths, ledger, config, output_path=output, keep_overlap=keep_overlap
+    output = "kept.bean" if keep_overlap else "pending.bean"
+    return reconcile_files(
+        tmp_path, paths, CONFIG, LEDGER, output_name=output, keep_overlap=keep_overlap
     )
-    return result, output.read_text(encoding="utf-8")
 
 
 def test_xls_only_output_is_unchanged_by_coverage(tmp_path: Path) -> None:

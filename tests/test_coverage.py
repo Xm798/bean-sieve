@@ -6,7 +6,7 @@ import pytest
 
 from bean_sieve.core.coverage import Coverage, CoverageEntry, select
 from bean_sieve.core.types import Transaction
-from tests.helpers import create_bocom_eml
+from tests.helpers import create_bocom_eml, reconcile_files
 
 JAN = (date(2030, 1, 1), date(2030, 1, 31))
 FEB = (date(2030, 2, 1), date(2030, 2, 28))
@@ -275,15 +275,15 @@ def write_original_and_reissue(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _reconcile(tmp_path: Path, keep_overlap: bool):
-    from bean_sieve.api import full_reconcile
-
-    original, reissue = write_original_and_reissue(tmp_path)
-    return full_reconcile(
-        statement_paths=[original, reissue],
-        ledger_path=tmp_path / "main.bean",
-        config_path=tmp_path / "bean-sieve.yaml",
+    statements = list(write_original_and_reissue(tmp_path))
+    return reconcile_files(
+        tmp_path,
+        statements,
+        CONFIG,
+        LEDGER,
+        output_name=None,
         keep_overlap=keep_overlap,
-    )
+    )[0]
 
 
 def test_full_reconcile_adopts_one_statement_per_period(tmp_path: Path) -> None:

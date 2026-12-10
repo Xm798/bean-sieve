@@ -12,11 +12,18 @@ from pathlib import Path
 import fitz
 import pytest
 
-from bean_sieve.api import full_reconcile
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.credit.hsbchk import HSBCHKCreditProvider
 from bean_sieve.providers.banks.debit.hsbchk import HSBCHKDebitProvider
-from tests.helpers import AMOUNT_RE, select_coverage
+from tests.helpers import (
+    AMOUNT_RE,
+    insert_after,
+    reconcile_files,
+    replace_line,
+    select_coverage,
+    without_lines,
+    write_text_pdf,
+)
 
 BANK = "The Hongkong and Shanghai Banking Corporation Limited"
 ACCOUNT = "123-456789-001"
@@ -249,38 +256,30 @@ class TestDetection:
     )
     def test_requires_every_marker(self, tmp_path: Path, drop: str):
         texts = ["Financial Overview", "Portfolio Summary", BANK]
-        path = _text_pdf(tmp_path / "s.pdf", [t for t in texts if t != drop])
+        path = write_text_pdf(
+            tmp_path / "s.pdf", *(t for t in texts if t != drop), size=8
+        )
         assert not HSBCHKDebitProvider.can_handle(path)
 
     def test_credit_card_statement_not_claimed(self, tmp_path: Path):
-        path = _text_pdf(
+        path = write_text_pdf(
             tmp_path / "card.pdf",
-            [
-                "Statement of HSBC CARD PRODUCT-A",
-                "Post date Trans date Description of transaction Amount (HKD)",
-                BANK,
-            ],
+            "Statement of HSBC CARD PRODUCT-A",
+            "Post date Trans date Description of transaction Amount (HKD)",
+            BANK,
+            size=8,
         )
         assert not HSBCHKDebitProvider.can_handle(path)
         assert HSBCHKCreditProvider.can_handle(path)
 
     def test_securities_statement_not_claimed(self, tmp_path: Path):
-        path = _text_pdf(
+        path = write_text_pdf(
             tmp_path / "securities.pdf",
-            ["Notes", "1. placeholder custody note", BANK, "INVSTM0000"],
+            *("Notes", "1. placeholder custody note", BANK, "INVSTM0000"),
+            size=8,
         )
         assert not HSBCHKDebitProvider.can_handle(path)
         assert auto_detect_provider(path) is None
-
-
-def _text_pdf(path: Path, texts: list[str]) -> Path:
-    doc = fitz.open()
-    page = doc.new_page()
-    for i, text in enumerate(texts):
-        page.insert_text((50, 60 + 14 * i), text, fontname="helv", fontsize=8)
-    doc.save(path)
-    doc.close()
-    return path
 
 
 EXPECTED = [
@@ -393,24 +392,15 @@ def first_statement() -> list[list[Line]]:
 
 
 def _replace(old: Line, *new: Line) -> list[list[Line]]:
-    pages = default_pages()
-    return [
-        [out for line in page for out in (new if line == old else [line])]
-        for page in pages
-    ]
+    return replace_line(default_pages(), old, *new)
 
 
 def _insert_after(anchor: Line, *new: Line) -> list[list[Line]]:
-    pages = default_pages()
-    for page in pages:
-        if anchor in page:
-            i = page.index(anchor) + 1
-            page[i:i] = list(new)
-    return pages
+    return insert_after(default_pages(), anchor, *new)
 
 
 def _without(*lines: Line) -> list[list[Line]]:
-    return [[line for line in page if line not in lines] for page in default_pages()]
+    return without_lines(default_pages(), *lines)
 
 
 class TestErrors:
@@ -539,30 +529,20 @@ LEDGER = """
 """
 
 
-def _reconcile(
-    tmp_path: Path,
-    accounts: str,
-    *statements: Path,
-    extra: str = "",
-    output: Path | None = None,
-):
-    config = tmp_path / "bean-sieve.yaml"
-    config.write_text(
+def _reconcile(tmp_path: Path, accounts: str, *statements: Path, extra: str = ""):
+    config = (
         "defaults:\n  currency: HKD\n  date_tolerance: 1\n"
-        f"providers:\n  hsbchk_debit:\n    accounts:\n{accounts}{extra}",
-        encoding="utf-8",
+        f"providers:\n  hsbchk_debit:\n    accounts:\n{accounts}{extra}"
     )
-    ledger = tmp_path / "ledger.bean"
-    ledger.write_text(LEDGER, encoding="utf-8")
-    return full_reconcile(
-        list(statements), ledger, config_path=config, output_path=output
+    return reconcile_files(
+        tmp_path, list(statements), config, LEDGER, ledger_name="ledger.bean"
     )
 
 
 class TestReconcile:
     def test_currency_keys(self, tmp_path: Path):
         pdf = write_pdf(tmp_path / "s.pdf", default_pages())
-        result = _reconcile(
+        result, _ = _reconcile(
             tmp_path,
             '      "HKD": Assets:Bank:HSBCHK:HKD\n      "CNY": Assets:Bank:HSBCHK:CNY\n',
             pdf,
@@ -579,21 +559,20 @@ class TestReconcile:
         and the statement period still bounds Extra on the configured account.
         """
         pdf = write_pdf(tmp_path / "s.pdf", default_pages())
-        out = tmp_path / "pending.bean"
-        result = _reconcile(
-            tmp_path, '      "default": Assets:Bank:HSBCHK:HKD\n', pdf, output=out
+        result, output = _reconcile(
+            tmp_path, '      "default": Assets:Bank:HSBCHK:HKD\n', pdf
         )
 
         assert [t.description for t, _ in result.match_result.matched] == ["MDC P MERCHANT-A"]  # fmt: skip
         assert {t.account for t in result.processed} == {None}
         assert len(result.processed) == 10
-        assert "Assets:Bank:HSBCHK:HKD  3826.19 HKD" not in out.read_text()
-        assert "Assets:FIXME  3826.19 HKD" in out.read_text()
+        assert "Assets:Bank:HSBCHK:HKD  3826.19 HKD" not in output
+        assert "Assets:FIXME  3826.19 HKD" in output
         assert [e.txn.date for e in result.match_result.extra] == [date(2031, 1, 15)]
 
     def test_card_filter_excludes_a_currency(self, tmp_path: Path):
         pdf = write_pdf(tmp_path / "s.pdf", default_pages())
-        result = _reconcile(
+        result, _ = _reconcile(
             tmp_path,
             '      "HKD": Assets:Bank:HSBCHK:HKD\n',
             pdf,
@@ -605,7 +584,7 @@ class TestReconcile:
 
     def test_pdf_and_csv_over_one_period_are_not_deduplicated(self, tmp_path: Path):
         pdf = write_pdf(tmp_path / "s.pdf", default_pages())
-        result = _reconcile(
+        result, _ = _reconcile(
             tmp_path, '      "HKD": Assets:Bank:HSBCHK:HKD\n', pdf, _csv(tmp_path)
         )
 

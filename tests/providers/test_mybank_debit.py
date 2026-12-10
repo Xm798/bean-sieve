@@ -9,7 +9,11 @@ from openpyxl import Workbook
 
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.mybank import MYBankDebitProvider
-from tests.helpers import run_full_reconcile, select_coverage
+from tests.helpers import (
+    run_full_reconcile,
+    run_full_reconcile_with_output,
+    select_coverage,
+)
 
 HOLDER = "测试用户"
 ID_NUMBER = "00000000000000003X"
@@ -202,13 +206,10 @@ providers:
         ledger = (
             'option "operating_currency" "CNY"\n2030-01-01 open Assets:Bank:MYBank\n'
         )
-        out = tmp_path / "pending.bean"
-        run_full_reconcile(
-            tmp_path, [_export(tmp_path)], config, ledger, output_path=out
+        _, output = run_full_reconcile_with_output(
+            tmp_path, [_export(tmp_path)], config, ledger
         )
-        assert "2031-01-01 balance Assets:Bank:MYBank  1149.33 CNY" in out.read_text(
-            encoding="utf-8"
-        )
+        assert "2031-01-01 balance Assets:Bank:MYBank  1149.33 CNY" in output
 
 
 class TestCoverage:

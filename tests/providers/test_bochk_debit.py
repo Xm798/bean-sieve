@@ -16,14 +16,12 @@ import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.bochk import BOCHKDebitProvider
-from tests.helpers import AMOUNT_RE, select_coverage
+from tests.helpers import AMOUNT_RE, TOKEN, insert_after, replace_line, select_coverage
 
 FONT = "china-t"
 HKD_NO = "000-000-0-000001-0"
 FX_NO = "000-000-0-000002-0"
 OTHER_NO = "000-000-0-000009-0"
-# Stands for a counterparty or card number printed in a description.
-TOKEN = "PAYEE-TOKEN-7Q"
 
 
 @dataclass(frozen=True)
@@ -337,16 +335,11 @@ CLOSE = row("2030/03/25", "今期結餘", bal="5,273.00")
 
 
 def _replace(old: Line, new: Line) -> list[list[Line]]:
-    return [[new if line == old else line for line in page] for page in default_pages()]
+    return replace_line(default_pages(), old, new)
 
 
 def _insert_after(anchor: Line, *new: Line) -> list[list[Line]]:
-    pages = default_pages()
-    for page in pages:
-        if anchor in page:
-            i = page.index(anchor) + 1
-            page[i:i] = list(new)
-    return pages
+    return insert_after(default_pages(), anchor, *new)
 
 
 class TestErrors:

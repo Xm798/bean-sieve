@@ -19,6 +19,7 @@ from tests.helpers import (
     DETAIL_ROWS,
     DetailRow,
     detail_cells,
+    put_rotated,
     select_coverage,
     write_detail_csv,
 )
@@ -199,14 +200,7 @@ def write_export(
         page.set_rotation(90)
 
         def put(x: float, y: float, text: str, page=page) -> None:
-            # china-s advances every character, ASCII included, by one em.
-            page.insert_text(
-                (x, y + len(text) * 2.5),
-                text,
-                fontname="china-s",
-                fontsize=5,
-                rotate=90,
-            )
+            put_rotated(page, x, y, text, 5)
 
         put(30, 400, "中国工商银行信用卡历史明细（电子版）")
         if period:

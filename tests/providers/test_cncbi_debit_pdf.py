@@ -14,12 +14,17 @@ from pathlib import Path
 import fitz
 import pytest
 
-from bean_sieve.api import full_reconcile
 from bean_sieve.core.types import ReconcileResult
 from bean_sieve.providers import auto_detect_provider
 from bean_sieve.providers.banks.credit.cncbi import CNCBICreditProvider
 from bean_sieve.providers.banks.debit.cncbi import CNCBIDebitProvider
-from tests.helpers import AMOUNT_RE, select_coverage
+from tests.helpers import (
+    AMOUNT_RE,
+    reconcile_files,
+    replace_line,
+    select_coverage,
+    write_text_pdf,
+)
 
 
 @dataclass(frozen=True)
@@ -330,21 +335,21 @@ class TestDetection:
         assert not CNCBIDebitProvider.can_handle(path)
 
     def test_file_name_alone_does_not_match_a_pdf(self, tmp_path: Path):
-        path = tmp_path / "2030-11_CNCBI_statement.pdf"
-        doc = fitz.open()
-        doc.new_page().insert_text((50, 50), "other document", fontname="helv")
-        doc.save(path)
-        doc.close()
+        path = write_text_pdf(
+            tmp_path / "2030-11_CNCBI_statement.pdf", "other document", y=50
+        )
         assert not CNCBIDebitProvider.can_handle(path)
 
     def test_credit_card_statement_is_not_claimed(self, tmp_path: Path):
-        path = tmp_path / "2030-11_CNCBI_0000_statement.pdf"
-        doc = fitz.open()
-        page = doc.new_page()
-        for i, text in enumerate(["CREDIT CARD MONTHLY STATEMENT", "DUAL CURRENCY", "www.cncbinternational.com"]):  # fmt: skip
-            page.insert_text((50, 50 + 14 * i), text, fontname="helv")
-        doc.save(path)
-        doc.close()
+        path = write_text_pdf(
+            tmp_path / "2030-11_CNCBI_0000_statement.pdf",
+            *(
+                "CREDIT CARD MONTHLY STATEMENT",
+                "DUAL CURRENCY",
+                "www.cncbinternational.com",
+            ),
+            y=50,
+        )
 
         assert CNCBICreditProvider.can_handle(path)
         assert not CNCBIDebitProvider.can_handle(path)
@@ -429,14 +434,7 @@ def _one_block(g: Geometry, *lines: Line, close: str = "5,284.39", totals: tuple
     ]]  # fmt: skip
 
 
-def _swap(pages: list[list[Line]], old: Line, *new: Line) -> list[list[Line]]:
-    out = []
-    for page in pages:
-        lines: list[Line] = []
-        for line in page:
-            lines.extend(new if line == old else [line])
-        out.append(lines)
-    return out
+_swap = replace_line
 
 
 B = VARIANT_B
@@ -579,22 +577,13 @@ class TestCoverage:
 
 
 def _reconcile(tmp_path: Path, accounts: dict[str, str]) -> tuple[ReconcileResult, str]:  # fmt: skip
-    statement = write_pdf(tmp_path / "s.pdf", default_pages())
-    ledger = tmp_path / "ledger.bean"
-    ledger.write_text(
-        "".join(f"2030-01-01 open {a}\n" for a in sorted(set(accounts.values()))),
-        encoding="utf-8",
-    )
-    config = tmp_path / "bean-sieve.yaml"
-    config.write_text(
+    return reconcile_files(
+        tmp_path,
+        [write_pdf(tmp_path / "s.pdf", default_pages())],
         json.dumps({"providers": {"cncbi_debit": {"accounts": accounts}}}),
-        encoding="utf-8",
+        "".join(f"2030-01-01 open {a}\n" for a in sorted(set(accounts.values()))),
+        ledger_name="ledger.bean",
     )
-    output = tmp_path / "pending.bean"
-    result = full_reconcile(
-        [statement], ledger_path=ledger, config_path=config, output_path=output
-    )
-    return result, output.read_text(encoding="utf-8")
 
 
 class TestAccounts:

@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from bean_sieve.api import full_reconcile
 from bean_sieve.core.metadata_keys import IS_REFUND, REFERENCE
 from bean_sieve.core.types import ReconcileContext, Transaction
 from bean_sieve.providers import auto_detect_provider
 from bean_sieve.providers.banks.debit.wise import HEADER, WiseProvider
+from tests.helpers import reconcile_files
 
 HEADER_LINE = (
     '"TransferWise ID",Date,"Date Time",Amount,Currency,Description,'
@@ -477,27 +477,16 @@ providers:
 """
 
 
-def _reconcile(
-    tmp_path: Path,
-    paths: list[Path],
-    config: str = CONFIG,
-    keep_overlap: bool = False,
-    date_range: tuple[date, date] | None = None,
-):
-    config_path = tmp_path / "bean-sieve.yaml"
-    config_path.write_text(config, encoding="utf-8")
-    ledger = tmp_path / "ledger.bean"
-    ledger.write_text("2031-01-01 open Assets:Bank:Wise\n", encoding="utf-8")
-    out = tmp_path / "out.bean"
-    result = full_reconcile(
+def _reconcile(tmp_path: Path, paths: list[Path], config: str = CONFIG, **kwargs):
+    return reconcile_files(
+        tmp_path,
         paths,
-        ledger,
-        config_path=config_path,
-        output_path=out,
-        keep_overlap=keep_overlap,
-        date_range=date_range,
+        config,
+        "2031-01-01 open Assets:Bank:Wise\n",
+        ledger_name="ledger.bean",
+        output_name="out.bean",
+        **kwargs,
     )
-    return result, out.read_text(encoding="utf-8")
 
 
 class TestReconcile:

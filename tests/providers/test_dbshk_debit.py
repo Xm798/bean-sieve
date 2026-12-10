@@ -16,7 +16,7 @@ import pytest
 from bean_sieve.providers import PROVIDERS, get_provider
 from bean_sieve.providers._pdf import PdfCell
 from bean_sieve.providers.banks.debit.dbshk import DBSHKDebitProvider, _join
-from tests.helpers import AMOUNT_RE, select_coverage
+from tests.helpers import AMOUNT_RE, TOKEN, select_coverage, write_text_pdf
 from tests.website_exporter import load_exporter
 
 ACCOUNT = "000-000-000000600"
@@ -24,8 +24,6 @@ OTHER_ACCOUNT = "000-000-000000800"
 STATEMENT_DATE = "30-APR-2030"
 BF_DATE = "01-APR-2030"
 ACCOUNT_NUMBER_RE = re.compile(r"\d{3}-\d{3}-\d{9}")
-# Stands for a counterparty or card number printed in a description.
-TOKEN = "PAYEE-TOKEN-7Q"
 
 
 @dataclass(frozen=True)
@@ -348,13 +346,13 @@ class TestDetection:
         )
 
     def test_one_page_pdf_not_claimed(self, tmp_path: Path):
-        path = tmp_path / "s.pdf"
-        doc = fitz.open()
-        page = doc.new_page()
-        page.insert_text((40, 60), "DBS Bank (Hong Kong) Limited", fontname="helv")
-        page.insert_text((40, 80), "Consolidated Statement Overview", fontname="helv")
-        doc.save(path)
-        doc.close()
+        path = write_text_pdf(
+            tmp_path / "s.pdf",
+            "DBS Bank (Hong Kong) Limited",
+            "Consolidated Statement Overview",
+            x=40,
+            step=20,
+        )
         assert not DBSHKDebitProvider.can_handle(path)
 
     def test_no_other_example_claimed(self):

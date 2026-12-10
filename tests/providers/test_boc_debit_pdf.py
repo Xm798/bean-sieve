@@ -6,12 +6,11 @@ from pathlib import Path
 import fitz
 import pytest
 
-from bean_sieve.api import full_reconcile
 from bean_sieve.core.coverage import Coverage
 from bean_sieve.providers import auto_detect_provider
 from bean_sieve.providers.banks.credit.boc import BOCCreditProvider
 from bean_sieve.providers.banks.debit.boc import BOCDebitProvider
-from tests.helpers import select_coverage
+from tests.helpers import reconcile_files, select_coverage
 from tests.providers.test_boc_debit import _row, _write
 
 # Column label, its x0, and where its cells align: centred on x, or right at x.
@@ -512,22 +511,12 @@ def test_rejects(tmp_path: Path, edit, page_number: int, reason: str) -> None:
         assert private not in str(err.value)
 
 
+_CONFIG = 'providers:\n  boc_debit:\n    accounts:\n      "1234": Assets:Bank:BOC\n'
+_LEDGER = "2029-01-01 open Assets:Bank:BOC\n2029-01-01 open Expenses:Misc\n"
+
+
 def _reconcile(tmp_path: Path, statements: list[Path], ledger: str = "", **kwargs):
-    (tmp_path / "bean-sieve.yaml").write_text(
-        'providers:\n  boc_debit:\n    accounts:\n      "1234": Assets:Bank:BOC\n',
-        encoding="utf-8",
-    )
-    (tmp_path / "main.bean").write_text(
-        "2029-01-01 open Assets:Bank:BOC\n2029-01-01 open Expenses:Misc\n" + ledger,
-        encoding="utf-8",
-    )
-    return full_reconcile(
-        statement_paths=statements,
-        ledger_path=tmp_path / "main.bean",
-        config_path=tmp_path / "bean-sieve.yaml",
-        output_path=tmp_path / "pending.bean",
-        **kwargs,
-    )
+    return reconcile_files(tmp_path, statements, _CONFIG, _LEDGER + ledger, **kwargs)
 
 
 def _csv_overlapping_the_mock(tmp_path: Path, name: str = "export.csv") -> Path:
@@ -572,7 +561,7 @@ def test_overlapping_csvs_compete(tmp_path: Path) -> None:
         [_row(date="2031/01/30", expense="32.55"), _row(date="2031/01/20", expense="21.66")],
     ).rename(tmp_path / "second.csv")  # fmt: skip
 
-    result = _reconcile(tmp_path, [first, second])
+    result, _ = _reconcile(tmp_path, [first, second])
 
     assert sorted((t.date, t.source_file) for t in result.match_result.missing) == [
         (date(2031, 1, 10), first),
@@ -597,10 +586,8 @@ def test_single_csv_output_is_unchanged_by_coverage(tmp_path: Path) -> None:
         ]
     )
 
-    selected = _reconcile(tmp_path, [csv], ledger)
-    with_selection = (tmp_path / "pending.bean").read_text(encoding="utf-8")
-    kept = _reconcile(tmp_path, [csv], ledger, keep_overlap=True)
-    without_selection = (tmp_path / "pending.bean").read_text(encoding="utf-8")
+    selected, with_selection = _reconcile(tmp_path, [csv], ledger)
+    kept, without_selection = _reconcile(tmp_path, [csv], ledger, keep_overlap=True)
 
     assert with_selection == without_selection
     assert selected.coverage is not None

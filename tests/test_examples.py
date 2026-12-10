@@ -8,14 +8,12 @@ for them. Regenerate the expected files with
 
 import difflib
 import os
-from datetime import datetime
 from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
 
 from bean_sieve.api import full_reconcile
-from bean_sieve.core import output
 from bean_sieve.providers import PROVIDERS, resolve_providers
 from tests.test_doc_snippets import schema_errors
 from tests.website_exporter import load_exporter
@@ -25,12 +23,6 @@ EXAMPLES_DIR = layout.EXAMPLES_DIR
 CONFIG_NAME = layout.CONFIG_NAME
 LEDGER_NAME = layout.LEDGER_NAME
 EXPECTED_NAME = layout.EXPECTED_NAME
-
-
-class _FrozenDatetime(datetime):
-    @classmethod
-    def now(cls, tz=None):  # noqa: ARG003
-        return cls(2000, 1, 1, 0, 0, 0)
 
 
 def _example_dirs() -> list[Path]:
@@ -56,7 +48,7 @@ def test_example_config_matches_schema(example_dir: Path) -> None:
 def test_example_output(
     example_dir: Path,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    frozen_output_date: None,
     request: pytest.FixtureRequest,
 ) -> None:
     statements = layout.statement_paths(example_dir)
@@ -69,7 +61,6 @@ def test_example_output(
     }
     assert detected == {example_dir.name}
 
-    monkeypatch.setattr(output, "datetime", _FrozenDatetime)
     out_path = tmp_path / EXPECTED_NAME
     result = full_reconcile(
         statements,

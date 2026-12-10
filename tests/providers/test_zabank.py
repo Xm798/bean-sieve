@@ -4,11 +4,10 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from bean_sieve.api import full_reconcile
 from bean_sieve.core.types import Transaction
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.banks.debit.zabank import ZABankProvider
-from tests.helpers import write_zabank_pdf
+from tests.helpers import reconcile_files, write_zabank_pdf
 
 
 class TestZABankProvider:
@@ -251,26 +250,27 @@ class TestZABankExchangeMerge:
     def test_balance_of_the_bought_section_survives_the_merge(self, tmp_path: Path):
         """The exchange is the CNY section's last row; the merge keeps its HKD row."""
         statement = _write_exchange_pdf(tmp_path / "zabank_203105.pdf")
-        config = tmp_path / "bean-sieve.yaml"
-        config.write_text(
+        config = (
             "providers:\n"
             "  zabank_debit:\n"
             "    accounts:\n"
             "      HKD: Assets:Bank:ZABank\n"
             "      CNY: Assets:Bank:ZABank\n"
-            "    balance: true\n",
-            encoding="utf-8",
+            "    balance: true\n"
         )
-        ledger = tmp_path / "ledger.bean"
-        ledger.write_text("2030-01-01 open Assets:Bank:ZABank\n", encoding="utf-8")
-        out = tmp_path / "out.bean"
+        ledger = "2030-01-01 open Assets:Bank:ZABank\n"
 
-        result = full_reconcile(
-            [statement], ledger, config_path=config, output_path=out
+        result, output = reconcile_files(
+            tmp_path,
+            [statement],
+            config,
+            ledger,
+            ledger_name="ledger.bean",
+            output_name="out.bean",
         )
 
         assert len(result.processed) == 3
-        assert re.findall(r"^.* balance .*$", out.read_text(), re.M) == [
+        assert re.findall(r"^.* balance .*$", output, re.M) == [
             "2031-06-01 balance Assets:Bank:ZABank  700.00 CNY",
             "2031-06-01 balance Assets:Bank:ZABank  1587.00 HKD",
         ]

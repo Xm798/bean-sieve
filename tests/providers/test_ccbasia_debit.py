@@ -15,12 +15,16 @@ import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.ccbasia import CCBAsiaDebitProvider
-from tests.helpers import AMOUNT_RE, select_coverage
+from tests.helpers import (
+    AMOUNT_RE,
+    TOKEN,
+    replace_line,
+    select_coverage,
+    write_image_only_pdf,
+)
 
 MULTI = "000000000300"
 SAVINGS = "000000000400"
-# Stands for a counterparty or card number printed in a description.
-TOKEN = "PAYEE-TOKEN-7Q"
 STATEMENT_DATE = "March 31, 2030"
 MARKERS = ("財務總結(港元等值)", "Financial Summary(HKD Equiv.)", "戶口結餘綜合概況")
 
@@ -197,13 +201,7 @@ class TestDetection:
         assert not CCBAsiaDebitProvider.can_handle(path)
 
     def test_scanned_advice_not_claimed(self, tmp_path: Path):
-        path = tmp_path / "advice.pdf"
-        doc = fitz.open()
-        page = doc.new_page()
-        pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 4, 4), False)
-        page.insert_image(fitz.Rect(50, 50, 250, 250), pixmap=pixmap)
-        doc.save(path)
-        doc.close()
+        path = write_image_only_pdf(tmp_path / "advice.pdf")
         assert not CCBAsiaDebitProvider.can_handle(path)
 
 
@@ -298,7 +296,7 @@ class TestParse:
 
 
 def _replace(old: Line, new: Line) -> list[list[Line]]:
-    return [[new if line == old else line for line in page] for page in default_pages()]
+    return replace_line(default_pages(), old, new)
 
 
 def _savings(*lines: Line) -> list[list[Line]]:

@@ -1,10 +1,11 @@
 import base64
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from itertools import pairwise
 from pathlib import Path
+from typing import TypeVar
 
 import fitz
 from openpyxl import Workbook
@@ -12,11 +13,15 @@ from openpyxl import Workbook
 from bean_sieve.api import full_reconcile
 from bean_sieve.core.coverage import CoverageEntry, CoverageSelection, select
 from bean_sieve.core.sieve import Sieve, SieveConfig
-from bean_sieve.core.types import MatchResult, Transaction
+from bean_sieve.core.types import MatchResult, ReconcileResult, Transaction
 from bean_sieve.providers.base import BaseProvider
+
+T = TypeVar("T")
 
 # A statement amount as an error message would print it: digits, a point, two decimals.
 AMOUNT_RE = re.compile(r"\d\.\d\d(?!\d)")
+# Stands for a counterparty or card number printed in a description.
+TOKEN = "PAYEE-TOKEN-7Q"
 
 ALIPAY_DATA_HEADER = (
     "交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,"
@@ -156,35 +161,117 @@ def write_wechat_csv(
     return file_path
 
 
-def run_full_reconcile(
+def reconcile_files(
     tmp_path: Path,
-    statement_paths: list[Path],
+    statements: list[Path],
     config_yaml: str,
     ledger_text: str,
     *,
-    output_path: Path | None = None,
-) -> MatchResult:
-    """Write bean-sieve.yaml and main.bean, then reconcile the statements."""
+    ledger_name: str = "main.bean",
+    output_name: str | None = "pending.bean",
+    **kwargs,
+) -> tuple[ReconcileResult, str]:
+    """Write bean-sieve.yaml and the ledger, then reconcile the statements.
+
+    Returns the result and the text written to `output_name` ("" without one).
+    """
     config_path = tmp_path / "bean-sieve.yaml"
     config_path.write_text(config_yaml, encoding="utf-8")
-    ledger_path = tmp_path / "main.bean"
+    ledger_path = tmp_path / ledger_name
     ledger_path.write_text(ledger_text, encoding="utf-8")
-    return full_reconcile(
-        statement_paths=statement_paths,
+    output_path = tmp_path / output_name if output_name else None
+    result = full_reconcile(
+        statement_paths=statements,
         ledger_path=ledger_path,
         config_path=config_path,
         output_path=output_path,
-    ).match_result
+        **kwargs,
+    )
+    text = output_path.read_text(encoding="utf-8") if output_path else ""
+    return result, text
+
+
+def run_full_reconcile(
+    tmp_path: Path, statement_paths: list[Path], config_yaml: str, ledger_text: str
+) -> MatchResult:
+    return reconcile_files(
+        tmp_path, statement_paths, config_yaml, ledger_text, output_name=None
+    )[0].match_result
 
 
 def run_full_reconcile_with_output(
     tmp_path: Path, statement_paths: list[Path], config_yaml: str, ledger_text: str
 ) -> tuple[MatchResult, str]:
-    output_path = tmp_path / "pending.bean"
-    match_result = run_full_reconcile(
-        tmp_path, statement_paths, config_yaml, ledger_text, output_path=output_path
+    result, text = reconcile_files(tmp_path, statement_paths, config_yaml, ledger_text)
+    return result.match_result, text
+
+
+def replace_line(pages: Sequence[Sequence[T]], old: T, *new: T) -> list[list[T]]:
+    return [
+        [out for line in page for out in (new if line == old else (line,))]
+        for page in pages
+    ]
+
+
+def insert_after(pages: Sequence[Sequence[T]], anchor: T, *new: T) -> list[list[T]]:
+    """Insert `new` after the first `anchor` of every page that holds one."""
+    out = []
+    for page in pages:
+        lines = list(page)
+        if anchor in lines:
+            i = lines.index(anchor) + 1
+            lines[i:i] = new
+        out.append(lines)
+    return out
+
+
+def without_lines(pages: Sequence[Sequence[T]], *lines: T) -> list[list[T]]:
+    return [[line for line in page if line not in lines] for page in pages]
+
+
+def write_text_pdf(
+    path: Path,
+    *lines: str,
+    x: float = 50,
+    y: float = 60,
+    step: float = 14,
+    font: str | Callable[[str], str] = "helv",
+    size: float = 11,
+) -> Path:
+    """A one-page PDF printing `lines` from baseline `y` down, `step` apart."""
+    doc = fitz.open()
+    page = doc.new_page()
+    for i, line in enumerate(lines):
+        fontname = font(line) if callable(font) else font
+        page.insert_text((x, y + step * i), line, fontname=fontname, fontsize=size)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def write_image_only_pdf(path: Path) -> Path:
+    """A one-page PDF holding a small image and no text, as a scan has."""
+    doc = fitz.open()
+    page = doc.new_page()
+    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 4, 4), False)
+    page.insert_image(fitz.Rect(50, 50, 250, 250), pixmap=pixmap)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def put_rotated(page: fitz.Page, x: float, y: float, text: str, size: float) -> None:
+    """Write `text` up the page in china-s, centred on `y`.
+
+    china-s advances every character, ASCII included, by one em.
+    """
+    page.insert_text(
+        (x, y + len(text) * size / 2),
+        text,
+        fontname="china-s",
+        fontsize=size,
+        rotate=90,
     )
-    return match_result, output_path.read_text(encoding="utf-8")
 
 
 def load_sieve(tmp_path: Path, ledger_text: str, *, date_tolerance: int = 0) -> Sieve:
