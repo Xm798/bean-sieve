@@ -1,0 +1,15 @@
+option "operating_currency" "EUR"
+
+2032-02-01 open Assets:Bank:N26:EUR EUR
+2032-02-01 open Expenses:Shopping EUR
+2032-02-01 open Expenses:Utilities EUR
+2032-02-01 open Income:Refund EUR
+2032-02-01 open Income:Salary EUR
+
+2032-03-03 * "employer-a" "salary"
+  Assets:Bank:N26:EUR  517.42 EUR
+  Income:Salary
+
+2032-03-16 * "store-f" "recorded in the ledger, absent from the statement"
+  Assets:Bank:N26:EUR  -21.73 EUR
+  Expenses:Shopping

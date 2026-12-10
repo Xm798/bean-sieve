@@ -292,6 +292,11 @@ providers:
       "1234": Assets:Bank:WeBank
     balance: true
 
+  n26:
+    # N26 月度对账单 PDF（英文版）：键是页脚本账户 IBAN 的最后四个字符
+    accounts:
+      "0090": Assets:Bank:N26:EUR
+
 # 规则匹配
 rules:
   # 正则匹配 description，设置 target_payee

@@ -469,6 +469,10 @@
         "webank_debit": {
           "description": "微众银行借记卡",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["summary", "remark", "balance", "counterparty_account", "counterparty_bank"] } } } }]
+        },
+        "n26": {
+          "description": "N26",
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_type", "counterparty_account", "counterparty_bic", "reference"] } } } }]
         }
       },
       "additionalProperties": { "$ref": "#/$defs/providerConfig" }

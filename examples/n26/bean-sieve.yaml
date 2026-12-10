@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: EUR
+  date_tolerance: 1
+  flag: "!"
+
+providers:
+  n26:
+    # Key: the last four characters of the account's IBAN in the statement footer.
+    accounts:
+      "0090": Assets:Bank:N26:EUR
+
+rules:
+  - description: "^contract-b-"
+    contra_account: Expenses:Utilities
+  - description: "^ref-d$"
+    contra_account: Income:Refund
+  - description: "^order-e$"
+    contra_account: Expenses:Shopping

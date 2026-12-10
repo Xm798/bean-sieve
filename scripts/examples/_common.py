@@ -136,6 +136,18 @@ class PdfPage:
             fontsize=size or self.font_size,
         )
 
+    def write(self, x: float, y: float, text: str, size: float | None = None) -> None:
+        """Draw text like put(), with the font embedded.
+
+        put() writes glyphs outside the built-in font's encoding, such as
+        "€" and "•", back as "·"; an embedded ``fitz.Font`` keeps them.
+        """
+        writer = fitz.TextWriter(self.page.rect)
+        writer.append(
+            (x, y), text, font=fitz.Font(self.fontname), fontsize=size or self.font_size
+        )
+        writer.write_text(self.page)
+
     def save(self, out: Path) -> None:
         # Empty metadata and a fixed document ID make the output reproducible.
         self.doc.set_metadata({})

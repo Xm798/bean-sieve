@@ -2145,3 +2145,136 @@ def cncb_credit(out_dir: Path) -> None:
         ],
     )
     pdf.save(out_dir / "statement_2030.pdf")
+
+
+# Bank cells as (top, x0 or None, x1 or None, size, text): x1 right-aligns.
+_N26Cell = tuple[float, float | None, float | None, float, str]
+
+
+def _n26_rows(
+    rows: list[tuple[str, str, str, str, str, str | None, str]],
+) -> list[_N26Cell]:
+    """Lay out transfer blocks: counterparty, type, IBAN line, reference, value date."""
+    cells: list[_N26Cell] = []
+    top = 157.2
+    for counterparty, booked, amount, kind, iban, reference, value in rows:
+        cells += [
+            (top, 43.8, None, 13.8, counterparty),
+            (top + 1.95, None, 448.0, 13.8, booked),
+            (top + 1.95, None, 551.5, 13.8, amount),
+        ]
+        details = [
+            kind,
+            iban,
+            *([reference] if reference else []),
+            f"Value Date {value}",
+        ]
+        line = top + 15.53
+        for text in details:
+            cells.append((line, 43.8, None, 11.4, text))
+            last, line = line, line + 15.98
+        top = last + 23.84
+    return cells
+
+
+def _n26_statement(
+    out: Path,
+    title: str,
+    period: str,
+    issued: str,
+    number: str | None,
+    rows: list[_N26Cell],
+    totals: tuple[str, str, str, str],
+    closing: list[str],
+) -> None:
+    # Helvetica stands in for the bank's font.
+    pdf = PdfPage(font_size=11.4, width=595.275, height=841.875, fontname="helv")
+    font = fitz.Font(pdf.fontname)
+
+    def put(cell: _N26Cell) -> None:
+        top, x0, x1, size, text = cell
+        if x0 is None:
+            assert x1 is not None
+            x0 = x1 - font.text_length(text, fontsize=size)
+        pdf.write(x0, top + font.ascender * size, text, size)
+
+    overview = f"Overview Nr. {number}" if number else "Overview"
+    pages: list[tuple[str, list[_N26Cell]]] = [
+        (title, [(130.5, 44.5, None, 13.8, "Description"), (130.5, 375.5, None, 13.8, "Booking Date"), (130.5, None, 550.7, 13.8, "Amount"), *rows]),
+        (overview, [
+            (124.5, 44.5, None, 13.8, "Description"),
+            (152.6, 43.8, None, 13.8, "Previous balance"), (151.8, None, 551.5, 13.8, totals[0]),
+            (178.8, 43.8, None, 13.8, "Outgoing transactions"), (177.9, None, 551.5, 13.8, totals[1]),
+            (204.9, 43.8, None, 13.8, "Incoming transactions"), (204.1, None, 551.5, 13.8, totals[2]),
+            (231.7, 44.5, None, 13.8, "Your new balance"), (231.7, None, 550.7, 13.8, totals[3]),
+        ]),
+        ("Bank Statement", [
+            (124.5, 44.5, None, 13.8, "Remark"),
+            (153.2, 43.8, None, 13.8, "placeholder-remark: balances include all bookings up to the issue day."),
+            (172.5, 43.8, None, 13.8, "placeholder-remark: please check this statement on receipt."),
+            (211.1, 43.1, None, 13.8, "Your N26 Team"),
+        ]),
+        *(("Bank Statement", [
+            (124.5, 44.5, None, 13.8, heading),
+            (153.2, 43.8, None, 13.8, "placeholder-legal-text for this section."),
+        ]) for heading in closing),
+    ]  # fmt: skip
+    for n, (page_title, cells) in enumerate(pages, start=1):
+        if n > 1:
+            pdf.new_page()
+        shift = 0.0 if n == 1 else -6.0
+        footer: list[_N26Cell] = [
+            (761.9, 42.8, None, 11.4, "HOLDER NAME"),
+            (761.9, None, 552.5, 11.4, "Issued on"),
+            (777.6, 42.8, None, 11.4, "STREET 1, 00000 CITY"),
+            (777.9, None, 552.5, 11.4, issued),
+            (
+                793.6,
+                42.8,
+                None,
+                11.4,
+                "IBAN: DE00000000000000000090 • BIC: NTSBDEB1XXX",
+            ),
+            *([(793.8, None, 549.9, 11.4, f"Nr. {number}")] if number else []),
+            (809.8, None, 552.5, 11.4, f"{n} / {len(pages)}"),
+        ]
+        header: list[_N26Cell] = [
+            (41.1 + shift, 43.8, None, 17.77, page_title),
+            (80.1 + shift, 43.8, None, 12.0, period),
+        ]
+        # The bank's content stream runs footer, table, then title and period.
+        for cell in [*footer, *cells, *header]:
+            put(cell)
+    pdf.save(out)
+
+
+@generator("n26")
+def n26(out_dir: Path) -> None:
+    _n26_statement(
+        out_dir / "n26_2032-03.pdf",
+        "Bank Statement Nr. 03/2032",
+        "01.03.2032 until 31.03.2032",
+        "14.04.2032",
+        "03/2032",
+        _n26_rows([
+            ("employer-a", "03.03.2032", "+517,42€", "Income", "IBAN: AT000000000000000000 • BIC: QQQQATBBXXX", None, "03.03.2032"),
+            # Value-dated the day before its booking.
+            ("utility-b", "09.03.2032", "-36,18€", "Outgoing Transfers", "IBAN: NL00QQQQ0000000000 • BIC: QQQQNL3B", "contract-b-0000", "08.03.2032"),
+            ("payee-c", "09.03.2032", "-142,57€", "Outgoing Transfers", "IBAN: BE00000000000000 • BIC: QQQQBEBBXXX", None, "09.03.2032"),
+            ("payee-d", "22.03.2032", "+6,83€", "Income", "IBAN: ES0000000000000000000000 • BIC: QQQQESAAXXX", "ref-d", "22.03.2032"),
+        ]),
+        ("+71,36€", "-178,75€", "+524,25€", "+416,86€"),
+        ["Quarterly statement of account including balance notification"],
+    )  # fmt: skip
+    _n26_statement(
+        out_dir / "n26_2032-04_preliminary.pdf",
+        "Preliminary Statement",
+        "01.04.2032 until 14.04.2032",
+        "14.04.2032",
+        None,
+        _n26_rows([
+            ("MERCHANT E", "06.04.2032", "-13,26€", "Outgoing Transfers", "IBAN: LU000000000000000000 • BIC: QQQQLUAAXXX", "order-e", "06.04.2032"),
+        ]),
+        ("+416,86€", "-13,26€", "0,00€", "+403,60€"),
+        [],
+    )  # fmt: skip
