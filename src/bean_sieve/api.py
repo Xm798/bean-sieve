@@ -3,6 +3,7 @@
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from datetime import date, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -46,6 +47,7 @@ from .providers import (
     list_providers,
     resolve_providers,
 )
+from .providers._pdf import pdf_passwords
 from .providers.base import BaseProvider
 
 
@@ -74,27 +76,33 @@ def _raise_on_error_drops(
 def parse_statement(
     file_path: Path,
     provider_id: str | None = None,
+    config: Config | None = None,
 ) -> list[Transaction]:
     """``provider_id=None`` auto-detects the provider; ValueError when none
     recognises the file."""
-    return parse_statements([file_path], provider_id)
+    return parse_statements([file_path], provider_id, config)
 
 
 def parse_statements(
     file_paths: list[Path],
     provider_id: str | None = None,
+    config: Config | None = None,
 ) -> list[Transaction]:
     """A given ``provider_id`` parses every file; None detects each file's."""
-    return parse_with_report(file_paths, provider_id).transactions
+    return parse_with_report(file_paths, provider_id, config=config).transactions
 
 
 def parse_with_report(
     file_paths: list[Path],
     provider_id: str | None = None,
     strict: bool = False,
+    config: Config | None = None,
 ) -> ParseResult:
-    pset = resolve_providers(file_paths, provider_id)
-    parsed, dropped_rows, unreported = _parse_files(pset)
+    """``config`` supplies the passwords of encrypted PDFs; without it the
+    caller's ``pdf_passwords`` context, if any, applies."""
+    with _config_pdf_passwords(config):
+        pset = resolve_providers(file_paths, provider_id)
+        parsed, dropped_rows, unreported = _parse_files(pset)
     if strict:
         _raise_on_error_drops(dropped_rows, unreported)
     transactions = [txn for path, _ in pset.files for txn in parsed[path]]
@@ -103,6 +111,10 @@ def parse_with_report(
         dropped_rows=dropped_rows,
         unreported_providers=unreported,
     )
+
+
+def _config_pdf_passwords(config: Config | None) -> AbstractContextManager[None]:
+    return pdf_passwords(config.pdf_passwords()) if config else nullcontext()
 
 
 def _parse_files(
@@ -440,7 +452,32 @@ def full_reconcile(
     ``date_tolerance``.
     """
     config = load_config(config_path) if config_path else Config()
+    # Hooks may read the statements again, so the passwords hold for the run.
+    with pdf_passwords(config.pdf_passwords()):
+        return _full_reconcile(
+            config,
+            statement_paths,
+            ledger_path,
+            output_path,
+            provider_id,
+            date_range,
+            account_filter,
+            keep_overlap,
+            strict,
+        )
 
+
+def _full_reconcile(
+    config: Config,
+    statement_paths: list[Path],
+    ledger_path: Path,
+    output_path: Path | None,
+    provider_id: str | None,
+    date_range: tuple[date, date] | None,
+    account_filter: str | None,
+    keep_overlap: bool,
+    strict: bool,
+) -> ReconcileResult:
     pset = resolve_providers(statement_paths, provider_id)
 
     parsed, parse_drops, unreported_providers = _parse_files(pset)

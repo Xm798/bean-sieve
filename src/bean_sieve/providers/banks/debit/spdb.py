@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ....core.types import Transaction
 from ... import register_provider
+from ..._pdf import open_pdf
 from ..._tabular import parse_stamp, to_decimal
 from ...base import BaseProvider
 
@@ -63,10 +64,8 @@ class SPDBDebitProvider(BaseProvider):
     NUM_COLS = 9
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        import fitz
-
         transactions: list[Transaction] = []
-        with fitz.open(file_path) as doc:
+        with open_pdf(file_path) as doc:
             header = str(doc[0].get_text()) if doc.page_count else ""
             account = _ACCOUNT_RE.search(header)
             card_last4 = account.group(1)[-4:] if account else None

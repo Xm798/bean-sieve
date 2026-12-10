@@ -17,6 +17,7 @@ from ....core.coverage import Coverage
 from ....core.metadata_keys import ORIGINAL_AMOUNT, SECTION
 from ....core.types import Transaction
 from ... import register_provider
+from ..._pdf import open_pdf
 from ...base import BaseProvider
 
 logger = logging.getLogger(__name__)
@@ -351,11 +352,9 @@ class CMBCreditProvider(BaseProvider):
         ]
 
     def _read_pdf(self, file_path: Path) -> _Statement:
-        import fitz
-
         lines: list[_PdfLine] = []
         text = ""
-        with fitz.open(file_path) as doc:
+        with open_pdf(file_path) as doc:
             for page_no in range(doc.page_count):
                 page = doc[page_no]
                 text += str(page.get_text())

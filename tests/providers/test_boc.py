@@ -35,6 +35,7 @@ class TestBOCCreditProvider:
         mock_page.get_text.return_value = text
         mock_doc = MagicMock()
         mock_doc.page_count = 1
+        mock_doc.needs_pass = 0
         mock_doc.__getitem__ = MagicMock(return_value=mock_page)
         mock_doc.__enter__.return_value = mock_doc
 
@@ -317,6 +318,7 @@ def _parse_pages(tmp_path: Path, pages: list[list[tuple]]):
     mock_pages = [make_page(blocks) for blocks in pages]
     mock_doc = MagicMock()
     mock_doc.page_count = len(mock_pages)
+    mock_doc.needs_pass = 0
     mock_doc.__getitem__ = MagicMock(side_effect=lambda i: mock_pages[i])
 
     file_path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.PDF"

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from ..core.types import Transaction
+from ._pdf import PdfPasswordError, pdf_locked
 from .base import BaseProvider
 
 _P = TypeVar("_P", bound=BaseProvider)
@@ -98,6 +99,7 @@ def resolve_providers(
 
     Raises:
         ValueError: If the provider ID is unknown, or a path is undetectable
+            (``PdfPasswordError`` for a PDF no candidate password unlocks)
     """
     if provider_id:
         provider = get_provider(provider_id)
@@ -108,6 +110,9 @@ def resolve_providers(
     for path in paths:
         provider = auto_detect_provider(path)
         if not provider:
+            # Detection reads a PDF's text, which a missing password hides.
+            if path.suffix.lower() == ".pdf" and pdf_locked(path):
+                raise PdfPasswordError(path)
             raise ValueError(f"Cannot auto-detect provider for: {path}")
         files.append((path, detected.setdefault(provider.provider_id, provider)))
 
@@ -147,6 +152,7 @@ from .banks.credit import ccbasia as ccbasia_credit  # noqa: E402, F401
 from .banks.credit import cncbi as cncbi_credit  # noqa: E402, F401
 from .banks.credit import icbc as icbc_credit  # noqa: E402, F401
 from .banks.debit import abc as abc_debit  # noqa: E402, F401
+from .banks.debit import beacn as beacn_debit  # noqa: E402, F401
 from .banks.debit import boc as boc_debit  # noqa: E402, F401
 from .banks.debit import bochk as bochk_debit  # noqa: E402, F401
 from .banks.debit import bocom as bocom_debit  # noqa: E402, F401

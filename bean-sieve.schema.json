@@ -573,6 +573,10 @@
         "ignore_refund_pairs": {
           "type": "boolean",
           "description": "Override defaults.ignore_refund_pairs for this provider"
+        },
+        "pdf_password": {
+          "type": "string",
+          "description": "Password that opens this provider's encrypted PDF statements. Every configured pdf_password is tried on each encrypted PDF, also during detection."
         }
       },
       "additionalProperties": false

@@ -271,6 +271,14 @@ providers:
       USD: Assets:Bank:BOCHK:USD
     balance: true
 
+  beacn_debit:
+    # 东亚银行（中国）：键是卡号后四位
+    accounts:
+      "0090": Assets:Bank:BEACN
+    # 加密 PDF 的打开密码（示例值，要加引号）。写了密码，这个配置文件就含有机密，
+    # 注意文件权限，不要放进版本控制
+    pdf_password: "example-password"
+
   ccbasia_debit:
     # 建银亚洲 月结单 PDF：键是账号后四位，同一账号下的各币种记在同一个账户
     accounts:

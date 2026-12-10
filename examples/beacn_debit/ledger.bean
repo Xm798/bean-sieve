@@ -1,0 +1,18 @@
+option "operating_currency" "CNY"
+
+2030-01-01 open Assets:Bank:BEACN CNY
+2030-01-01 open Assets:Bank:CMB CNY
+2030-01-01 open Expenses:Shopping CNY
+2030-01-01 open Income:Bank:Interest CNY
+
+2030-01-05 * "payee-a" "transfer in"
+  Assets:Bank:BEACN  2847.06 CNY
+  Assets:Bank:CMB
+
+2030-02-18 * "payee-a" "transfer in"
+  Assets:Bank:BEACN  3690.25 CNY
+  Assets:Bank:CMB
+
+2030-02-23 * "store-b" "recorded in the ledger, absent from the statement"
+  Assets:Bank:BEACN  -48.70 CNY
+  Expenses:Shopping

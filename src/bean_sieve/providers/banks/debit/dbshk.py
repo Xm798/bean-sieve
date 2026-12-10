@@ -11,7 +11,7 @@ from pathlib import Path
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
-from ..._pdf import PdfCell, cell_lines, pdf_cells, pdf_text
+from ..._pdf import PdfCell, cell_lines, open_pdf, pdf_cells, pdf_text
 from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 from .._hk_deposit import (
@@ -482,9 +482,7 @@ class DBSHKDebitProvider(BaseProvider):
     def _match_content(cls, file_path: Path) -> bool:
         # The cover names no bank (its logo is an image), so page 2 is read.
         try:
-            import fitz
-
-            with fitz.open(file_path) as doc:
+            with open_pdf(file_path) as doc:
                 if doc.page_count < 2:
                     return False
                 text = str(doc[1].get_text())

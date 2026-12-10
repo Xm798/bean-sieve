@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: CNY
+  date_tolerance: 2
+  flag: "!"
+  output_metadata:
+    - source
+
+providers:
+  beacn_debit:
+    accounts:
+      "0090": Assets:Bank:BEACN
+    # Drops the fund purchase and its same-day 冲正 reversal.
+    ignore_refund_pairs: true
+
+rules:
+  - description: "贷方利息"
+    contra_account: Income:Bank:Interest
+  - description: "(网银贷记业务|行内转)"
+    contra_account: Assets:Bank:CMB

@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
+
+if TYPE_CHECKING:
+    import fitz
 
 # A cell whose top lies within this many points of a line's first cell joins that line.
 _LINE_TOLERANCE = 2.0
@@ -17,26 +22,71 @@ def _is_horizontal(line: dict[str, Any]) -> bool:
     return tuple(line["dir"]) == (1.0, 0.0)
 
 
-def pdf_layouts(file_path: Path) -> Iterator[dict[str, Any]]:
-    """Yield each page's ``rawdict`` layout, which keeps per-character boxes."""
+# Detection reads a PDF before any provider is chosen, so every configured
+# password is a candidate for every file.
+_PASSWORDS: ContextVar[tuple[str, ...]] = ContextVar("pdf_passwords", default=())
+
+
+class PdfPasswordError(ValueError):
+    """A password-protected PDF that none of the candidate passwords opens."""
+
+    def __init__(self, file_path: Path) -> None:
+        super().__init__(
+            f"{file_path} is a password-protected PDF that no configured "
+            "pdf_password opens; set providers.<id>.pdf_password in the config"
+        )
+
+
+@contextmanager
+def pdf_passwords(passwords: Iterable[str]) -> Iterator[None]:
+    """Make ``passwords`` the candidates ``open_pdf`` tries within the block."""
+    token = _PASSWORDS.set(tuple(passwords))
+    try:
+        yield
+    finally:
+        _PASSWORDS.reset(token)
+
+
+def open_pdf(file_path: Path) -> fitz.Document:
+    """Open a PDF, unlocking it with the first candidate password that fits.
+
+    Raises:
+        PdfPasswordError: If the PDF needs a password and no candidate opens it.
+    """
     import fitz
 
-    with fitz.open(file_path) as doc:
+    doc = fitz.open(file_path)
+    if doc.needs_pass and not any(doc.authenticate(pw) for pw in _PASSWORDS.get()):
+        doc.close()
+        raise PdfPasswordError(file_path)
+    return doc
+
+
+def pdf_locked(file_path: Path) -> bool:
+    """Whether the file is a PDF that no candidate password opens."""
+    try:
+        open_pdf(file_path).close()
+    except PdfPasswordError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
+def pdf_layouts(file_path: Path) -> Iterator[dict[str, Any]]:
+    """Yield each page's ``rawdict`` layout, which keeps per-character boxes."""
+    with open_pdf(file_path) as doc:
         for page in doc:
             yield cast(dict[str, Any], page.get_text("rawdict"))
 
 
 def first_page_text(file_path: Path) -> str:
-    import fitz
-
-    with fitz.open(file_path) as doc:
+    with open_pdf(file_path) as doc:
         return str(doc[0].get_text()) if doc.page_count else ""
 
 
 def pdf_text(file_path: Path) -> str:
-    import fitz
-
-    with fitz.open(file_path) as doc:
+    with open_pdf(file_path) as doc:
         return "\n".join(str(page.get_text()) for page in doc)
 
 

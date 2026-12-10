@@ -392,7 +392,9 @@ def check(files, ledger, config_path, provider, date_range, strict, verbose):
         config = load_config(config_file) if config_file else None
         ledger_path = resolve_ledger_path(ledger, config, config_file)
         dr = parse_date_range(date_range)
-        parse_result = api.parse_with_report(file_paths, provider, strict=strict)
+        parse_result = api.parse_with_report(
+            file_paths, provider, strict=strict, config=config
+        )
         transactions = parse_result.transactions
 
         if dr:
@@ -645,7 +647,7 @@ def extract_accounts(files, ledger, provider, output, non_interactive):
                 )
 
         console.print(f"[bold]Parsing {len(file_paths)} file(s)...[/bold]")
-        transactions = api.parse_statements(file_paths, provider)
+        transactions = api.parse_statements(file_paths, provider, existing_config)
 
         if not transactions:
             console.print("[yellow]No transactions found.[/yellow]")

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
+from ..._pdf import open_pdf
 from ..._tabular import currency_code
 from ...base import BaseProvider
 
@@ -171,10 +172,8 @@ class CMBCDebitProvider(BaseProvider):
         return all(marker in text for marker in _MARKERS)
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        import fitz
-
         self._coverages[file_path] = None
-        with fitz.open(file_path) as doc:
+        with open_pdf(file_path) as doc:
             if not doc.page_count:
                 return []
             header = str(doc[0].get_text())

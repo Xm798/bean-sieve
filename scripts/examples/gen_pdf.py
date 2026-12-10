@@ -2817,3 +2817,213 @@ def revolut(out_dir: Path) -> None:
         )
         right(549.6, top + 31.0, amount, 10.5)
     pdf.save(out_dir / "2030-03_Revolut_statement.pdf")
+
+
+# 东亚中国个人交易明细: column label and the centre every cell of it is printed on.
+BEACN_EXPORT_COLUMNS = (
+    ("交易日期", 69.5),
+    ("交易类型", 128.2),
+    ("币种", 175.7),
+    ("交易金额", 230.7),
+    ("交易后余额", 308.1),
+    ("摘要", 407.6),
+    ("交易对手信息", 510.8),
+)
+
+
+def beacn_export(
+    out: Path,
+    rows: list[tuple[str, ...]],
+    *,
+    card: str,
+    period: str,
+    currency: str = "CNY",
+) -> None:
+    """Write a 东亚中国个人交易明细, rows newest first.
+
+    A row is (交易日期, 交易类型, 交易金额, 交易后余额, 交易对手信息); "|" marks
+    where a cell wraps.
+    """
+    pdf = PdfPage(font_size=10.5)
+
+    def put_top(x: float, top: float, text: str, size: float) -> None:
+        # china-s prints Latin text a full em wide, which would run the table's
+        # numeric cells into each other.
+        font = "helv" if text.isascii() else "china-s"
+        pdf.put(x, top + fitz.Font(font).ascender * size, text, size, fontname=font)
+
+    def put_centred(centre: float, top: float, text: str) -> None:
+        font = "helv" if text.isascii() else "china-s"
+        width = fitz.get_text_length(text, fontname=font, fontsize=9)
+        put_top(centre - width / 2, top, text, 9)
+
+    put_top(395.0, 63.2, "清单编号: 0000000000000040", 10.5)
+    put_top(230.1, 108.4, "东亚中国个人交易明细", 13.5)
+    for x, top, text in [
+        (45.0, 147.9, "户名:示例户名"),
+        (208.1, 147.9, f"账号/卡号:{card}"),
+        (386.7, 147.9, "开户行:示例支行"),
+        (45.0, 175.6, f"查询币种:{currency}"),
+        (208.1, 175.6, f"查询日期:{period}"),
+        (386.7, 175.6, "申请时间:2030-04-02 09:15:00"),
+        (45.0, 203.4, "交易类型:全部"),
+        (208.1, 203.4, "金额范围:全部"),
+    ]:
+        put_top(x, top, text, 10.5)
+    for label, centre in BEACN_EXPORT_COLUMNS:
+        put_centred(centre, 244.4, label)
+
+    anchor = 244.4 + 22.2
+    previous_lines = 1
+    for day, kind, amount, balance, payee in rows:
+        cells = [day, kind, currency, amount, balance, "", payee]
+        lines = max(len(text.split("|")) for text in cells)
+        # Three-line cells need extra room above and below their row.
+        anchor += 32.8 if max(lines, previous_lines) == 3 else 27.0
+        for (_, centre), text in zip(BEACN_EXPORT_COLUMNS, cells, strict=True):
+            parts = [part for part in text.split("|") if part]
+            for j, part in enumerate(parts):
+                put_centred(centre, anchor + 12 * (j - (len(parts) - 1) / 2), part)
+        previous_lines = lines
+
+    notice = anchor + 42.0
+    put_top(44.2, notice, "声明:", 10.5)
+    put_top(44.2, notice + 18.7, "1、本清单仅供参考。", 10.5)
+    put_top(517.3, 818.4, "Page 1/2", 10.5)
+    pdf.new_page()
+    put_top(422.8, 10.7, "清单编号: 0000000000000040", 10.5)
+    put_top(44.2, 40.0, "2、示例说明文字。", 10.5)
+    put_top(517.3, 818.4, "Page 2/2", 10.5)
+    pdf.save(out)
+
+
+def beacn_statement(
+    out: Path,
+    rows: list[tuple[str, str, str, str, str]],
+    *,
+    card: str,
+    period: str,
+) -> None:
+    """Write a 东亚中国个人账户综合月结单 over ``period`` (YYYY/MM/DD - YYYY/MM/DD).
+
+    A row is (交易日期, 交易摘要, 存入, 支出, 结余), oldest first; no rows prints
+    the bank's no-transaction notice.
+    """
+    pdf = PdfPage(font_size=7.2)
+
+    def put(x: float, y: float, text: str, size: float = 7.2) -> None:
+        font = "helv" if text.isascii() else "china-s"
+        pdf.put(x, y, text, size, fontname=font)
+
+    def put_right(right: float, y: float, text: str) -> None:
+        put(right - fitz.get_text_length(text, fontname="helv", fontsize=7.2), y, text)
+
+    def footer(number: int) -> None:
+        # The bank prints its page number twice, one copy over the other.
+        for _ in range(2):
+            put(20.6, 809.9, "页数：", 6.0)
+            put(40.3, 809.9, f"{number}/3", 6.0)
+
+    put(24.7, 125.6, "东亚中国个人账户综合月结单", 13.7)
+    put(24.7, 141.1, "BEA China Consolidated Personal Bank Statement", 13.7)
+    put(24.7, 169.2, "通讯地址")
+    put(55.2, 169.2, "Address")
+    put(78.5, 169.2, " :示例地址")
+    put(400.8, 169.2, "客户编号")
+    put(431.2, 169.2, "Customer No. :")
+    put(475.2, 169.2, " 00000007")
+    put(400.8, 177.5, "结算周期")
+    put(431.2, 177.5, "Statement Date :")
+    put(478.9, 177.5, period)
+    put(24.7, 240.0, "财务组合摘要", 9.5)
+    put(84.4, 240.0, "PORTFOLIO SUMMARY", 9.5)
+    put(24.7, 260.0, "定期存款")
+    put(96.5, 260.0, "2030/01/15")
+    put_right(578.8, 260.0, "8,120.00")
+    footer(1)
+
+    pdf.new_page()
+    y = 286.2
+    put(24.7, y, "账户交易记录", 9.5)
+    put(84.4, y, "ACCOUNT ACTIVITIES", 9.5)
+    put(24.7, y + 9.5, "账户类型甲")
+    put(69.5, y + 9.5, "Account Type A")
+    put(24.7, y + 18.5, "账号：00000*****00030 示例支行")
+    put(24.7, y + 26.8, f"卡号：{card} 示例支行")
+    if rows:
+        put(25.9, y + 42.9, "人民币活期 CNY Current")
+        for x, label in zip(
+            [44.4, 99.9, 225.3, 363.7, 447.3, 530.9],
+            ["货币", "交易日期", "交易摘要", "存入", "支出", "结余"],
+            strict=True,
+        ):
+            put(x, y + 57.8, label)
+        for x, label in zip(
+            [36.1, 86.2, 208.0, 356.6, 434.2, 524.9],
+            [
+                "Currency",
+                "Transaction Date",
+                "Transaction Details",
+                "Deposits",
+                "Withdrawals",
+                "Balance",
+            ],  # fmt: skip
+            strict=True,
+        ):
+            put(x, y + 65.6, label)
+        y += 81.1
+        for day, summary, deposit, withdrawal, balance in rows:
+            put(44.4, y, "CNY")
+            put(96.5, y, day)
+            width = fitz.get_text_length(summary, fontname="china-s", fontsize=7.2)
+            put(239.7 - width / 2, y, summary)
+            put_right(411.7, y, deposit)
+            put_right(495.3, y, withdrawal)
+            put_right(578.8, y, balance)
+            y += 14.9
+        y += 20.3
+    else:
+        put(24.7, y + 35.2, "该账户当月无交易记录")
+        y += 50.0
+    put(24.7, y, "投资交易记录", 9.5)
+    put(84.4, y, "INVESTMENT ACTIVITIES", 9.5)
+    footer(2)
+
+    pdf.new_page()
+    put(24.7, 100.0, "重要提示：示例说明文字。")
+    footer(3)
+    pdf.save(out)
+
+
+# Every value is invented; the export's March range spans the February
+# statement, so the run adopts February from the statement.
+BEACN_CARD_EXPORT = "6000****0090"
+BEACN_CARD_STATEMENT = "6000000000*****00090"
+BEACN_EXPORT_ROWS = [
+    ("20300321", "贷方利息资本|化（系统结|息）", "+6.92", "6,029.51", ""),
+    ("20300218", "网银贷记业务|来账", "+3,690.25", "6,022.59", "payee-a"),
+    ("20300207", "行内转帐支取-|非支票", "-514.72", "2,332.34", "payee-a"),
+    ("20300112", "冲正代销基金|购买转账支出", "+936.58", "2,847.06", ""),
+    ("20300112", "代销基金购买|转账支出", "-936.58", "1,910.48", "payee-|fund-b"),
+    ("20300105", "网银贷记业务|来账", "+2,847.06", "2,847.06", "payee-a"),
+]
+BEACN_STATEMENT_ROWS = [
+    ("2030/02/07", "行内转账支取", "0.00", "514.72", "2,332.34"),
+    ("2030/02/18", "网银贷记业务来账", "3,690.25", "0.00", "6,022.59"),
+]
+
+
+@generator("beacn_debit")
+def beacn_debit(out_dir: Path) -> None:
+    beacn_export(
+        out_dir / "BEA_0090_20300101-20300331.pdf",
+        BEACN_EXPORT_ROWS,
+        card=BEACN_CARD_EXPORT,
+        period="20300101-20300331",
+    )
+    beacn_statement(
+        out_dir / "2030-02_BEA_statement.pdf",
+        BEACN_STATEMENT_ROWS,
+        card=BEACN_CARD_STATEMENT,
+        period="2030/02/01 - 2030/02/28",
+    )

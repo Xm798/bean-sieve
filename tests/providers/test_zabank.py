@@ -325,6 +325,7 @@ class TestZABankContentDetection:
         mock_page.get_text.return_value = "ZA Bank Limited 众安银行有限公司\nCONSOLIDATED MONTHLY STATEMENT 综合月结单\n"
         mock_doc = MagicMock()
         mock_doc.page_count = 1
+        mock_doc.needs_pass = 0
         mock_doc.__getitem__ = MagicMock(return_value=mock_page)
         mock_doc.__enter__.return_value = mock_doc
 
@@ -336,6 +337,7 @@ class TestZABankContentDetection:
         mock_page.get_text.return_value = "中国银行信用卡账单"
         mock_doc = MagicMock()
         mock_doc.page_count = 1
+        mock_doc.needs_pass = 0
         mock_doc.__getitem__ = MagicMock(return_value=mock_page)
         mock_doc.__enter__.return_value = mock_doc
 
@@ -351,6 +353,7 @@ class TestZABankContentDetection:
         )
         mock_doc = MagicMock()
         mock_doc.page_count = 1
+        mock_doc.needs_pass = 0
         mock_doc.__getitem__ = MagicMock(return_value=mock_page)
         mock_doc.__enter__.return_value = mock_doc
 

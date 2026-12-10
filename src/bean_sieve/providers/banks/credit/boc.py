@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ....core.types import Transaction
 from ... import register_provider
+from ..._pdf import open_pdf
 from ...base import BaseProvider
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -34,9 +35,7 @@ class BOCCreditProvider(BaseProvider):
     refund_by_description = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        import fitz
-
-        doc = fitz.open(file_path)
+        doc = open_pdf(file_path)
         transactions: list[Transaction] = []
 
         closing = self._find_closing_date(doc)

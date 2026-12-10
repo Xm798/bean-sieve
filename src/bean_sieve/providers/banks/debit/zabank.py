@@ -11,6 +11,7 @@ from pathlib import Path
 from ....core.metadata_keys import IS_REFUND
 from ....core.types import ReconcileContext, Transaction
 from ... import register_provider
+from ..._pdf import open_pdf
 from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 
@@ -76,9 +77,7 @@ class ZABankProvider(BaseProvider):
         return _TITLE in header and any(kw in header for kw in cls.content_keywords)
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        import fitz
-
-        doc = fitz.open(file_path)
+        doc = open_pdf(file_path)
         statement_period = self._extract_statement_period(doc)
         transactions: list[Transaction] = []
         row_counter = 0

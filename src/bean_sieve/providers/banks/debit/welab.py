@@ -13,6 +13,7 @@ from typing import Any
 
 from ....core.types import Transaction
 from ... import register_provider
+from ..._pdf import open_pdf
 from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
 
@@ -121,11 +122,9 @@ class WeLabProvider(BaseProvider):
     refund_by_tag = True
 
     def parse(self, file_path: Path) -> list[Transaction]:
-        import fitz
-
         sections: dict[str, _Section] = defaultdict(_Section)
         row_counter = 0
-        with fitz.open(file_path) as doc:
+        with open_pdf(file_path) as doc:
             statement_period = self._extract_statement_period(doc)
             # A currency section can span several pages; continuation pages
             # carry no section marker, so the currency carries across breaks.

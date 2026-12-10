@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from ruamel.yaml import YAML
 
 
@@ -137,6 +137,9 @@ class CardFilter(BaseModel):
 
 
 class ProviderConfig(BaseModel):
+    # A validation error would otherwise quote the rejected pdf_password.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     # Key -> account. A payment platform keys on metadata['method']
     # ("余额" -> Assets:Wallet:Alipay:Balance), a bank on card_last4
     # ("1234" -> Assets:Bank:PAB:1234). These accounts also bound the
@@ -155,6 +158,15 @@ class ProviderConfig(BaseModel):
     balance: bool = False
     # None inherits defaults.ignore_refund_pairs.
     ignore_refund_pairs: bool | None = None
+    pdf_password: SecretStr | None = None
+
+    @field_validator("pdf_password", mode="before")
+    @classmethod
+    def _quoted_password(cls, value: Any) -> Any:
+        # YAML reads an unquoted 012345 as the number 12345, losing the zero.
+        if value is not None and not isinstance(value, str | SecretStr):
+            raise ValueError("pdf_password must be a quoted string")
+        return value
 
     def keeps_card(self, card_last4: str | None) -> bool:
         return self.card_filter is None or self.card_filter.allows(card_last4)
@@ -200,6 +212,16 @@ class Config(BaseModel):
         if cfg is not None and cfg.ignore_refund_pairs is not None:
             return cfg.ignore_refund_pairs
         return self.defaults.ignore_refund_pairs
+
+    def pdf_passwords(self) -> tuple[str, ...]:
+        """Every configured pdf_password, deduplicated in config order."""
+        return tuple(
+            dict.fromkeys(
+                cfg.pdf_password.get_secret_value()
+                for cfg in self.providers.values()
+                if cfg.pdf_password is not None
+            )
+        )
 
     def rebate_account_prefixes(self) -> tuple[str, ...]:
         """Rebate accounts for matching: the defaults list, then every
