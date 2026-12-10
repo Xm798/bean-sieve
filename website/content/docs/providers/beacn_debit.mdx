@@ -77,7 +77,9 @@ providers:
     pdf_password: "your-password"
 ```
 
-识别文件时每份加密 PDF 都会依次试配置里所有数据源的 `pdf_password`。没有密码能打开时，报错给出文件名并提示配置 `providers.<id>.pdf_password`，不会显示任何密码。`reconcile`、`check`、`extract-accounts` 和 `serve` 读取配置里的密码，`parse` 和 `export` 不读。密码要加引号写成字符串。写了密码的配置文件含有机密，注意文件权限，不要放进版本控制。详见[配置总览](../configuration.mdx#加密-pdf-的密码-pdf_password)。
+识别文件时每份加密 PDF 都会依次试配置里所有数据源的 `pdf_password`。没有密码能打开时，报错给出文件名并提示配置 `providers.<id>.pdf_password`，不会显示任何密码。`reconcile`、`check`、`extract-accounts` 和 `serve` 读取配置里的密码，`parse` 和 `export` 不读。密码要加引号写成字符串。写了密码的配置文件含有机密，注意文件权限，不要放进版本控制。
+
+也可以不写进配置：命令行用 `--pdf-password` 或环境变量 `BEAN_SIEVE_PDF_PASSWORD` 给出密码，或者在终端里运行、等命令询问时输入（不回显）。详见[配置总览](../configuration.mdx#加密-pdf-的密码-pdf_password)。
 
 ## 解析出的元数据字段
 

@@ -69,6 +69,15 @@ bean-sieve reconcile data/statement/*.csv -l books/ -o pending.bean
 
 `reconcile`、`parse` 和 `check` 均支持 `--strict`：只要出现未知交易类型或解析失败类的丢弃行，命令会列出这些行并以非零状态退出，不写 `-o` 输出文件；状态过滤、零金额、类型过滤和 `ignore` 规则命中属于预期过滤，不触发失败。`--strict` 同样检查整份文件，不受 `--date-range` 限制；且仅对已接入丢弃记录的数据源生效，未接入的数据源在 `--strict` 下通过并不代表没有丢弃。
 
+读账单的命令（`reconcile`、`check`、`parse`、`export`、`extract-accounts`）都能打开加密的 PDF 账单，密码按下面的顺序尝试：
+
+- 配置文件里的 `providers.<id>.pdf_password`（`parse` 和 `export` 不读配置文件），见[加密 PDF 的密码](./configuration.mdx#加密-pdf-的密码-pdf_password)。
+- `--pdf-password` 的值，可以重复给出多个。命令行上的密码会留在 shell 历史里，运行期间也能在进程列表中看到。
+- 环境变量 `BEAN_SIEVE_PDF_PASSWORD`，整个值是一个密码（可以含空格），与 `--pdf-password` 同时给出时两者都会尝试。密码不出现在命令行上，也就不在进程列表里；在 shell 里直接写 `export BEAN_SIEVE_PDF_PASSWORD=...` 仍会留在 shell 历史中，可以改用 `read -s BEAN_SIEVE_PDF_PASSWORD && export BEAN_SIEVE_PDF_PASSWORD` 输入，或者干脆用下面的询问。
+- 以上都打不开某份 PDF、且在终端里交互运行时，命令先逐份询问密码再开始解析：提示里给出文件名，输入不回显（终端无法关闭回显时会先打印警告）；输错重问，最多三次；直接回车、Ctrl-C 或输入结束都会放弃，报出与没有密码时相同的错误。输对的密码本次运行里也用于其他文件，同一个密码不会再问。输入或错误输出不是终端（脚本、管道、CI）时不询问，直接报错；加 `--no-input` 也不询问。
+
+密码不会出现在任何输出、日志、报错和生成的文件里，也不会被保存。
+
 </Step>
 <Step>
 

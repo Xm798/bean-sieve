@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import fitz
@@ -12,6 +13,7 @@ from bean_sieve import api
 from bean_sieve import cli as cli_module
 from bean_sieve.cli import main
 from bean_sieve.config import Config, load_config
+from bean_sieve.core.types import ParseResult
 from bean_sieve.providers import auto_detect_provider, resolve_providers
 from bean_sieve.providers._pdf import (
     PdfPasswordError,
@@ -73,6 +75,8 @@ class TestOpenPdf:
         message = str(excinfo.value)
         assert str(path) in message
         assert "providers.<id>.pdf_password" in message
+        assert "--pdf-password" in message
+        assert "BEAN_SIEVE_PDF_PASSWORD" in message
         _assert_no_password(message)
 
     def test_passwords_hold_inside_the_block_only(self, tmp_path):
@@ -220,6 +224,23 @@ class TestEntryPoints:
         with pytest.raises(PdfPasswordError):
             first_page_text(statement)
 
+    def test_parse_with_report_keeps_the_callers_passwords(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        with pdf_passwords([PASSWORD]):
+            assert len(api.parse_with_report([statement]).transactions) == 2
+            with pytest.raises(PdfPasswordError):
+                api.parse_with_report([statement], pdf_passwords=[OTHER_PASSWORD])
+            assert len(api.parse_statements([statement])) == 2
+
+    def test_parse_with_report_takes_extra_passwords(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        result = api.parse_with_report(
+            [statement], pdf_passwords=[OTHER_PASSWORD, PASSWORD]
+        )
+        assert len(result.transactions) == 2
+        with pytest.raises(PdfPasswordError):
+            first_page_text(statement)
+
     def test_parse_with_report_takes_config(self, tmp_path):
         statement = _encrypted_statement(tmp_path / "statement.pdf")
         config = Config.from_dict(
@@ -278,3 +299,224 @@ class TestEntryPoints:
         assert f'pdf_password: "{PASSWORD}"' in written
         assert "pattern-a" in written
         assert load_config(config_path).pdf_passwords() == (PASSWORD,)
+
+
+PROMPT = "Password for"
+
+
+@pytest.fixture
+def tty(monkeypatch):
+    monkeypatch.setattr(cli_module, "_can_prompt", lambda: True)
+
+
+def _invoke(args: list[str], **kwargs):
+    res = CliRunner().invoke(main, args, **kwargs)
+    _assert_no_password(res.output)
+    return res
+
+
+class TestCliPasswords:
+    def test_parse_takes_the_option(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(
+            ["parse", str(statement), "-f", "json", "-v", "--pdf-password", PASSWORD]
+        )
+        assert res.exit_code == 0, res.output
+        assert "Total: 2 transactions" in res.output
+
+    def test_parse_tries_every_option_value(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(
+            [
+                "parse",
+                str(statement),
+                "--pdf-password",
+                OTHER_PASSWORD,
+                "--pdf-password",
+                PASSWORD,
+            ]
+        )
+        assert res.exit_code == 0, res.output
+
+    def test_export_takes_the_option(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        out_path = tmp_path / "out.csv"
+        res = _invoke(
+            ["export", str(statement), "-o", str(out_path), "--pdf-password", PASSWORD]
+        )
+        assert res.exit_code == 0, res.output
+        assert "2 transactions" in res.output
+        _assert_no_password(out_path.read_text(encoding="utf-8"))
+
+    def test_parse_reads_the_environment_variable(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(
+            ["parse", str(statement)], env={cli_module.PDF_PASSWORD_ENVVAR: PASSWORD}
+        )
+        assert res.exit_code == 0, res.output
+        assert "Total: 2 transactions" in res.output
+
+    def test_option_and_environment_variable_are_both_candidates(
+        self, tmp_path, monkeypatch
+    ):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        monkeypatch.setenv(cli_module.PDF_PASSWORD_ENVVAR, PASSWORD)
+        res = _invoke(["parse", str(statement), "--pdf-password", OTHER_PASSWORD])
+        assert res.exit_code == 0, res.output
+
+    def test_values_pass_on_verbatim(self, tmp_path, monkeypatch):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        seen = []
+
+        def parse_with_report(*_args, pdf_passwords, **_kwargs):
+            seen.append(pdf_passwords)
+            return ParseResult()
+
+        monkeypatch.setattr(api, "parse_with_report", parse_with_report)
+        env_value = f"{PASSWORD} {OTHER_PASSWORD}"
+        res = _invoke(
+            [
+                "parse",
+                str(statement),
+                "--pdf-password",
+                f" -{OTHER_PASSWORD} ",
+                "--pdf-password",
+                "",
+            ],
+            env={cli_module.PDF_PASSWORD_ENVVAR: env_value},
+        )
+        assert res.exit_code == 0, res.output
+        assert seen == [(f" -{OTHER_PASSWORD} ", "", env_value)]
+
+    def test_empty_environment_variable_counts_as_unset(self, monkeypatch):
+        monkeypatch.setenv(cli_module.PDF_PASSWORD_ENVVAR, "")
+        assert cli_module._pdf_passwords_for_run([], None, (), True) == ()
+
+    def test_help_shows_no_password(self):
+        res = _invoke(
+            ["parse", "--help"], env={cli_module.PDF_PASSWORD_ENVVAR: PASSWORD}
+        )
+        assert res.exit_code == 0
+        assert cli_module.PDF_PASSWORD_ENVVAR in res.output
+
+    @pytest.mark.parametrize(
+        ("stdin", "stderr", "expected"),
+        [(True, True, True), (True, False, False), (False, True, False)],
+    )
+    def test_prompt_needs_terminal_input_and_error_output(
+        self, monkeypatch, stdin, stderr, expected
+    ):
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: stdin)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: stderr)
+        assert cli_module._can_prompt() is expected
+
+    def test_reconcile_joins_option_and_config(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        config_path = tmp_path / "bean-sieve.yaml"
+        config_path.write_text(CONFIG.replace(PASSWORD, OTHER_PASSWORD), "utf-8")
+        ledger_path = tmp_path / "main.bean"
+        ledger_path.write_text(LEDGER, encoding="utf-8")
+        output_path = tmp_path / "pending.bean"
+        args = [
+            "reconcile",
+            str(statement),
+            "-l",
+            str(ledger_path),
+            "-c",
+            str(config_path),
+            "-o",
+            str(output_path),
+            "-v",
+        ]
+
+        res = _invoke(args)
+        assert res.exit_code != 0
+        assert "pdf_password" in res.output
+
+        res = _invoke([*args, "--pdf-password", PASSWORD])
+        assert res.exit_code == 0, res.output
+        output = output_path.read_text(encoding="utf-8")
+        assert "514.72" in output
+        _assert_no_password(output)
+
+    def test_candidates_put_the_config_first(self):
+        config = Config.from_dict(
+            {"providers": {"beacn_debit": {"pdf_password": OTHER_PASSWORD}}}
+        )
+        candidates = api.pdf_password_candidates(config, [PASSWORD, OTHER_PASSWORD])
+        assert candidates == (OTHER_PASSWORD, PASSWORD)
+
+    @pytest.mark.usefixtures("tty")
+    def test_prompt_unlocks_the_file(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement)], input=f"{PASSWORD}\n")
+        assert res.exit_code == 0, res.output
+        assert res.output.count(PROMPT) == 1
+        assert str(statement) in res.output
+        assert "Total: 2 transactions" in res.output
+
+    @pytest.mark.usefixtures("tty")
+    def test_prompt_asks_again_after_a_wrong_password(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(
+            ["parse", str(statement)], input=f"{OTHER_PASSWORD}\n{PASSWORD}\n"
+        )
+        assert res.exit_code == 0, res.output
+        assert res.output.count(PROMPT) == 2
+        assert res.output.count("Wrong password.") == 1
+
+    @pytest.mark.usefixtures("tty")
+    def test_prompt_gives_up_after_three_wrong_passwords(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement)], input=f"{OTHER_PASSWORD}\n" * 4)
+        assert res.exit_code != 0
+        assert res.output.count(PROMPT) == 3
+        assert "providers.<id>.pdf_password" in res.output
+
+    @pytest.mark.usefixtures("tty")
+    def test_empty_input_aborts(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement)], input="\n")
+        assert res.exit_code != 0
+        assert res.output.count(PROMPT) == 1
+        assert "providers.<id>.pdf_password" in res.output
+
+    @pytest.mark.usefixtures("tty")
+    def test_end_of_input_aborts_cleanly(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement)], input="")
+        assert res.exit_code != 0
+        assert res.output.count(PROMPT) == 1
+        assert "providers.<id>.pdf_password" in res.output
+        assert "Traceback" not in res.output
+
+    def test_no_prompt_without_a_terminal(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement)], input=f"{PASSWORD}\n")
+        assert res.exit_code != 0
+        assert PROMPT not in res.output
+        assert "providers.<id>.pdf_password" in res.output
+
+    @pytest.mark.usefixtures("tty")
+    def test_no_input_disables_the_prompt(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement), "--no-input"], input=f"{PASSWORD}\n")
+        assert res.exit_code != 0
+        assert PROMPT not in res.output
+
+    @pytest.mark.usefixtures("tty")
+    def test_no_prompt_when_a_candidate_opens_the_file(self, tmp_path):
+        statement = _encrypted_statement(tmp_path / "statement.pdf")
+        res = _invoke(["parse", str(statement), "--pdf-password", PASSWORD])
+        assert res.exit_code == 0, res.output
+        assert PROMPT not in res.output
+
+    @pytest.mark.usefixtures("tty")
+    def test_one_prompt_serves_every_file(self, tmp_path):
+        first = _encrypted_statement(tmp_path / "first.pdf")
+        second = _encrypted_statement(tmp_path / "second.pdf")
+        res = _invoke(["export", str(first), str(second)], input=f"{PASSWORD}\n")
+        assert res.exit_code == 0, res.output
+        assert res.output.count(PROMPT) == 1
+        for path in (tmp_path / "first_export.csv", tmp_path / "second_export.csv"):
+            _assert_no_password(path.read_text(encoding="utf-8"))

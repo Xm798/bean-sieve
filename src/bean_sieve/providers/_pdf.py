@@ -32,8 +32,9 @@ class PdfPasswordError(ValueError):
 
     def __init__(self, file_path: Path) -> None:
         super().__init__(
-            f"{file_path} is a password-protected PDF that no configured "
-            "pdf_password opens; set providers.<id>.pdf_password in the config"
+            f"{file_path} is a password-protected PDF that no given "
+            "password opens; set providers.<id>.pdf_password in the config, "
+            "or pass --pdf-password / BEAN_SIEVE_PDF_PASSWORD on the command line"
         )
 
 

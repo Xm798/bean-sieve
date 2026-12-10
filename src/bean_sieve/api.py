@@ -2,7 +2,7 @@
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from datetime import date, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -42,12 +42,12 @@ from .core.types import MatchSource
 from .providers import (
     PROVIDERS,
     ProviderSet,
+    _pdf,
     auto_detect_provider,
     get_provider,
     list_providers,
     resolve_providers,
 )
-from .providers._pdf import pdf_passwords
 from .providers.base import BaseProvider
 
 
@@ -77,19 +77,23 @@ def parse_statement(
     file_path: Path,
     provider_id: str | None = None,
     config: Config | None = None,
+    pdf_passwords: Sequence[str] = (),
 ) -> list[Transaction]:
     """``provider_id=None`` auto-detects the provider; ValueError when none
     recognises the file."""
-    return parse_statements([file_path], provider_id, config)
+    return parse_statements([file_path], provider_id, config, pdf_passwords)
 
 
 def parse_statements(
     file_paths: list[Path],
     provider_id: str | None = None,
     config: Config | None = None,
+    pdf_passwords: Sequence[str] = (),
 ) -> list[Transaction]:
     """A given ``provider_id`` parses every file; None detects each file's."""
-    return parse_with_report(file_paths, provider_id, config=config).transactions
+    return parse_with_report(
+        file_paths, provider_id, config=config, pdf_passwords=pdf_passwords
+    ).transactions
 
 
 def parse_with_report(
@@ -97,10 +101,12 @@ def parse_with_report(
     provider_id: str | None = None,
     strict: bool = False,
     config: Config | None = None,
+    pdf_passwords: Sequence[str] = (),
 ) -> ParseResult:
-    """``config`` supplies the passwords of encrypted PDFs; without it the
-    caller's ``pdf_passwords`` context, if any, applies."""
-    with _config_pdf_passwords(config):
+    """``config`` and ``pdf_passwords`` supply the passwords of encrypted PDFs
+    (see ``pdf_password_candidates``); without either the caller's
+    ``providers._pdf.pdf_passwords`` context, if any, applies."""
+    with _run_pdf_passwords(config, pdf_passwords):
         pset = resolve_providers(file_paths, provider_id)
         parsed, dropped_rows, unreported = _parse_files(pset)
     if strict:
@@ -113,8 +119,21 @@ def parse_with_report(
     )
 
 
-def _config_pdf_passwords(config: Config | None) -> AbstractContextManager[None]:
-    return pdf_passwords(config.pdf_passwords()) if config else nullcontext()
+def pdf_password_candidates(
+    config: Config | None, extra: Iterable[str] = ()
+) -> tuple[str, ...]:
+    """The passwords tried on every encrypted PDF of a run: the config's
+    ``pdf_password``s, then ``extra``, without repeats."""
+    configured = config.pdf_passwords() if config else ()
+    return tuple(dict.fromkeys((*configured, *extra)))
+
+
+def _run_pdf_passwords(
+    config: Config | None, extra: Sequence[str]
+) -> AbstractContextManager[None]:
+    if config is None and not extra:
+        return nullcontext()
+    return _pdf.pdf_passwords(pdf_password_candidates(config, extra))
 
 
 def _parse_files(
@@ -438,6 +457,7 @@ def full_reconcile(
     account_filter: str | None = None,
     keep_overlap: bool = False,
     strict: bool = False,
+    pdf_passwords: Sequence[str] = (),
 ) -> ReconcileResult:
     """
     The ``reconcile`` command: parse, select statements, match, apply rules
@@ -449,11 +469,12 @@ def full_reconcile(
     ``StrictDropError`` without writing ``output_path`` when any error-class
     dropped row (``DropReason.is_error``) occurs. Without ``date_range``, the
     ledger loads over every row date and statement period, widened by
-    ``date_tolerance``.
+    ``date_tolerance``. ``pdf_passwords`` are tried on encrypted PDFs after
+    the config's own.
     """
     config = load_config(config_path) if config_path else Config()
     # Hooks may read the statements again, so the passwords hold for the run.
-    with pdf_passwords(config.pdf_passwords()):
+    with _pdf.pdf_passwords(pdf_password_candidates(config, pdf_passwords)):
         return _full_reconcile(
             config,
             statement_paths,

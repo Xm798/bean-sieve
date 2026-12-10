@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .core.types import DroppedRow
 import platform
 import subprocess
+import sys
 from datetime import date, datetime
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from .config.wizard import (
 )
 from .core.types import DropReason
 from .providers import list_providers
+from .providers._pdf import PdfPasswordError, pdf_locked, pdf_passwords
 
 console = Console()
 
@@ -132,6 +134,79 @@ def _strict_option(fn):
     )(fn)
 
 
+PDF_PASSWORD_ENVVAR = "BEAN_SIEVE_PDF_PASSWORD"
+_PROMPT_ATTEMPTS = 3
+
+
+def _pdf_password_options(fn):
+    fn = click.option(
+        "--no-input",
+        is_flag=True,
+        help="Never prompt for the password of an encrypted PDF",
+    )(fn)
+    return click.option(
+        "--pdf-password",
+        "pdf_password_values",
+        multiple=True,
+        help=(
+            "Password to try on encrypted PDFs after the config's (repeatable). "
+            "A value given here shows in shell history and process listings; "
+            f"{PDF_PASSWORD_ENVVAR} or the prompt keeps it off the command line"
+        ),
+    )(fn)
+
+
+def _can_prompt() -> bool:
+    return sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def _pdf_passwords_for_run(
+    file_paths: Sequence[Path],
+    config: Config | None,
+    option_passwords: Sequence[str],
+    no_input: bool,
+) -> tuple[str, ...]:
+    """The passwords to pass on to the API: the option's, the environment
+    variable's, then one typed at the prompt for each PDF that no candidate
+    opens."""
+    extra = list(option_passwords)
+    # The variable holds one password, spaces included.
+    if env_password := os.environ.get(PDF_PASSWORD_ENVVAR):
+        extra.append(env_password)
+    if no_input or not _can_prompt():
+        return tuple(extra)
+    for path in file_paths:
+        if path.suffix.lower() != ".pdf":
+            continue
+        with pdf_passwords(api.pdf_password_candidates(config, extra)):
+            locked = pdf_locked(path)
+        if locked:
+            extra.append(_prompt_pdf_password(path))
+    return tuple(extra)
+
+
+def _prompt_pdf_password(path: Path) -> str:
+    for _ in range(_PROMPT_ATTEMPTS):
+        try:
+            password = click.prompt(
+                f"Password for {path}",
+                default="",
+                show_default=False,
+                hide_input=True,
+                err=True,
+            )
+        except click.Abort:
+            # Ctrl-C or end of input gives up like an empty answer.
+            break
+        if not password:
+            break
+        with pdf_passwords([password]):
+            if not pdf_locked(path):
+                return password
+        click.echo("Wrong password.", err=True)
+    raise PdfPasswordError(path)
+
+
 @main.command()
 @click.argument("shell", type=click.Choice(["bash", "zsh", "fish"]))
 def completion(shell: str):
@@ -193,6 +268,7 @@ def completion(shell: str):
     help="Keep every row of overlapping statements of the same account (debug)",
 )
 @_strict_option
+@_pdf_password_options
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output")
 @click.option("-q", "--quiet", is_flag=True, help="Quiet mode")
 def reconcile(
@@ -206,6 +282,8 @@ def reconcile(
     dry_run,
     keep_overlap,
     strict,
+    pdf_password_values,
+    no_input,
     verbose,
     quiet,
 ):
@@ -222,6 +300,9 @@ def reconcile(
         ledger_path = resolve_ledger_path(ledger, config, config_file)
         output_path = None if dry_run else Path(output)
         dr = parse_date_range(date_range)
+        passwords = _pdf_passwords_for_run(
+            file_paths, config, pdf_password_values, no_input
+        )
 
         if not quiet:
             console.print(f"[bold]Processing {len(file_paths)} file(s)...[/bold]")
@@ -236,6 +317,7 @@ def reconcile(
             account_filter=account_filter,
             keep_overlap=keep_overlap,
             strict=strict,
+            pdf_passwords=passwords,
         )
 
         if not quiet:
@@ -264,8 +346,18 @@ def reconcile(
 )
 @click.option("-o", "--output", type=click.Path(), help="Output file (default: stdout)")
 @_strict_option
+@_pdf_password_options
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output")
-def parse(files, provider, output_format, output, strict, verbose):
+def parse(
+    files,
+    provider,
+    output_format,
+    output,
+    strict,
+    pdf_password_values,
+    no_input,
+    verbose,
+):
     """
     Parse statement files without reconciliation.
 
@@ -275,7 +367,12 @@ def parse(files, provider, output_format, output, strict, verbose):
 
     try:
         file_paths = [Path(f) for f in files]
-        parse_result = api.parse_with_report(file_paths, provider, strict=strict)
+        passwords = _pdf_passwords_for_run(
+            file_paths, None, pdf_password_values, no_input
+        )
+        parse_result = api.parse_with_report(
+            file_paths, provider, strict=strict, pdf_passwords=passwords
+        )
         transactions = parse_result.transactions
 
         if output_format == "table":
@@ -322,7 +419,8 @@ def parse(files, provider, output_format, output, strict, verbose):
     default="csv",
     help="Output format (default: csv)",
 )
-def export(files, provider, output, output_format):
+@_pdf_password_options
+def export(files, provider, output, output_format, pdf_password_values, no_input):
     """
     Export parsed transactions to CSV/XLSX format.
 
@@ -333,9 +431,14 @@ def export(files, provider, output, output_format):
 
     try:
         file_paths = [Path(f) for f in files]
+        passwords = _pdf_passwords_for_run(
+            file_paths, None, pdf_password_values, no_input
+        )
 
         for file_path in file_paths:
-            transactions = api.parse_statements([file_path], provider)
+            transactions = api.parse_statements(
+                [file_path], provider, pdf_passwords=passwords
+            )
 
             if not transactions:
                 console.print(f"[yellow]No transactions in {file_path.name}[/yellow]")
@@ -379,8 +482,19 @@ def export(files, provider, output, output_format):
 @click.option("-p", "--provider", help="Provider ID")
 @click.option("--date-range", help="Date range filter (YYYY-MM-DD:YYYY-MM-DD)")
 @_strict_option
+@_pdf_password_options
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output")
-def check(files, ledger, config_path, provider, date_range, strict, verbose):
+def check(
+    files,
+    ledger,
+    config_path,
+    provider,
+    date_range,
+    strict,
+    pdf_password_values,
+    no_input,
+    verbose,
+):
     """
     Check reconciliation status without generating output.
 
@@ -392,8 +506,15 @@ def check(files, ledger, config_path, provider, date_range, strict, verbose):
         config = load_config(config_file) if config_file else None
         ledger_path = resolve_ledger_path(ledger, config, config_file)
         dr = parse_date_range(date_range)
+        passwords = _pdf_passwords_for_run(
+            file_paths, config, pdf_password_values, no_input
+        )
         parse_result = api.parse_with_report(
-            file_paths, provider, strict=strict, config=config
+            file_paths,
+            provider,
+            strict=strict,
+            config=config,
+            pdf_passwords=passwords,
         )
         transactions = parse_result.transactions
 
@@ -624,7 +745,10 @@ def _merge_rules_to_file(output_path: Path, suggestions: list[SuggestedRule]) ->
     help="Output YAML file",
 )
 @click.option("--non-interactive", is_flag=True, help="Skip interactive selection")
-def extract_accounts(files, ledger, provider, output, non_interactive):
+@_pdf_password_options
+def extract_accounts(
+    files, ledger, provider, output, non_interactive, pdf_password_values, no_input
+):
     """
     Extract payment methods and generate account mappings interactively.
 
@@ -646,8 +770,13 @@ def extract_accounts(files, ledger, provider, output, non_interactive):
                     f"[dim]已有 {len(existing_patterns)} 个配置，将跳过[/dim]"
                 )
 
+        passwords = _pdf_passwords_for_run(
+            file_paths, existing_config, pdf_password_values, no_input
+        )
         console.print(f"[bold]Parsing {len(file_paths)} file(s)...[/bold]")
-        transactions = api.parse_statements(file_paths, provider, existing_config)
+        transactions = api.parse_statements(
+            file_paths, provider, existing_config, passwords
+        )
 
         if not transactions:
             console.print("[yellow]No transactions found.[/yellow]")
