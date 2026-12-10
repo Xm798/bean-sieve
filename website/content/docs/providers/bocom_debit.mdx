@@ -5,23 +5,25 @@ description: 解析交通银行借记卡网银导出的交易明细，与账本�
 
 ## 账单下载方式
 
-登录[交通银行个人网上银行](https://pbank.95559.com.cn/personbank/system/index.html)。必须先安装交通银行安全控件才能扫码登录，macOS 上要用 Safari。
+登录[交通银行个人网上银行](https://pbank.95559.com.cn/personbank/system/index.html)。扫码登录前须安装交通银行安全控件，macOS 上须使用 Safari。
 
 1. 点击「我的账户 → 账户明细查询」。
 2. 选择账户和时间范围。
 3. 点击「批量下载」，得到 XLS 文件。
 
-默认文件名是 `交易明细列表.xls`，不用改名。
+默认文件名为 `交易明细列表.xls`，无需改名。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="bocom_debit" />
 
-文件名里没有「交通银行」时，Bean-Sieve 会打开 XLS 读第一个单元格，标题含「交通银行」即可识别，所以默认文件名也能自动识别。
+文件名不含「交通银行」时，XLS 第一个单元格含「交通银行」的文件识别为交通银行借记卡明细，因此默认文件名也能识别。
 
-第 1 行是标题「交通银行银行卡交易明细查询表」，第 2 行的账户信息里有「银行卡号」，卡号后四位从这里取，其后是表头和交易。
-
-日期取「记账日期」，时间从「交易时间」里取时分秒。描述由「交易方式」「交易地点」「摘要」拼成；摘要是 `|` 分隔的结构化文本时，只取其中「交易说明」那一段。摘要里有 `订单编号:`、`流水号:` 或 `交易流水号` 时，后面的编号记为 `order_id`。交易对方取「对方户名」。
+- 卡号后四位取第 2 行账户信息中的「银行卡号」。
+- 日期取「记账日期」，时间取「交易时间」的时分秒。
+- 描述由「交易方式」「交易地点」「摘要」拼成；摘要是 `|` 分隔的结构化文本时，只取其中「交易说明」一段。
+- 摘要中有 `订单编号:`、`流水号:` 或 `交易流水号` 时，其后的编号记为 `order_id`。
+- 交易对方取「对方户名」。
 
 ## 配置示例
 
@@ -38,9 +40,9 @@ rules:
     contra_account: Assets:WeChat:Balance
 ```
 
-`accounts` 的键是卡号后四位。网银每次导出一张卡的明细，有几张卡就列几项；对账时只把这份文件那张卡对应的账户纳入 Extra 检查。
+`accounts` 的键是卡号后四位。每次导出只含一张卡的明细，有几张卡就列几项；Extra 只检查该文件那张卡对应的账户。
 
-加 `balance: true` 会在输出末尾追加一条余额断言，金额取这张卡最后一笔交易后的余额，日期是该笔交易的次日。
+加 `balance: true` 时生成余额断言，金额取「余额」列，规则见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
@@ -55,29 +57,27 @@ rules:
 | `counterparty_bank` | 对方开户行 | |
 | `balance` | 余额 | 值为 `--` 时不出现 |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.bocom_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 交易日期取的是「记账日期」，与实际交易日不同的交易可能需要放宽 `date_tolerance` 才能匹配。
+- 「记账日期」与实际交易日不同的交易，可能需要放宽 `date_tolerance` 才能匹配。
 - 金额一律按人民币处理。
-- 对账范围是这张卡第一笔到最后一笔交易的日期，账本里晚于最后一笔交易的分录不会列为 Extra。
+- 对账范围是这张卡第一笔到最后一笔交易的日期，账本中晚于最后一笔交易的分录不列为 Extra。
 
 ## 输出样例
 
-仓库的 [`examples/bocom_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/bocom_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/bocom_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/bocom_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile 交易明细列表.xls -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 5 月 26 日晚餐被匹配，不再输出；5 月 4 日、7 日和 10 日的交易从摘要里取出了 `order_id`；账本里 5 月 18 日那笔在账单里找不到，被列为 Extra。
-
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `交易明细列表.xls` 不是纯文本，这里不展开，可在 [`examples/bocom_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/bocom_debit) 下载。
+`交易明细列表.xls` 不是纯文本，此处不展示，可从 [`examples/bocom_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/bocom_debit) 下载。
 
 </Tab>
 

@@ -5,19 +5,19 @@ description: 解析众安银行的综合月结单 PDF，与账本对账
 
 ## 账单下载方式
 
-从众安银行 App 下载综合月结单 PDF，菜单位置以 App 当前版本为准。这份月结单按币种分段，港币、人民币、美元等账户的交易都在同一份文件里。
+从众安银行 App 下载综合月结单 PDF。菜单位置以 App 当前版本为准。月结单按币种分段，港币、人民币、美元等账户的交易都在同一份文件中。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="zabank_debit" />
 
-文件名不含 `zabank`、「众安」或 `ZA Bank` 也没关系，Bean-Sieve 会读 PDF 第一页的文字，找到 `ZA Bank` 或「众安银行」即可识别。
+文件名不含 `zabank`、「众安」或 `ZA Bank` 时，PDF 第一页含 `ZA Bank` 或「众安银行」，也识别为众安银行月结单。
 
-月结单按币种分段，能识别的段头有 `HKD Savings 港元活期储蓄`、`CNY 人民币`、`USD 美元`、`EUR 欧元`、`GBP 英镑`、`JPY 日元`。一段跨页时，续页沿用上一页的币种。账单周期从页眉的 `01 Mar 2030 - 31 Mar 2030` 读取。第一页的存款汇总表和「上期结余」行会被跳过。
+可识别的币种段头有 `HKD Savings 港元活期储蓄`、`CNY 人民币`、`USD 美元`、`EUR 欧元`、`GBP 英镑`、`JPY 日元`。账单周期取页眉的 `01 Mar 2030 - 31 Mar 2030`。
 
-每行交易有日期、交易详情、存入、支出和余额。交易详情的第一行作为描述；其后几行里的交易编号记为 `order_id`，含 `*` 的对方名字（如 `EMPLOYER*A`）作为交易对方。
+交易详情的第一行作为描述；其后几行中的交易编号记为 `order_id`，含 `*` 的对方名字（如 `EMPLOYER*A`）作为交易对方。
 
-换汇在两个币种段里各有一行，共用同一个交易编号。对账前 Bean-Sieve 把这两行合并成一笔，保留卖出一侧，买入金额写成 `@@` 价格，描述改为 `Currency Exchange (HKD→CNY)` 这样的形式：
+换汇在两个币种段中各有一行，共用同一个交易编号。对账前两行合并为一笔：保留卖出一侧，买入金额写成 `@@` 价格，描述改为 `Currency Exchange (HKD→CNY)` 的形式：
 
 ```beancount
 2030-03-10 ! "Currency Exchange (HKD→CNY)"
@@ -42,9 +42,9 @@ rules:
     contra_account: Income:Bank:Interest
 ```
 
-`accounts` 的键是币种代码。合并后的换汇两条 posting 都记在卖出币种对应的账户上，所以上面把两个币种指向同一个多币种账户，买入的人民币才会落在想要的账户上。
+`accounts` 的键是币种代码。合并后的换汇两条 posting 都记在卖出币种对应的账户上，因此上例把两个币种指向同一个多币种账户，买入的人民币才会落在预期的账户上。
 
-`balance: true` 会为每个账户和币种各追加一条余额断言，金额取该币种最后一笔交易后的余额，日期是账单周期结束日的次日。换汇合并时去掉的买入币种那一行也算在内。
+`balance: true` 时，每个账户和币种各生成一条余额断言，金额取该币种最后一笔交易后的余额，换汇合并时去掉的买入币种一行也计入；日期规则见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
@@ -55,31 +55,32 @@ rules:
 | `exchange_info` | 交易详情 | 换汇行以 `sell` 开头的买卖明细 |
 | `balance` | 余额 | |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.zabank_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 换汇的买入币种总是记在卖出币种的账户上。给每个币种配了不同账户时（如 `HKD: Assets:Bank:ZABank:HKD`、`CNY: Assets:Bank:ZABank:CNY`），买入的人民币会写到港币账户上，需要手动修改。
-- 换汇的买入一行在合并时被去掉。如果它是某个币种当期的最后一笔交易，这个币种的余额断言取的是更早一笔交易后的余额。
-- 上面列出的六个币种以外的段不识别，其中的交易不会被读出。
-- 交易对方只从含 `*` 的对方名字里取，其他交易留空。
-- 退款识别（`ignore_refund_pairs`）：存入方向且「交易详情」的类型描述行含「消费冲正」或 `refund`（不区分大小写，不含对方名称、换汇与交易编号行，且退税、手续费与年费返还不算退款）的行视为退款，在同币种账户内按入账金额与日期兜底配对。部分退款、消费不在本次月结单中的单边退款、外币消费与退款因汇率变动导致入账金额不等的退款，以及跨数据源的情况，均不配对并照常保留在 Missing。
+- 换汇的买入币种总是记在卖出币种的账户上。各币种配置了不同账户时（如 `HKD: Assets:Bank:ZABank:HKD`、`CNY: Assets:Bank:ZABank:CNY`），买入的人民币写到港币账户上，须手动修改。
+- 上述六个币种以外的段不识别，其中的交易读不出。
+- 交易对方只从含 `*` 的对方名字中取，其他交易为空。
+- 退款识别（`ignore_refund_pairs`）：存入方向、且「交易详情」的类型描述行含「消费冲正」或 `refund`（不区分大小写）的行视为退款；对方名称、换汇与交易编号行不参与判断，退税、手续费与年费返还不视为退款。在同币种账户内按入账金额与日期兜底配对。配对条件与不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
 
 ## 输出样例
 
-仓库的 [`examples/zabank_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/zabank_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/zabank_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/zabank_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile zabank_203003.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 3 月 18 日晚餐被匹配，不再输出；3 月 10 日的换汇两行合并成一笔 `@@` 交易；开启 `ignore_refund_pairs` 后，3 月 26 日与 3 月 28 日的 120.00 元消费和消费冲正配对忽略并列在注释块中，3 月 20 日的 60.00 元部分退款以及 3 月 22 日与消费同金额的 260.00 元转入均照常留在 Missing；账本里 3 月 25 日那笔在账单里找不到，被列为 Extra；末尾按币种各有一条余额断言（包含被忽略退款对后的结余），日期是账单周期结束后的 4 月 1 日。
+- 3 月 10 日换汇的两行合并为一笔 `@@` 交易。
+- 3 月 20 日 60.00 元的部分退款不参与配对，保留在 Missing。
+- 3 月 22 日的 260.00 元转入与消费同金额，但不是退款，保留在 Missing。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `zabank_203003.pdf` 不是纯文本，这里不展开，可在 [`examples/zabank_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/zabank_debit) 下载。
+`zabank_203003.pdf` 不是纯文本，此处不展示，可从 [`examples/zabank_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/zabank_debit) 下载。
 
 </Tab>
 

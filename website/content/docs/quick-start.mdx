@@ -11,7 +11,7 @@ icon: Rocket
 
 ### 安装
 
-uv 和 pipx 方式需要 Python 3.11 或更高版本，Homebrew 会自带所需的 Python。
+uv 和 pipx 方式需要 Python 3.11 或更高版本；Homebrew 自带所需的 Python。
 
 <Tabs items={['uv', 'pipx', 'Homebrew']}>
 <Tab value="uv">
@@ -46,7 +46,7 @@ brew install bean-sieve
 
 ### 准备配置
 
-把仓库里的 [`bean-sieve.example.yaml`](https://github.com/Xm798/bean-sieve/blob/master/bean-sieve.example.yaml) 复制为当前目录下的 `bean-sieve.yaml`，按需修改。字段写法见[配置总览](./configuration.mdx)。
+将仓库中的 [`bean-sieve.example.yaml`](https://github.com/Xm798/bean-sieve/blob/master/bean-sieve.example.yaml) 复制为当前目录下的 `bean-sieve.yaml` 后修改。字段写法见[配置总览](./configuration.mdx)。
 
 </Step>
 <Step>
@@ -57,35 +57,18 @@ brew install bean-sieve
 bean-sieve reconcile data/statement/*.csv -l books/ -o pending.bean
 ```
 
-`reconcile` 解析账单、比对账本，只把账本里缺失的交易写进 `pending.bean`。
-
-账本里有、账单里没有的分录会列为 Extra。信用卡账单的对账范围是印出的账单周期，账单不印周期时取每张卡第一笔到最后一笔交易的日期。分期行的交易日是最初消费的日子，可能比账单周期早几个月，这类行照样和账本匹配，但对账范围不会因此往前延伸。一期没有交易的账单也按它印出的周期检查，账本里这个账户在这段时间的分录都会列为 Extra。加 `--keep-overlap` 时对账范围只从交易行推出，这类账单不列为 Extra。
-
-同一账户的几份账单日期重叠时（例如同一期的邮件账单和补寄的 PDF，或者账单和网银导出的明细），`reconcile` 每段日期只采用一份，汇总前的 `Statement selection` 会列出采用和丢弃的文件。账单周期按整天算，只有印出精确起止时刻的导出（目前是网商银行）按时刻算。两份在重叠范围内的笔数或金额合计不一致时显示 `Mismatch`。被丢弃的每一行都会在采用的文件里找对应行：金额和币种相同、日期（交易日或入账日）相差不超过一天，两边都有订单号时订单号相同，否则两边都有交易时间时日期和时间相同。找不到对应行的显示为 `Unpaired`，这些交易只有被丢弃的文件列出，可能就此漏记，加 `--verbose` 会逐行列出日期、金额、说明和所在文件的行号。同一天两笔金额相同、又都没有订单号和时间的交易会被当作同一笔，这种情况下漏掉的一笔不会被提示。
+`reconcile` 解析账单、比对账本，只把账本中缺失的交易写入 `pending.bean`。Extra、重叠账单、丢弃行和 `--strict` 见[对账结果](./reconcile.mdx)；加密 PDF 账单见[加密 PDF 的密码](./configuration.mdx#加密-pdf-的密码-pdf_password)。
 
 <Callout title="先看结果再写文件">
   `bean-sieve check data/statement/*.csv -l books/` 只显示对账结果，不生成文件。
 </Callout>
-
-`reconcile` 会在统计汇总里按原因计数展示解析阶段和 `ignore` 规则丢弃的行（例如未知交易类型、解析失败、状态过滤、零金额、被 `ignore` 规则命中）；`parse` 和 `check` 不运行规则，只展示解析阶段的丢弃行。丢弃行统计覆盖整份账单文件，不受 `--date-range` 限制。没有丢弃行时不显示该段；加上 `--verbose` 会逐行列出原始行内容与原因。目前支付宝、微信、京东和农业银行借记卡已接入解析阶段丢弃记录，其他数据源会在汇总中标注未接入，避免把没有该段误解为没有丢弃；重叠账单选择淘汰的文件仍由 `Statement selection` 单独展示，不计入丢弃行。
-
-`reconcile`、`parse` 和 `check` 均支持 `--strict`：只要出现未知交易类型或解析失败类的丢弃行，命令会列出这些行并以非零状态退出，不写 `-o` 输出文件；状态过滤、零金额、类型过滤和 `ignore` 规则命中属于预期过滤，不触发失败。`--strict` 同样检查整份文件，不受 `--date-range` 限制；且仅对已接入丢弃记录的数据源生效，未接入的数据源在 `--strict` 下通过并不代表没有丢弃。
-
-读账单的命令（`reconcile`、`check`、`parse`、`export`、`extract-accounts`）都能打开加密的 PDF 账单，密码按下面的顺序尝试：
-
-- 配置文件里的 `providers.<id>.pdf_password`（`parse` 和 `export` 不读配置文件），见[加密 PDF 的密码](./configuration.mdx#加密-pdf-的密码-pdf_password)。
-- `--pdf-password` 的值，可以重复给出多个。命令行上的密码会留在 shell 历史里，运行期间也能在进程列表中看到。
-- 环境变量 `BEAN_SIEVE_PDF_PASSWORD`，整个值是一个密码（可以含空格），与 `--pdf-password` 同时给出时两者都会尝试。密码不出现在命令行上，也就不在进程列表里；在 shell 里直接写 `export BEAN_SIEVE_PDF_PASSWORD=...` 仍会留在 shell 历史中，可以改用 `read -s BEAN_SIEVE_PDF_PASSWORD && export BEAN_SIEVE_PDF_PASSWORD` 输入，或者干脆用下面的询问。
-- 以上都打不开某份 PDF、且在终端里交互运行时，命令先逐份询问密码再开始解析：提示里给出文件名，输入不回显（终端无法关闭回显时会先打印警告）；输错重问，最多三次；直接回车、Ctrl-C 或输入结束都会放弃，报出与没有密码时相同的错误。输对的密码本次运行里也用于其他文件，同一个密码不会再问。输入或错误输出不是终端（脚本、管道、CI）时不询问，直接报错；加 `--no-input` 也不询问。
-
-密码不会出现在任何输出、日志、报错和生成的文件里，也不会被保存。
 
 </Step>
 <Step>
 
 ### 并入账本
 
-核对 `pending.bean` 无误后，再把其中的分录并入账本。
+核对 `pending.bean` 无误后，将其中的分录并入账本。
 
 </Step>
 </Steps>
@@ -118,9 +101,20 @@ bean-sieve completion bash
 bean-sieve serve
 ```
 
-`serve` 在本机启动一个网页并用浏览器打开：选择账单文件、填写账本路径后点「开始对账」，页面列出缺失、Extra、已匹配、歧义匹配、订单号记在其他账户与丢弃行，有账单因日期重叠被丢弃时还会列出重叠账单的取舍、Mismatch 和未配对的行，计数与 `reconcile` 的汇总一致，`pending.bean` 可以预览、复制或下载。
+`serve` 在本机启动网页界面并用浏览器打开。选择账单文件、填写账本路径后点击「开始对账」，页面显示：
 
-服务只监听 `127.0.0.1`，账单在本机的临时目录里处理，对账结束即删除，不会上传到任何地方。配置文件的查找方式与其他命令相同，也可以用 `-c` 指定；账本路径默认取配置里的 `defaults.ledger`，`-l` 可以另外指定，页面上也能直接修改。默认端口是 8765，用 `--port` 更换（`--port 0` 自动选一个空闲端口）；加 `--no-browser` 只启动服务、不打开浏览器。
+- 缺失、Extra、已匹配、歧义匹配、订单号记在其他账户与丢弃行，计数与 `reconcile` 的汇总一致；
+- 有账单因日期重叠被丢弃时，重叠账单的取舍、`Mismatch` 和未配对的行；
+- `pending.bean`，可预览、复制或下载。
+
+服务只监听 `127.0.0.1`。账单在本机的临时目录中处理，对账结束即删除，不上传到任何地方。
+
+| 选项 | 作用 |
+| :--- | :--- |
+| `-c` | 指定配置文件；不指定时与其他命令的查找方式相同 |
+| `-l` | 指定账本路径；默认取配置中的 `defaults.ledger`，也可在页面上修改 |
+| `--port` | 更换端口，默认 8765；`--port 0` 自动选择空闲端口 |
+| `--no-browser` | 只启动服务，不打开浏览器 |
 
 ## Python API
 

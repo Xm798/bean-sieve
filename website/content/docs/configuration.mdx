@@ -6,7 +6,7 @@ icon: FileCog
 
 ## 配置文件位置
 
-Bean-Sieve 按以下顺序查找配置文件，用第一个找到的：
+按以下顺序查找配置文件，使用第一个存在的文件：
 
 1. 命令行 `-c/--config` 指定的路径
 2. 当前目录 `./bean-sieve.yaml`
@@ -14,7 +14,7 @@ Bean-Sieve 按以下顺序查找配置文件，用第一个找到的：
    - Linux/macOS：`$XDG_CONFIG_HOME/bean-sieve/config.yaml` 或 `~/.config/bean-sieve/config.yaml`
    - Windows：`%APPDATA%\bean-sieve\config.yaml`
 
-把仓库里的 [`bean-sieve.example.yaml`](https://github.com/Xm798/bean-sieve/blob/master/bean-sieve.example.yaml) 复制为 `bean-sieve.yaml`（当前目录）或 `config.yaml`（系统配置目录），再按需修改。完整字段定义见 [`bean-sieve.schema.json`](https://github.com/Xm798/bean-sieve/blob/master/bean-sieve.schema.json)。
+将仓库中的 [`bean-sieve.example.yaml`](https://github.com/Xm798/bean-sieve/blob/master/bean-sieve.example.yaml) 复制为 `bean-sieve.yaml`（当前目录）或 `config.yaml`（系统配置目录）后修改。完整字段定义见 [`bean-sieve.schema.json`](https://github.com/Xm798/bean-sieve/blob/master/bean-sieve.schema.json)。
 
 ## 示例
 
@@ -78,15 +78,18 @@ rules:
     ignore: true
 ```
 
-规则里的 `description`、`payee` 是匹配条件（正则）；`target_payee` 是写进输出的交易对方。
+规则中的 `description`、`payee` 是匹配条件（正则）；`target_payee` 是写入输出的交易对方。
 
-`metadata` 按字段名写正则，所有字段都命中才算匹配，不区分大小写；交易没有这个字段时不匹配。字段名就是各数据源页面「解析出的元数据字段」里列的那些。值要写成带引号的字符串，账号这类纯数字不加引号会被当成数字，配置加载时报错。
+`metadata` 按字段名给出正则，不区分大小写。所有字段都命中才算匹配；交易缺少某个字段时不匹配。可用的字段名见各数据源页面的「解析出的元数据字段」。值须写成带引号的字符串：账号等纯数字不加引号时被读作数字，配置加载时报错。
 
-有些账单会把手续费单独列出，比如微信零钱提现的服务费。这类交易会多出一条手续费 posting，记到 `providers.<id>.fee_account`；provider 没配时用 `defaults.fee_account`，默认是 `Expenses:FIXME`。
+账单单列手续费或交易自带返利时，交易多出一条 posting：
 
-交易自带的返利（比如微信的立减优惠）另记一条返利 posting，账户取支付方式对应 `account_mappings` 条目的 `rebate_account`；没写的话用 `defaults.rebate_account`，默认是 `Income:Rebate:FIXME`。
+| posting | 来源 | 记账账户（按优先级） |
+| :--- | :--- | :--- |
+| 手续费 | 账单单列的手续费，如微信零钱提现的服务费 | `providers.<id>.fee_account`；未配置时为 `defaults.fee_account`，默认 `Expenses:FIXME` |
+| 返利 | 交易自带的返利，如微信的立减优惠 | 支付方式对应的 `account_mappings` 条目的 `rebate_account`；未配置时为 `defaults.rebate_account`，默认 `Income:Rebate:FIXME` |
 
-换汇交易带手续费时，卖出的币种按全额出账，手续费按卖出币种记，扣掉手续费后的金额才换成目标币种，`@@` 价格标在买入的那条 posting 上。比如 100.00 HKD 扣 1.35 HKD 手续费后换得 12.00 USD：
+换汇交易带手续费时，卖出币种按全额出账，手续费以卖出币种记账，扣除手续费后的金额换成目标币种，`@@` 价格标在买入的 posting 上。例如 100.00 HKD 扣除 1.35 HKD 手续费后换得 12.00 USD：
 
 ```beancount
 2030-01-02 ! "Currency Exchange (HKD→USD)"
@@ -97,7 +100,7 @@ rules:
 
 ## 按卡号筛选 (card_filter)
 
-一份账单里有多张卡时，可以用 `providers.<id>.card_filter` 只对账其中一部分卡。被过滤掉的行在解析之后、匹配之前丢弃：不产生 Missing/pending，也不参与 Extra 判定和账户约束。
+一份账单含多张卡时，`providers.<id>.card_filter` 限定只对账其中部分卡。被过滤的行在解析之后、匹配之前丢弃，不产生 Missing 和待录入分录，也不参与 Extra 判定和账户约束。
 
 ```yaml title="bean-sieve.yaml" config-partial
 providers:
@@ -109,14 +112,14 @@ providers:
       # exclude: ["5678"]  # 或排除 5678（两者同时配置时 exclude 优先）
 ```
 
-- `include` 是白名单，`card_last4` 不在列表中的行（包括没有卡号的行）会被丢弃。
-- `exclude` 是黑名单，没有卡号的行保留。
-- 在 `accounts` 里为被过滤卡单独映射的账本账户也会从 `Extra` 统计范围中排除；若被过滤卡与保留卡映射到同一个账本账户，该共享账户仍参与 `Extra` 检查。
-- 过滤只影响对账流程，账单核对报告（如农业银行信用卡的账单核对）仍按整份账单计算。账单所属的卡被过滤时，不输出这份账单的核对报告和刷卡金抵扣分录；账单所属的卡保留时，余额核对用的账单余额包含被过滤副卡的消费，副卡记在别的账户时会显示差额。
+- `include`：白名单。`card_last4` 不在列表中的行（包括没有卡号的行）丢弃。
+- `exclude`：黑名单。没有卡号的行保留。
+- 被过滤的卡在 `accounts` 中单独映射的账户，不纳入 `Extra` 检查；被过滤的卡与保留的卡映射到同一账户时，该账户仍纳入检查。
+- 过滤只影响对账流程，账单核对报告（如农业银行信用卡的账单核对）仍按整份账单计算。账单所属的卡被过滤时，不输出该账单的核对报告和刷卡金抵扣分录。账单所属的卡保留时，余额核对使用的账单余额包含被过滤副卡的消费；副卡记在其他账户时显示差额。
 
 ## 加密 PDF 的密码 (pdf_password)
 
-有的银行把 PDF 账单加了打开密码。把密码写在对应数据源的 `providers.<id>.pdf_password` 下，Bean-Sieve 就能打开它：
+读取账单的命令（`reconcile`、`check`、`parse`、`export`、`extract-accounts`）和网页界面（`serve`）都能打开加密的 PDF 账单。在对应数据源的 `providers.<id>.pdf_password` 下配置密码：
 
 ```yaml title="bean-sieve.yaml" config-partial
 providers:
@@ -124,16 +127,23 @@ providers:
     pdf_password: "your-password"
 ```
 
-- 识别数据源要先读 PDF 第一页，这时还不知道文件属于哪个数据源，所以每份加密 PDF 都会依次试一遍配置里所有的 `pdf_password`，第一个能打开的就用它。没加密的 PDF 不受影响。
-- 没有哪个密码能打开时，报错给出文件名，并提示在配置里写 `providers.<id>.pdf_password`，或在命令行用 `--pdf-password` / `BEAN_SIEVE_PDF_PASSWORD` 给出密码；报错和日志里不会出现任何密码。
-- `reconcile`、`check`、`extract-accounts` 和 `serve`（网页界面）读取配置里的密码；`parse` 和 `export` 不读配置文件。
-- 不想把密码存进配置时，命令行可以用 `--pdf-password` 或环境变量 `BEAN_SIEVE_PDF_PASSWORD` 给出密码，在终端里运行时也会逐份询问打不开的 PDF 的密码；这几种方式在配置里的密码之后尝试，见[对账命令的说明](./quick-start.mdx#对账)。网页界面只用配置里的密码，不会询问。
-- 密码要加引号写成字符串：不加引号时 YAML 会把纯数字的密码读成数字（`001234` 变成 `1234`），这样的配置会被拒绝。
-- 写了密码，配置文件就含有机密：注意文件权限，不要把它放进版本控制（例如加进 `.gitignore`），也不要提交到公开仓库。
+密码按以下顺序尝试：
+
+1. 配置中的 `providers.<id>.pdf_password`。`parse` 和 `export` 不读配置文件。
+2. `--pdf-password` 的值，可重复给出多个。命令行上的密码会留在 shell 历史中，运行期间也会出现在进程列表中。
+3. 环境变量 `BEAN_SIEVE_PDF_PASSWORD`，整个值为一个密码（可含空格），与 `--pdf-password` 同时给出时两者都尝试。该密码不出现在命令行和进程列表中；但在 shell 中直接执行 `export BEAN_SIEVE_PDF_PASSWORD=...` 仍会留在 shell 历史中，可改用 `read -s BEAN_SIEVE_PDF_PASSWORD && export BEAN_SIEVE_PDF_PASSWORD` 输入。
+4. 交互询问：以上都无法打开某份 PDF、且命令在终端中交互运行时，命令在解析前逐份询问密码。提示中给出文件名，输入不回显（终端无法关闭回显时先打印警告）；输错重新询问，最多三次；直接回车、Ctrl-C 或输入结束即放弃，报出与没有密码时相同的错误。输入正确的密码在本次运行中也用于其他文件，同一个密码不重复询问。标准输入或标准错误不是终端（脚本、管道、CI）时，或加了 `--no-input` 时，不询问，直接报错。
+
+- 网页界面只使用配置中的密码，不询问。
+- 识别数据源时尚未确定文件所属的数据源，因此每份加密 PDF 依次尝试配置中所有的 `pdf_password`，使用第一个能打开文件的密码。未加密的 PDF 不受影响。
+- 所有密码都无法打开时，报错给出文件名，并提示配置 `providers.<id>.pdf_password` 或使用 `--pdf-password` / `BEAN_SIEVE_PDF_PASSWORD`。
+- 密码不出现在任何输出、日志、报错和生成的文件中，也不被保存。
+- 密码须加引号写成字符串：不加引号时，YAML 将纯数字密码读作数字（`001234` 变成 `1234`），此类配置被拒绝。
+- 配置文件写入密码后即含有机密：注意文件权限，不要纳入版本控制（例如加入 `.gitignore`），也不要提交到公开仓库。
 
 ## 忽略全额退款对 (ignore_refund_pairs)
 
-不在账本里记录净额为零的消费和全额退款时，可以开启 `ignore_refund_pairs`（默认关闭）。开启后，同一数据源、同一目标账户（含卡号与币种）中，若消费与其全额退款都在本次对账内且都是 **Missing**，两条都不生成分录，也不进入规则输出；CLI 会打印忽略的对数，输出文件在注释块中逐对列出日期、金额与交易对方。
+`ignore_refund_pairs`（默认关闭）用于不在账本中记录净额为零的消费与全额退款。开启后，同一数据源、同一目标账户（含卡号与币种）中，消费与其全额退款都在本次对账内且都为 Missing 时，两条都不生成分录，也不进入规则输出。CLI 打印忽略的对数，输出文件在注释块中逐对列出日期、金额与交易对方。
 
 ```yaml title="bean-sieve.yaml" config-partial
 defaults:
@@ -144,8 +154,9 @@ providers:
     ignore_refund_pairs: false  # 单独关闭某个数据源
 ```
 
-- 仅当消费与退款方向相反、入账金额绝对值相等且消费日期不晚于退款日期时才配对；有精确订单关联的数据源（如支付宝）优先按关联单号配对，其余支持的数据源按同账户最近的前一笔消费兜底配对（同一天有多笔时优先取账单顺序在退款之前的消费），每行最多配对一次。兜底配对时若一笔退款有不止一个符合条件的候选消费，仍按上述顺序配对，并记录一条警告列出退款与被选中消费的日期、金额、交易对方与摘要，便于核对。
-- 账本里已经记了一侧时，那一侧照常匹配、另一侧保留在 Missing，不会产生 Extra。
-- 以下情况不配对，照常保留在 Missing：部分退款、外币消费与退款因汇率变动导致入账金额不同、消费不在本次对账的账单中，以及跨数据源（例如银行卡经支付宝消费、在支付宝侧退款）。
-- 被忽略的行仍参与余额断言（`balance: true`）生成。
-- 尚不支持退款识别的数据源不会配对；仅当在 `providers.<id>` 下显式开启时每次运行警告一次，只在 `defaults` 下全局开启时静默。京东已在解析时将全额退款轧差，开启后不产生警告。
+- 配对条件：方向相反，入账金额绝对值相等，消费日期不晚于退款日期。每行最多配对一次。
+- 有精确订单关联的数据源（如支付宝）优先按关联单号配对。其余支持的数据源按同账户最近的前一笔消费兜底配对，同一天有多笔时优先取账单顺序在退款之前的消费。兜底配对中一笔退款有多个符合条件的候选消费时，仍按上述顺序配对，并记录一条警告，列出退款与所选消费的日期、金额、交易对方与摘要。
+- 账本中已记录其中一侧时，该侧照常匹配，另一侧保留在 Missing，不产生 Extra。
+- 以下情况不配对，保留在 Missing：部分退款；外币消费与退款因汇率变动导致入账金额不同；消费不在本次对账的账单中；跨数据源（例如银行卡经支付宝消费、在支付宝侧退款）。
+- 被忽略的行仍参与余额断言（`balance: true`）的生成。
+- 不支持退款识别的数据源不配对。仅在 `providers.<id>` 下显式开启时，每次运行警告一次；只在 `defaults` 下全局开启时不警告。京东在解析时已将全额退款轧差，开启后不产生警告。

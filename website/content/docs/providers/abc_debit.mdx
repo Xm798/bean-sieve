@@ -5,23 +5,24 @@ description: 解析农业银行借记卡网银导出的交易明细，与账本�
 
 ## 账单下载方式
 
-登录[农业银行个人网上银行](https://perbank.abchina.com/EbankSite/ebank/startup)。网银需要安装安全控件：macOS 上装好后用 Safari，Windows 上装好网银助手后用 Edge 或 Chrome。
+登录[农业银行个人网上银行](https://perbank.abchina.com/EbankSite/ebank/startup)。网银须安装安全控件：macOS 上使用 Safari，Windows 上安装网银助手后使用 Edge 或 Chrome。
 
-1. 点击「账户 → 本行账户」，在要查询的卡的条目里点击「明细」。
+1. 点击「账户 → 本行账户」，在要查询的卡上点击「明细」。
 2. 选择时间范围，点击「查询」。
-3. 滚动到页面下方，点击「下载」，得到 Excel 文件。
+3. 点击页面下方的「下载」，得到 Excel 文件。
 
-导出的文件名形如 `detail20300331.xlsx`。改过名的文件也能识别，见下一节。
+导出的文件名形如 `detail20300331.xlsx`，改名后按内容识别。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="abc_debit" />
 
-文件名不匹配时，Bean-Sieve 会读表格前 10 行，同时找到「账户明细查询」「本次余额」「交易用途」就认作农业银行借记卡账单。
+文件名不匹配时，表格前 10 行同时含「账户明细查询」「本次余额」「交易用途」的文件识别为农业银行借记卡账单。扩展名为 `.xls` 的 XLSX 文件同样可读。
 
-文件内容是 XLSX，扩展名有时是 `.xls`，两种都能读。第 1 行必须是「账户明细查询」标题，否则整份文件被跳过；第 2 行是账户信息，卡号后四位从其中打码的卡号（如 `6228****1234`）里取；第 3 行是表头，其后是交易。
-
-「交易金额」带正负号，负数是支出。描述由「交易用途」和「交易摘要」拼成，交易对方取「对方户名」。
+- 第 1 行须是「账户明细查询」标题，否则跳过整个文件。
+- 卡号后四位取第 2 行账户信息中打码的卡号（如 `6228****1234`）。
+- 「交易金额」带正负号，负数是支出。
+- 描述由「交易用途」和「交易摘要」拼成，交易对方取「对方户名」。
 
 ## 配置示例
 
@@ -39,9 +40,9 @@ rules:
     contra_account: Income:Bank:Interest
 ```
 
-`accounts` 的键是卡号后四位。网银每次导出一张卡的明细，有几张卡就列几项；对账时只把这份文件那张卡对应的账户纳入 Extra 检查。
+`accounts` 的键是卡号后四位。每次导出只含一张卡的明细，有几张卡就列几项；Extra 只检查该文件那张卡对应的账户。
 
-在 `providers.abc_debit` 下加 `balance: true`，输出末尾会追加一条余额断言，金额取这张卡最后一笔交易后的「本次余额」，日期是该笔交易的次日。
+在 `providers.abc_debit` 下加 `balance: true` 时生成余额断言，金额取「本次余额」列，规则见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
@@ -55,28 +56,26 @@ rules:
 | `channel` | 交易渠道 | |
 | `tx_type` | 交易类型 | |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.abc_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
 - 金额一律按人民币处理。
-- 对账范围是这张卡第一笔到最后一笔交易的日期，第 2 行里的查询起止日期不读取。账本里晚于最后一笔交易的分录不会列为 Extra。
+- 对账范围是这张卡第一笔到最后一笔交易的日期，不读取第 2 行的查询起止日期；账本中晚于最后一笔交易的分录不列为 Extra。
 
 ## 输出样例
 
-仓库的 [`examples/abc_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/abc_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/abc_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/abc_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile detail20300331.xlsx -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 3 月 25 日晚餐被匹配，不再输出；3 月 8 日那笔没有规则命中，对方账户是 `Expenses:FIXME`，标记为 `!`；账本里 3 月 15 日那笔在账单里找不到，被列为 Extra。
-
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `detail20300331.xlsx` 不是纯文本，这里不展开，可在 [`examples/abc_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/abc_debit) 下载。
+`detail20300331.xlsx` 不是纯文本，此处不展示，可从 [`examples/abc_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/abc_debit) 下载。
 
 </Tab>
 

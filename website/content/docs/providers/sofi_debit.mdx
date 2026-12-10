@@ -5,27 +5,33 @@ description: 解析 SoFi（美国）Checking 和 Savings 账户的月度对账�
 
 ## 账单下载方式
 
-登录 SoFi 网页版或 App，在银行账户的对账单（Statements）列表里下载某个月的 PDF 对账单。一份文件同时包含 Checking 和 Savings 两个账户。
+登录 SoFi 网页版或 App，在银行账户的账单（Statements）列表中下载某个月的 PDF 账单。一份文件同时包含 Checking 和 Savings 两个账户。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="sofi_debit" />
 
-文件名可以随意取，Bean-Sieve 只看内容：PDF 第一页同时出现页脚「SoFi Checking and Savings accounts are offered through SoFi Bank」、页眉「Monthly Statement Period」和「Transaction Details」才识别为 SoFi 对账单。文件名里的「sofi」不作为依据，SoFi 的投资、贷款、信用卡等其他 PDF 都不会被认成这家。
+PDF 第一页同时含页脚「SoFi Checking and Savings accounts are offered through SoFi Bank」、页眉「Monthly Statement Period」和「Transaction Details」时，识别为 SoFi 账单。文件名中的「sofi」不作为依据，SoFi 的投资、贷款、信用卡等其他 PDF 不会识别为此数据源。
 
-一份 PDF 是两个账户的对账单拼在一起，先 Checking 后 Savings。每个账户各有一套页眉、汇总、明细表和页码：
+一份 PDF 依次是 Checking 和 Savings 两个账户的账单，各有页眉、汇总和明细表。
 
-- 第一页：页眉印账号（Account Number）和对账期（Monthly Statement Period，如 `Mar 1, 2030 - Mar 31, 2030`）；账户标题 `Checking Account - 1111` 下面是汇总，有 Current Balance、Monthly Interest Paid、Beginning Balance 等；再往下是明细表，列为 DATE、TYPE、DESCRIPTION、AMOUNT、BALANCE，表格在 Contact Information 框之前结束。
-- 明细在第一页放不下时，后续页以同一个账户标题开头接着列，不重复表头。
-- 最后一页是 Important Information 法律条款页，不含交易。
+- 卡号后四位取账户标题（如 `Checking Account - 1111`）中的四位数字，与账号后四位一致。
+- 每笔交易占两行：日期、类型、描述、金额和余额一行，`Transaction ID: <编号>` 一行。
+- 金额带 `$`，前面有 `-` 的是转出，没有的是转入；所有金额按美元（`USD`）处理。
+- 明细按时间倒序排列（同一天内也是新的在前），输出时按入账先后。
 
-卡号后四位取账户标题里的四位数字，和账号末四位一致。每笔交易占两行：第一行是日期、类型、描述、金额和余额，第二行是 `Transaction ID: <编号>`。金额带 `$`，前面有 `-` 的是转出，没有的是转入；所有金额按美元（`USD`）处理。
+BALANCE 是每行之后的余额。从 Beginning Balance 起逐行累加金额，每行须等于该行的余额，最后一行须等于 Current Balance；没有交易的账户两个余额须相等。不一致说明漏读或误读了一行，整份文件报错。利息行（类型 `Interest Earned`）的合计与 Monthly Interest Paid 不一致时只记警告，因为汇总可能包含以往期间的调整。
 
-明细表按时间倒序排列，同一天内也是新的在前；解析时把每个账户的行反过来，按入账先后输出。BALANCE 是每一行之后的余额：从 Beginning Balance 起逐行累加金额，每一行都要等于该行的余额，最后一行要等于 Current Balance；没有交易的账户，两个余额必须相等。对不上时说明漏读或误读了一行，整份文件报错。利息行（类型 `Interest Earned`）的合计与 Monthly Interest Paid 不一致时只记警告，因为汇总可能包含以往期间的调整。
+以下情况报错并指出文件：
 
-两个账户印的对账期必须相同，每笔交易的日期都要落在对账期内。版面之外的内容，例如描述折成两行、交易行下面缺少 Transaction ID 行、账户标题既不是 Checking 也不是 Savings、同一账户出现两次，都会让解析报错并指出文件，不做猜测。
+- 两个账户印的对账期不同。
+- 交易日期不在对账期内。
+- 描述折成两行。
+- 交易行下缺少 Transaction ID 行。
+- 账户标题既不是 Checking 也不是 Savings。
+- 同一账户出现两次。
 
-对账期就是每个账户的对账范围，按账户分别计算：账本里落在对账期内、账单里却没有的分录列为 Extra。没有交易的账户也照常覆盖自己的对账期。同一账户对账期有重叠的几份对账单一起传入时，只采纳命令行上靠前的一份，其余各份这个账户的交易不用；终端输出的 Statement selection 会列出采纳和丢弃的文件。
+对账期（Monthly Statement Period）是每个账户各自的对账范围；没有交易的账户同样覆盖自己的对账期。同一账户对账期重叠的几份账单一起传入时，只采纳命令行中靠前的一份，其余各份该账户的交易丢弃，见[重叠账单](../reconcile.mdx#重叠账单)。
 
 ## 配置示例
 
@@ -47,11 +53,11 @@ rules:
     contra_account: Income:Salary
 ```
 
-`accounts` 的键是账户标题里的四位数字，Checking 和 Savings 各列一项。没有列出的账户不纳入 Extra 检查，它的待录入分录记到 `Assets:FIXME`。
+`accounts` 的键是账户标题中的四位数字，Checking 和 Savings 各列一项。没有列出的账户不检查 Extra，其待录入分录记到 `Assets:FIXME`。
 
-加 `balance: true` 会为每个账户在输出末尾追加一条余额断言，金额取最后一笔交易后的余额，日期是对账期最后一天的次日。
+`balance: true` 时为每个账户生成一条余额断言，见[余额断言](../balance.mdx)。
 
-每笔交易的 `order_id` 是「账户后四位:Transaction ID」，例如 `1111:309-1`。账本分录的 `order_id` 元数据与之相同时直接配对；两个账户的利息行编号可能相同，加上账户后四位才不会混淆。
+每笔交易的 `order_id` 是「账户后四位:Transaction ID」，例如 `1111:309-1`。账本分录的 `order_id` 元数据与之相同时直接配对；两个账户的利息行编号可能相同，加上账户后四位以区分。
 
 ## 解析出的元数据字段
 
@@ -59,33 +65,33 @@ rules:
 | :--- | :--- | :--- |
 | `transaction_type` | TYPE | 如 `Debit Card`、`Direct Deposit`、`Interest Earned` |
 | `transaction_id` | Transaction ID 行 | 账单上印的编号，如 `309-1` |
-| `balance` | BALANCE | 该笔交易后的余额，不含 `$` 和千分位逗号 |
+| `balance` | BALANCE | 该笔交易后的余额，不含 `$` 和千位分隔符 |
 
-默认全部输出。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.sofi_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- Checking 和 Savings 之间的互转在两个账户里各列一行，两行都会保留。账本里已经记了这笔转账（一条分录同时有两个账户的 posting）时，两行各自匹配自己账户的 posting；账本里没有时会生成两条待录入分录，一条来自转出方，一条来自转入方，需要手动删掉其中一条。
-- 只支持见过的版面：一份文件含 Checking、Savings 账户，每笔交易的描述只占一行。只含一个账户的文件按同样规则解析；Vaults、联名账户、透支、退款、手续费等情况尚未见过，遇到版面不符时报错。
-- 对账单每行只印一个日期，用作交易日期；借记卡消费的这个日期是刷卡日还是入账日，账单上没有说明。
-- Transaction ID 重新下载同一期对账单时是否保持不变，尚未验证。
-- 交易从 PDF 的文字层读取，扫描件或图片转成的 PDF 读不出交易。
+- Checking 和 Savings 之间的互转在两个账户中各列一行，两行都保留。账本已记录这笔转账（一条分录同时有两个账户的 posting）时，两行各自匹配本账户的 posting；账本没有时生成两条待录入分录（转出方、转入方各一条），须手动删除其中一条。
+- 只支持见过的版面：一份文件含 Checking、Savings 账户，每笔交易的描述只占一行。只含一个账户的文件按同样规则解析；Vaults、联名账户、透支、退款、手续费等情况尚未见过，版面不符时报错。
+- 账单每行只印一个日期，用作交易日期；借记卡消费的这个日期是刷卡日还是入账日，账单未说明。
+- 重新下载同一期账单时 Transaction ID 是否保持不变，尚未验证。
+- 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
 
-仓库的 [`examples/sofi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/sofi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile sofi_203003.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-Checking 账户的明细跨了两页，第二页只有 3 月 2 日的工资一行。账本里已有的工资、3 月 5 日的 MERCHANT B 被匹配；3 月 9 日和 3 月 17 日的两笔互转在账本里各记了一条分录，两个账户的行各自匹配其中一个 posting，都不再输出。账单里有、账本里没有的水电费、奖励、STORE-E 消费和两个账户的利息输出为待录入分录；3 月 26 日的 store-f 在 Checking 的对账期内、账单里没有，被列为 Extra。输出末尾为两个账户各追加一条 4 月 1 日的余额断言。
+3 月 9 日和 3 月 17 日的两笔互转在账本中各记为一条分录，两个账户的行各自匹配其中一条 posting，均不输出。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `sofi_203003.pdf` 不是纯文本，这里不展开，可在 [`examples/sofi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_debit) 下载。
+`sofi_203003.pdf` 不是纯文本，此处不展示，可从 [`examples/sofi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_debit) 下载。
 
 </Tab>
 

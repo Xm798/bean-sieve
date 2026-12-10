@@ -4,13 +4,13 @@ description: Bean-Sieve 能解析的账单来源，以及自动识别与手动�
 icon: List
 ---
 
-每种账单由一个数据源（`provider`）解析。`bean-sieve reconcile` 等命令默认按扩展名、文件名和文件内容自动识别数据源，识别不出时会报错，这时用 `-p` 指定：
+每种账单由一个数据源（`provider`）解析。`bean-sieve reconcile` 等命令默认按扩展名、文件名和文件内容自动识别数据源；识别不出时报错，此时用 `-p` 指定：
 
 ```bash
 bean-sieve reconcile statement.csv -p alipay -l books/
 ```
 
-每个数据源页面列出它的识别规则、配置写法、元数据字段和一组可运行的示例。
+每个数据源页面列出识别规则、配置写法、元数据字段和一组可运行的示例。
 
 ## 支付平台
 
@@ -20,7 +20,7 @@ bean-sieve reconcile statement.csv -p alipay -l books/
 
 <ProviderList category="credit" />
 
-银行按户或按卡出信用卡账单，这决定了账本里怎么建账户：
+银行按户或按卡出具信用卡账单，账本中的账户设置随之不同：
 
 | 管理方式 | 银行 | 账户设置 |
 | :--- | :--- | :--- |

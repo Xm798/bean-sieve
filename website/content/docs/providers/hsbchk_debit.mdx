@@ -5,8 +5,8 @@ description: 解析汇丰香港储蓄账户导出的 CSV 交易明细和综合�
 
 ## 账单下载方式
 
-- **CSV 交易明细**：登录 [HSBC HK Online Banking](https://www.hsbc.com.hk/)，在储蓄账户的交易记录页点「Download」，格式选 CSV。导出的文件名是 `TransactionHistory.csv`。
-- **综合月结单 PDF**：在网上银行或手机银行的电子结单（e-Statement）页面选择月份，下载综合账户月结单 PDF。一份文件同时包含港元储蓄和外币储蓄的交易。
+- CSV 交易明细：登录 [HSBC HK Online Banking](https://www.hsbc.com.hk/)，在储蓄账户的交易记录页点击「Download」，格式选择 CSV，得到 `TransactionHistory.csv`。
+- 综合月结单 PDF：在网上银行或手机银行的电子结单（e-Statement）页面选择月份，下载综合账户月结单 PDF。一份文件包含港元储蓄和外币储蓄的交易。
 
 ## 支持的文件格式与识别方式
 
@@ -14,40 +14,32 @@ description: 解析汇丰香港储蓄账户导出的 CSV 交易明细和综合�
 
 ### CSV
 
-汇丰香港信用卡（`hsbchk_credit`）导出的文件同名，Bean-Sieve 按表头区分：储蓄账户的表头以 `Date,Description,Billing amount,Billing currency,Balance` 开头，信用卡的以 `Transaction date,Post date` 开头。
+储蓄账户与汇丰香港信用卡（`hsbchk_credit`）导出的 CSV 同名，按表头区分：以 `Date,Description,Billing amount,Billing currency,Balance` 开头的识别为储蓄账户，以 `Transaction date,Post date` 开头的由 `hsbchk_credit` 解析。
 
-文件有 6 列：`Date`、`Description`、`Billing amount`、`Billing currency`、`Balance`、`Balance currency`。日期格式是 `日/月/年`。`Billing amount` 正数是入账、负数是支出，币种取 `Billing currency`，为空时按港币处理。
-
-描述是 `Description` 原文。描述以 `HC` 加一串数字或 `NET-` 加一串数字这类参考编号开头时，编号记为 `order_id`。
+- `Billing amount` 正数为入账，负数为支出；币种取 `Billing currency`，为空时为 `HKD`。
+- 描述为 `Description` 原文。描述以 `HC` 或 `NET-` 加一串数字的参考编号开头时，编号记为 `order_id`。
 
 ### 综合月结单 PDF
 
-文件名可以随意取，Bean-Sieve 只看内容：PDF 第一页同时出现 `Financial Overview`、`Portfolio Summary` 和 `The Hongkong and Shanghai Banking Corporation Limited` 才识别为综合月结单。汇丰香港的信用卡月结单（由 `hsbchk_credit` 解析）和证券月结单没有前两个标题，不会被认成这一家。
+第一页同时含 `Financial Overview`、`Portfolio Summary` 和 `The Hongkong and Shanghai Banking Corporation Limited` 的 PDF 识别为综合月结单，文件名不影响识别。汇丰香港的信用卡月结单（由 `hsbchk_credit` 解析）和证券月结单不会识别为本数据源。
 
-第一页的财务日志、财务概览和资产图表不解析。用到的部分：
+- 交易取自 `Account Transaction History` 中的 `HKD Savings`（币种为 `HKD`）和 `Foreign Currency Savings`（币种取 `CCY` 列）。
+- 每个币种开头的 `B/F BALANCE` 行（上一期月结单日期的结余）不输出。
+- 存入记为收入，提取记为支出。
+- 一笔交易可以占一到几行，各行描述以空格连接，连续空格合为一个，如 `DEPOSIT HC00000000000001 29DEC`。描述照印出的内容保留，不做打码。
+- 日期不印年份，按月结单日期向前推算，跨年的月结单也能归到上一年。
 
-- **Portfolio Summary**：只读「Deposits」一组，取每个储蓄产品、每个币种印的结余（Balance 列），用来核对交易历史；投资和信用卡两组跳过。
-- **Account Transaction History**：交易从这里开始，到 `Total Relationship Balance` 为止，后面的通知不解析。只认两类产品：`HKD Savings` 是一张港元表；`Foreign Currency Savings` 是一张表，第一列 `CCY` 印币种，每个币种的第一行带币种代码。第一页底部的汇率框（`Exchange Rate`）跳过。
+账单周期从 `B/F BALANCE` 日期的次日至月结单日期（每页右上角的日期）。账户的第一期月结单没有 `B/F BALANCE`，周期从文件中最早的一笔交易开始，余额从 0 起算。交易按日期排序输出，同一天内保持月结单上的顺序。
 
-交易表的列为日期、`Transaction Details`、`Deposit`、`Withdrawal`、`Balance`：
+以下情况报错并指出文件：
 
-- 一笔交易可以占一到几行。描述在上，最后一行印金额（这一行通常也有文字），Bean-Sieve 把各行描述用空格接起来，连续空格合成一个，例如 `DEPOSIT HC00000000000001 29DEC`。描述照印出的内容保留，不做打码。
-- 日期写成 `D Mon`，不印年份，只印在当天的第一行，同一天后面的交易沿用它；年份按月结单日期往前推，跨年的月结单也能正确归到上一年。
-- 余额只印在每天的最后一笔交易上，Bean-Sieve 每到一个印出的余额就核对一次。
-- 金额右对齐，按金额右边缘落在哪一列判断是存入、提取还是余额。存入记为收入，提取记为支出。
-- 每个币种以 `B/F BALANCE` 行开头（上一期月结单日期的结余），这一行不作为交易输出。表里没有期末结余行，每个币种最后的余额要等于 Portfolio Summary 里印的结余。
-
-账单周期取 `B/F BALANCE` 日期的次日到月结单日期（每页右上角的日期）。账户的第一期月结单没有 `B/F BALANCE`，周期从文件里最早的一笔交易开始，余额从 0 算起。交易按日期排序输出，同一天内保持月结单上的顺序。
-
-每个币种从 B/F 结余起逐行加减金额，核对每个印出的余额和 Portfolio Summary 的结余；对不上说明漏读或误读了一行，整份文件报错。以下情况同样报错并指出文件，不做猜测：
-
+- 从 B/F 结余逐行累加的余额与某个印出的余额不一致，或每个币种最后的余额不等于 `Portfolio Summary` 的 Deposits 组中印出的结余；
 - 某页没有月结单日期或页脚，或各页的日期不一致；
-- 缺少 Portfolio Summary、交易历史，或交易历史没有以 `Total Relationship Balance` 结束；
-- 客户等级不是 HSBC Premier，出现 `HKD Savings` 和 `Foreign Currency Savings` 以外的产品（如往来账户、定期存款），或 Deposits 组里出现其他产品；
-- 同一产品或同一币种印了两次，或一个币种的表被分页截断（目前见过的月结单里从未出现）；
-- 余额没有印在当天最后一笔上，或印在了其他交易上；
-- 结余带 `DR`（透支），金额为 0.00，或任何认不出的行或单元格；
-- Portfolio Summary 列出的币种和交易历史里的不一致。
+- 缺少 `Portfolio Summary` 或交易历史，或交易历史不以 `Total Relationship Balance` 结束；
+- `Portfolio Summary` 的 Deposits 组中出现其他产品，或列出的币种与交易历史中的不一致；
+- 同一产品或同一币种印了两次；
+- 余额没有印在当天最后一笔交易上，或印在了其他交易上；
+- 金额为 0.00，或任何认不出的行或单元格。
 
 ## 配置示例
 
@@ -67,13 +59,15 @@ rules:
     contra_account: Income:Bank:Interest
 ```
 
-`accounts` 的键是币种代码：PDF 的每笔交易以所在币种作为 `card_last4`，按它找账户。港元储蓄用 `HKD`，外币储蓄每个币种一项；几个币种也可以指向同一个多币种账户。
+`accounts` 的键是币种代码：PDF 的每笔交易以所在币种作为 `card_last4`，按它查找账户。港元储蓄为 `HKD`，外币储蓄每个币种一项；多个币种可以指向同一个多币种账户。
 
-CSV 里没有账号，所有行都记到 `accounts` 里唯一的那个账户；`accounts` 指向多个不同账户时，CSV 的行无法归属（见已知限制）。只用 CSV 时键可以随意取，以前写成 `"default"` 的配置照常工作；同时用 PDF 时请改成币种代码。键仍是 `"default"` 时，PDF 的交易找不到账户，输出为 `Assets:FIXME`，不过仍按日期和金额匹配账本，月结单周期仍覆盖这个账户：周期内账本里有、月结单里没有的分录列为 Extra。月结单里有、但不想对账的币种，可以用 `card_filter.exclude` 排除，例如 `exclude: [CNY]`。
+CSV 不含账号，所有行记到 `accounts` 中唯一的账户；`accounts` 指向多个不同账户时，CSV 的行无法归属（见已知限制）。只用 CSV 时键可以任取，以前写成 `"default"` 的配置照常工作；同时用 PDF 时须改为币种代码。键仍为 `"default"` 时，PDF 的交易找不到账户，输出为 `Assets:FIXME`，但仍按日期和金额匹配账本，月结单周期也仍覆盖该账户：周期内账本中有、月结单中没有的分录列为 Extra。
 
-加 `balance: true` 会在输出末尾为每个账户和币种追加一条余额断言，金额取最后一笔交易后的余额。CSV 的日期是最后一行日期的次日；PDF 是账单周期结束的次日。
+月结单中有、但不需要对账的币种，可用 `card_filter.exclude` 去掉其交易行，如 `exclude: [CNY]`。`card_filter` 只去掉交易行：键不是四位数字，被排除的币种仍列在 `accounts` 中时，其账户仍覆盖账单周期，其在账本中的分录仍列为 Extra；不检查该账户时，同时从 `accounts` 中删去该币种。
 
-文件里没有交易对方，解析出的交易对方为空，规则只能按描述匹配；要填写交易对方，在规则里用 `target_payee`。
+`balance: true` 时，每个账户和币种生成一条余额断言；规则见[余额断言](../balance.mdx)。
+
+文件不含交易对方，规则只能按描述匹配；需要交易对方时，在规则中使用 `target_payee`。
 
 ## 解析出的元数据字段
 
@@ -83,28 +77,28 @@ CSV 里没有账号，所有行都记到 `accounts` 里唯一的那个账户；`
 | `balance` | CSV 的 Balance；PDF 的余额列 | 保留千位分隔符；PDF 中没印余额的交易按前后余额推算 |
 | `balance_currency` | CSV 的 Balance currency | 仅 CSV，且与交易币种不同时出现 |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.hsbchk_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
 - CSV 和 PDF 的描述写法不同：PDF 把一笔交易的各行接在一起（如 `DEPOSIT HC00000000000001 29DEC`），按 CSV 描述写的规则（尤其用 `^` 锚定开头的）不一定能匹配 PDF 的交易。
-- 同一时期的 PDF 和 CSV 不去重：两份一起传入时，同一笔交易会出现两次。每个时期请只传一种来源。混用时，Extra 的范围只取 PDF 的账单周期，CSV 独有日期上的多余分录不会列出。
-- `accounts` 指向多个不同账户时，CSV 的行分不出属于哪个账户，每个文件打印一条警告，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言。
-- 只用 CSV 时，对账范围是第一笔到最后一笔交易的日期，前后各放宽 `date_tolerance` 天。
-- 只见过 HSBC Premier 客户的月结单。其他客户等级、`HKD Savings` 和 `Foreign Currency Savings` 以外的产品、被分页截断的币种表都还没见过，出现时报错。
-- 月结单只印用到的产品和币种。`accounts` 里配置了、但这一期月结单没有印的币种，也算在月结单周期覆盖范围内：账本里这个账户在周期内的分录会列为 Extra。
-- 自己账户间的换汇在两个币种表里各印一行，互不关联；两行都会保留，各自匹配账本里同一笔交易的两条 posting。
-- 交易从 PDF 的文字层读取，扫描件或图片转成的 PDF 读不出交易。
+- 同一时期的 PDF 和 CSV 不去重，一起传入时同一笔交易输出两次；每个时期只传一种来源。
+- PDF 和 CSV 同时传入时，Extra 只在 PDF 的账单周期内检查，CSV 独有日期上账本多出的分录不列出。
+- `accounts` 指向多个不同账户时，CSV 的行无法归属，每个文件打印一条警告，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言。
+- 只用 CSV 时，对账范围为第一笔至最后一笔交易的日期，两端各放宽 `date_tolerance` 天。
+- 只见过 HSBC Premier 客户的月结单。其他客户等级、`HKD Savings` 和 `Foreign Currency Savings` 以外的产品（如往来账户、定期存款）、被分页截断的币种表尚无样本，出现时报错。
+- 月结单只印用到的产品和币种。`accounts` 中配置了、这一期月结单却没有印的币种，也按月结单周期检查 Extra。
+- 结余带 `DR`（透支）时报错。
+- 自己账户间的换汇在两个币种表中各印一行，互不关联；两行都保留，各自匹配账本中同一笔交易的两条 posting。
+- 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
 
-仓库的 [`examples/hsbchk_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/hsbchk_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/hsbchk_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/hsbchk_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile TransactionHistory.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
-
-样例只有一份 CSV。配置里唯一的 `accounts` 项让所有行都记到 `Assets:Bank:HSBCHK:HKD`，输出末尾按 10 月 31 日的余额生成了 11 月 1 日的余额断言。账本里已有的 10 月 18 日晚餐被匹配，不再输出；10 月 1 日和 3 日的交易提取出了 `order_id`；账本里 10 月 22 日那笔在账单里找不到，被列为 Extra。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 

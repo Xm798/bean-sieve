@@ -8,17 +8,17 @@ description: 解析汇丰香港信用卡的月结单 PDF 和导出的 CSV 交易
 <Steps>
 <Step>
 
-登录 [HSBC HK Online Banking](https://www.hsbc.com.hk/)，在信用卡的电子月结单（e-Statement）页面下载 PDF 月结单。文件名不影响识别，可以按自己的习惯命名。菜单位置以网银页面为准。
+登录 [HSBC HK Online Banking](https://www.hsbc.com.hk/)，在信用卡的电子月结单（e-Statement）页面下载 PDF 月结单。菜单位置以网银页面为准。文件名不影响识别。
 
 </Step>
 <Step>
 
-也可以打开信用卡的交易记录页，点 Download，选 CSV。下载的文件名是 `TransactionHistory.csv`。
+也可在信用卡的交易记录页点击 Download，选择 CSV，得到 `TransactionHistory.csv`。
 
 </Step>
 <Step>
 
-CSV 里没有卡号。有多张信用卡，或要和 PDF 月结单一起对账时，把文件重命名为 `TransactionHistory_<卡号后四位>.csv`，如 `TransactionHistory_8888.csv`，Bean-Sieve 从文件名里取卡号来找账户。浏览器自动加的 ` (1)` 后缀不影响识别，如 `TransactionHistory_8888 (1).csv`。
+CSV 不含卡号。有多张信用卡，或需与 PDF 月结单一起对账时，将文件重命名为 `TransactionHistory_<卡号后四位>.csv`（如 `TransactionHistory_8888.csv`），卡号从文件名读取，用于查找账户。浏览器自动添加的 ` (1)` 后缀不影响识别，如 `TransactionHistory_8888 (1).csv`。
 
 </Step>
 </Steps>
@@ -29,31 +29,29 @@ CSV 里没有卡号。有多张信用卡，或要和 PDF 月结单一起对账�
 
 ### PDF 月结单
 
-第一页同时含有标题 `Statement of HSBC` 和表头 `Description of transaction` 的 PDF 是信用卡月结单。汇丰的综合理财账户月结单和证券月结单不含这两段文字，不会被认成信用卡。
+第一页同时含 `Statement of HSBC` 和 `Description of transaction` 的 PDF 识别为信用卡月结单；汇丰的综合理财账户月结单和证券月结单不会识别为信用卡。
 
-双币卡的月结单按子账户分块，先港币（HKD）后人民币（RMB）。两个子账户的卡号不同，每块的交易以这一块自己卡号的后四位作为 `card_last4`，币种分别是 `HKD` 和 `CNY`。每笔交易印有入账日（Post date）和交易日（Trans date），格式如 `19DEC`，不带年份，按账单日往前推出年份；12 月的交易出现在 1 月的账单里时记到上一年。日期取交易日，入账日另记下来。
+- 双币卡按子账户分块：港币子账户币种为 `HKD`，人民币子账户为 `CNY`。两个子账户卡号不同，`card_last4` 取各自卡号的后四位。
+- 日期取交易日（Trans date），同时记录入账日（Post date）。日期不含年份，按账单日向前推算：1 月账单中 12 月的交易记为上一年。
+- 金额后带 `CR` 的是还款或退款，其余是消费。金额为 0 的行不输出。
+- 描述由商户名、城市、国家三栏拼成，如 `MERCHANT E CHN CN`；商户名写入交易对方，还款行（`IFS PAYMENT - THANK YOU`）没有交易对方。交易下方单独一行的支付渠道（如 `UNIONPAY QR`）记入 `channel`。
 
-金额一律是正数，后面带 `CR` 的是还款或退款，其余是消费。交易描述由商户名、城市、国家三栏拼成，如 `MERCHANT E CHN CN`，商户名写入交易对方；还款行（`IFS PAYMENT - THANK YOU`）没有城市和国家，不写交易对方。交易下面单独一行的支付渠道（如 `UNIONPAY QR`、`APPLE PAY-MOBILE:4321`）记在 `channel` 里。金额为 0 的行不输出。
+月结单只印账单日。对账范围从本次对账中上一份月结单账单日的次日起，到本期账单日止；没有上一份时，从上月同一日的次日起。汇丰的账单日每月浮动几天，无需配置账单日。
 
-月结单只印账单日，不印周期起点。对账范围从同一次对账里上一份月结单账单日的次日起，到本期账单日止；没有上一份时，从上月同一天的次日起算。汇丰的账单日每月会前后浮动几天，所以不用配置账单日。
-
-Bean-Sieve 用每块印出的上期结欠（`PREVIOUS BALANCE`）、本期结欠（`STATEMENT BALANCE`）和交易汇总（`TRANSACTION SUMMARY`）核对读出的交易，对不上就报错并指出文件，不会输出不完整的结果。
+读出的交易与每块印出的上期结欠、本期结欠和交易汇总不一致时，报错并指出文件。
 
 ### CSV 交易明细
 
-信用卡和储蓄账户导出的默认文件名都是 `TransactionHistory.csv`，所以不按文件名识别，而是看表头：以 `Transaction date,Post date,Description,Billing amount` 开头的是信用卡，储蓄账户交给 [`hsbchk_debit`](/docs/providers/hsbchk_debit)。
+以 `Transaction date,Post date,Description,Billing amount` 开头的 CSV 识别为信用卡；储蓄账户的 CSV（默认文件名同为 `TransactionHistory.csv`）由 [`hsbchk_debit`](/docs/providers/hsbchk_debit) 解析。
 
-CSV 有 10 列：Transaction date、Post date、Description、Billing amount、Billing currency、Transaction status、Merchant name、Country / region、Area / district、Credit / Debit。日期是 `DD/MM/YYYY`，取 Transaction date。金额和币种取 Billing amount 与 Billing currency，币种为空时按 `HKD`。Merchant name 写入交易对方，Description 合并多余空格后写入描述。金额为 0 的行不输出。
-
-导出文件里没有账单周期，对账范围取第一笔到最后一笔交易的日期。
+日期取 Transaction date；金额和币种取 Billing amount 与 Billing currency，币种为空时为 `HKD`；交易对方取 Merchant name；描述取 Description，合并多余空格。金额为 0 的行不输出。CSV 没有账单周期，对账范围取第一笔到最后一笔交易的日期。
 
 ### PDF 与 CSV 同时传入
 
-CSV 和月结单列的是同一批交易，优先级排在月结单之后，只用来补月结单没有覆盖的日子：
+CSV 的优先级低于月结单，只补充月结单未覆盖的日期（规则见[重叠账单](../reconcile.mdx#重叠账单)）：
 
-- 某个子账户有月结单时，文件名后四位与它相同的 CSV 里，入账日落在这期账单周期内的交易一律不用，以月结单为准；入账日在周期之外的交易照常保留，例如账单日之后的新交易由 CSV 补上。
-- 两份 CSV 的交易日范围重叠时（按文件名后四位分开判断），命令行里靠前的那份整份采纳，靠后的那份只保留入账日在前一份范围之外的交易。
-- 有交易被丢弃时，终端输出的 Statement selection 会列出采纳和丢弃的文件。
+- 文件名后四位与某个子账户相同的 CSV 中，入账日落在该子账户账单周期内的交易丢弃，以月结单为准；入账日在周期外的交易保留，例如账单日之后的新交易。
+- 两份 CSV 的交易日范围重叠时（按文件名后四位分别判断），命令行中靠前的一份整份采纳，靠后的一份只保留入账日在前一份范围之外的交易。
 
 ## 配置示例
 
@@ -74,7 +72,7 @@ rules:
     contra_account: Expenses:Food:Meal
 ```
 
-`accounts` 的键是卡号后四位：PDF 里是每个子账户自己的卡号，CSV 里是文件名的后缀。双币卡的港币和人民币子账户卡号不同，要把两个后四位都列出来，通常指向同一个负债账户；只列一个时，另一个子账户的交易账户会输出为 `Assets:FIXME`。CSV 文件名没有后缀时，`accounts` 只要都指向一个账户，所有交易都记到这个账户。商户名在交易对方里，规则可以直接按 `payee` 写。
+`accounts` 的键是卡号后四位：PDF 中取各子账户的卡号，CSV 中取文件名后缀。双币卡的两个后四位都须列出，通常指向同一个负债账户；只列一个时，另一个子账户的交易账户输出为 `Assets:FIXME`。
 
 ## 解析出的元数据字段
 
@@ -85,34 +83,36 @@ rules:
 | `country` | CSV Country / region | 如 `HONG KONG`；仅 CSV |
 | `district` | CSV Area / district | 如 `HKG`；仅 CSV |
 | `direction` | CSV Credit / Debit，PDF 金额后的 `CR` | `CREDIT` 或 `DEBIT` |
-| `channel` | PDF 交易下面的一行 | 支付渠道，如 `UNIONPAY QR`；仅 PDF |
+| `channel` | PDF 交易下方的一行 | 支付渠道，如 `UNIONPAY QR`；仅 PDF |
 
-各字段在来源为空时不出现。默认全部输出。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.hsbchk_credit.output_metadata` 列出的字段会追加到全局列表上。
+来源为空的字段不出现。默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 文件名没有 `_<后四位>` 后缀、`accounts` 又指向多个不同账户时，取不到卡号，CSV 交易的账户输出为 `Assets:FIXME`。
-- 没有改名的 CSV 不带卡号，不会和 PDF 月结单去重，同一期的交易会重复输出。要和 PDF 一起对账，CSV 必须按子账户卡号后四位改名。CSV 是按子账户分别导出，还是一份含两种币种，都不影响去重；后一种情况下终端可能多一条 Mismatch 提示，因为 CSV 里另一种币种的交易也算进了这个子账户。
-- 一次对账里最早的那份月结单没有上一期可参照，周期起点按上月同一天的次日估算，可能与银行实际的周期差几天；月结单里入账日早于这个起点的交易会把起点提前到它的入账日。
-- CSV 的范围按交易日算，丢弃却按入账日判断。两份重叠的 CSV 里，交易日在前一份范围内、入账日在它之后的交易（多是前一份最后一两天的交易，或在前一份里还是 `PENDING` 的交易）两份都会保留，输出两次。一份 CSV 的交易日全部早于某份月结单的周期时，它不和这份月结单比较，其中入账日落在周期内的交易也会输出两次。
-- 两份 CSV 重叠时，靠后那份里交易日早于前一份第一笔交易、入账日却落在前一份范围内的交易会被丢弃；前一份如果没有这笔交易，它就丢了。完整的账单周期请尽量用 PDF 月结单对账，必须用多份 CSV 时把范围更长的那份放在命令行前面。
-- 状态为 `PENDING`、尚未入账的 CSV 交易也会输出；它的交易日落在某份月结单的周期内时会被丢弃，这类交易会在下一期月结单里入账。下次导出时它可能已经入账，金额或日期也可能变了，核对时留意 `transaction_status`。
-- Billing currency 不是港币的 CSV 行（如在内地扫码付人民币）按该币种记在信用卡账户上，账本里的信用卡账户需要允许这个币种。CSV 里没有另一种币种的金额，不生成 `@@` 价格。
-- 只有 CSV 时，对账范围只到第一笔和最后一笔交易的日期，账本里在这之前或之后的分录不会被列为 Extra。
-- PDF 月结单只按已见过的版式解析。附属卡的卡号行与子账户卡号不同，会报错。分期、手续费和利息还没有样本：印法和普通交易一样时照常读出，否则余额核对失败并报错。港币和人民币以外的外币交易也没有样本：交易下面若多印一行外币金额，这一行会当作支付渠道记进 `channel`。贷方结欠（带 `CR` 的余额）按负数参与核对。
-- 退款识别（`ignore_refund_pairs`）：开启后，CSV 里 `Description` 以 `RETURN:` 开头的正值入账行（`CREDIT`），以及 PDF 里带 `CR`、印有城市和国家的商户行视为退款，在同一子账户（同卡号后四位）、同入账币种内与最近的前一笔同金额 Missing 消费配对忽略；还款行以及返现、年费及手续费返还不会当作退款。消费在 PDF、退款在 CSV（或反过来）时，只要两行卡号后四位和币种相同，也会配对。部分退款、原消费不在本次对账账单中的退款、外币消费与退款因汇率变动导致入账金额不等的情况，以及卡号对不上的情况（如未改名的 CSV 配了多个 `accounts` 键），均不配对并照常留在 Missing。
+- CSV 文件名没有 `_<后四位>` 后缀时，`accounts` 的各项须指向同一个账户，否则 CSV 交易的账户输出为 `Assets:FIXME`。
+- 未改名的 CSV 不含卡号，不与 PDF 月结单去重，同一期的交易重复输出。CSV 按子账户分别导出或一份含两种币种，都不影响去重；后一种情况下终端可能多出一条 `Mismatch` 提示，因为 CSV 中另一币种的交易也计入了该子账户。
+- 本次对账中最早的一份月结单，周期起点是估算值，可能与银行实际周期相差几天；该月结单中入账日早于起点的交易会把起点提前到其入账日。
+- CSV 的范围按交易日计算，丢弃按入账日判断，因此以下交易输出两次：两份重叠的 CSV 中，交易日在前一份范围内、入账日在其之后的交易（多为前一份最后一两天的交易，或在前一份中仍为 `PENDING` 的交易）；交易日全部早于某份月结单周期的 CSV 中，入账日落在该周期内的交易。
+- 两份 CSV 重叠时，靠后一份中交易日早于前一份第一笔交易、入账日落在前一份范围内的交易被丢弃；前一份没有这笔交易时，该交易丢失。完整的账单周期尽量用 PDF 月结单对账；必须使用多份 CSV 时，把范围更长的一份放在命令行前面。
+- 状态为 `PENDING`（尚未入账）的 CSV 交易也会输出，交易日落在某份月结单周期内时丢弃（由下一期月结单列出）。再次导出时该交易可能已入账，金额或日期也可能变化，核对时注意 `transaction_status`。
+- Billing currency 不是港币的 CSV 行（如在内地扫码付人民币）按该币种记在信用卡账户上，账本中的信用卡账户须允许该币种；不生成 `@@` 价格。
+- PDF 月结单只按已见过的版式解析：
+  - 附属卡的卡号行与子账户卡号不同，会报错。
+  - 分期、手续费和利息尚无样本：印法与普通交易相同时照常读出，否则余额核对失败并报错。
+  - 港币和人民币以外的外币交易尚无样本：交易下方若多印一行外币金额，该行会记入 `channel`。
+- 退款识别（`ignore_refund_pairs`）：以下行视为退款：CSV 中 `Description` 以 `RETURN:` 开头的正值入账行（`CREDIT`）；PDF 中带 `CR`、印有城市和国家的商户行。退款在同一子账户（同卡号后四位）、同入账币种内，与最近的前一笔同金额 Missing 消费配对忽略，消费与退款可以分别来自 PDF 和 CSV。还款行，以及返现、年费及手续费返还，不视为退款。卡号不一致时不配对（如未改名的 CSV 配置了多个 `accounts` 键）；其他不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
 
 ## 输出样例
 
-仓库的 [`examples/hsbchk_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/hsbchk_credit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/hsbchk_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/hsbchk_credit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile Statement_2030-06.pdf TransactionHistory_8888.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-`Statement_2030-06.pdf` 是 2030 年 6 月 3 日的月结单，周期按 5 月 4 日到 6 月 3 日算。港币子账户 `8888` 有一笔还款和一笔 6 月 2 日的 `CAFE-A` 消费；人民币子账户 `5555` 的交易按人民币记账，两个后四位都指向 `Liabilities:CreditCard:HSBCHK:8888`。开启 `ignore_refund_pairs` 后，5 月 21 日 `SHOP-F` 消费与 5 月 24 日的 `CR` 退款配对忽略。
-
-`TransactionHistory_8888.csv` 从 6 月 2 日导出到 6 月 20 日，和月结单的港币子账户重叠：6 月 3 日入账的 `CAFE-A` 以月结单为准，不重复输出，并与账本里已有的 6 月 2 日消费匹配。其余几笔都在 6 月 3 日之后入账，由 CSV 补上：6 月 4 日 `SHOP-B` 消费与 6 月 7 日 `RETURN: SHOP-B` 全额退款配对忽略，`PAYMENT - THANK YOU` 还款和与消费同金额的 `CASH REBATE` 留在 Missing；6 月 9 日那笔按人民币记账；6 月 20 日那笔还是 `PENDING`，也输出了。账本里 6 月 12 日那笔在账单里找不到，被列为 Extra。
+- 本次对账没有更早的月结单，6 月 3 日月结单的周期按 5 月 4 日至 6 月 3 日估算。
+- CSV 中 6 月 3 日入账的 `CAFE-A` 落在月结单周期内，以月结单为准；之后入账的交易由 CSV 补充，6 月 20 日仍为 `PENDING` 的一笔同样输出。
+- 与消费同金额的 `CASH REBATE` 不是退款，保留在 Missing。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
@@ -120,7 +120,7 @@ bean-sieve reconcile Statement_2030-06.pdf TransactionHistory_8888.csv -c bean-s
 
 <include lang="csv" meta='title="TransactionHistory_8888.csv"'>../../../generated/examples/hsbchk_credit/TransactionHistory_8888.csv</include>
 
-另一份账单 `Statement_2030-06.pdf` 不是纯文本，这里不展开，可在 [`examples/hsbchk_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/hsbchk_credit) 下载。
+`Statement_2030-06.pdf` 不是纯文本，此处不展示，可从 [`examples/hsbchk_credit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/hsbchk_credit) 下载。
 
 </Tab>
 

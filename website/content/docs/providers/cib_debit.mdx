@@ -5,22 +5,22 @@ description: 解析兴业银行借记卡网银导出的交易明细，与账本�
 
 ## 账单下载方式
 
-登录[兴业银行个人网上银行](https://personalbank.cib.com.cn/pers/main/loginV7.do)。网银需要安装安全控件，安全控件有 macOS 版。
+登录[兴业银行个人网上银行](https://personalbank.cib.com.cn/pers/main/loginV7.do)。网银须安装安全控件（有 macOS 版）。
 
 1. 点击「查询 → 交易明细查询 → 流水下载」。
 2. 选择时间范围，格式选 Excel，下载 XLS 文件。
 
-导出的文件名形如 `测试用户的交易明细 20300701-20300731.xls`。Bean-Sieve 先看文件名里的「的交易明细 」加起止日期，改过名的文件按内容识别，见下一节。
+导出的文件名形如 `测试用户的交易明细 20300701-20300731.xls`，改名后按内容识别。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="cib_debit" />
 
-文件名不匹配时，Bean-Sieve 会读表格前 15 行，同时找到「兴业银行」「记账日」「对方银行」就认作兴业银行借记卡账单。
+文件名不匹配时，表格前 15 行同时含「兴业银行」「记账日」「对方银行」的文件识别为兴业银行借记卡账单。
 
-文件是 XLS，第一个单元格必须含「兴业银行」，否则整份文件被跳过。前几行是账户信息，卡号后四位取「账户账号」一行的末四位；接着是表头和交易，以「说明」开头的行之后不再读取。
-
-日期和时间取「交易时间」。描述由「摘要」和「用途」拼成，交易对方取「对方户名」。
+- 第一个单元格须含「兴业银行」，否则跳过整个文件。
+- 卡号后四位取「账户账号」一行的后四位。
+- 日期和时间取「交易时间」。描述由「摘要」和「用途」拼成，交易对方取「对方户名」。
 
 ## 配置示例
 
@@ -37,9 +37,9 @@ rules:
     contra_account: Assets:Receivables:Friend
 ```
 
-`accounts` 的键是卡号后四位。网银每次导出一张卡的明细，有几张卡就列几项；对账时只把这份文件那张卡对应的账户纳入 Extra 检查。
+`accounts` 的键是卡号后四位。每次导出只含一张卡的明细，有几张卡就列几项；Extra 只检查该文件那张卡对应的账户。
 
-加 `balance: true` 会在输出末尾追加一条余额断言，金额取这张卡最后一笔交易后的账户余额，日期是该笔交易的次日。
+加 `balance: true` 时生成余额断言，金额取「账户余额」列，规则见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
@@ -54,29 +54,27 @@ rules:
 | `channel` | 交易渠道 | |
 | `remark` | 备注 | |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.cib_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
 - 金额一律按人民币处理。
-- 对账范围是这张卡第一笔到最后一笔交易的日期，表头里的起止日期不读取，账本里晚于最后一笔交易的分录不会列为 Extra。
+- 对账范围是这张卡第一笔到最后一笔交易的日期，不读取表头中的起止日期；账本中晚于最后一笔交易的分录不列为 Extra。
 - 一行同时有收入和支出金额时，按支出处理并打印警告。
 
 ## 输出样例
 
-仓库的 [`examples/cib_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cib_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/cib_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cib_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile "测试用户的交易明细 20300701-20300731.xls" -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 7 月 27 日晚餐被匹配，不再输出；7 月 14 日的转入按交易对方 `friend-e` 命中规则；账本里 7 月 18 日那笔在账单里找不到，被列为 Extra。
-
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `测试用户的交易明细 20300701-20300731.xls` 不是纯文本，这里不展开，可在 [`examples/cib_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cib_debit) 下载。
+`测试用户的交易明细 20300701-20300731.xls` 不是纯文本，此处不展示，可从 [`examples/cib_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cib_debit) 下载。
 
 </Tab>
 

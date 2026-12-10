@@ -5,8 +5,8 @@ description: 解析中信银行（国际）导出的 CSV 交易明细和综合�
 
 ## 账单下载方式
 
-- **CSV**：登录[中信银行（国际）inet 网上银行](https://ibanking.cncbinternational.com/)，在账户活动页下载 CSV。
-- **综合月结单 PDF**：登录网上银行或手机银行，在电子结单页面选择月份，下载综合月结单（CONSOLIDATED STATEMENT）。一份文件包含当月所有存款账户的交易。
+- CSV：登录[中信银行（国际）inet 网上银行](https://ibanking.cncbinternational.com/)，在账户活动页下载 CSV。
+- 综合月结单 PDF：登录网上银行或手机银行，在电子结单页面选择月份，下载综合月结单（CONSOLIDATED STATEMENT）。一份文件包含当月所有存款账户的交易。
 
 ## 支持的文件格式与识别方式
 
@@ -14,7 +14,7 @@ description: 解析中信银行（国际）导出的 CSV 交易明细和综合�
 
 ### CSV
 
-文件名不含 `CNCBI` 也没关系，Bean-Sieve 会在文件开头找表头。简体、繁体和英文三种表头都能识别：
+文件开头含以下简体、繁体或英文表头之一的 CSV 识别为本数据源，文件名不含 `CNCBI` 也可以：
 
 ```text
 过账日,交易日,账项资料,支出,收入,结余
@@ -22,32 +22,30 @@ description: 解析中信银行（国际）导出的 CSV 交易明细和综合�
 Post Date,Trans.Date,Description,Debit,Credit,Balance
 ```
 
-日期格式是 `日/月/年`，日期取「交易日」。「承上结余」「转承结余」及其繁体、英文写法的行只是余额结转，会被跳过。
-
-描述是「账项资料」原文。转数快交易的账项资料里有 `FICT`、`FOCT` 这类开头的参考编号，它记为 `order_id`，编号之后的文字作为交易对方。
+- 日期取「交易日」。
+- 「承上结余」「转承结余」及其繁体、英文写法的余额结转行跳过。
+- 描述为「账项资料」原文。转数快交易的账项资料以 `FICT`、`FOCT` 等开头的参考编号记为 `order_id`，编号之后的文字作为交易对方。
 
 ### 综合月结单 PDF
 
-PDF 只看内容，文件名里的 `CNCBI` 不作为依据：第一页同时有 `CONSOLIDATED STATEMENT` 和 `Your Portfolio Summary`，且文件里出现网址 `www.cncbinternational.com`，才识别为综合月结单。同一银行的信用卡月结单由[中信银行（国际）信用卡](/docs/providers/cncbi_credit)解析，两者互不认领。
+第一页同时含 `CONSOLIDATED STATEMENT` 和 `Your Portfolio Summary`、且文件中出现 `www.cncbinternational.com` 的 PDF 识别为综合月结单，文件名不影响识别。同一银行的信用卡月结单由[中信银行（国际）信用卡](/docs/providers/cncbi_credit)解析。
 
-同一份月结单见过两种排版：一种的中文字体是自定义编码，抽出来是乱码；另一种中文可读，坐标略有不同。Bean-Sieve 只读英文标签，每个账户的列位置从它自己的英文表头读取，两种排版解析结果相同。
+- 交易取自 `Account Activities` → `Deposits`。多币种储蓄户口的每个币种有自己的账号，每段对应一个账号、一个币种。
+- 每段的 `B/F BALANCE`、`C/F BALANCE` 和 `Transaction Summary` 不输出。
+- 存入记为收入，支出记为支出。
+- 交易行的英文类别（如 `FPS Local/Overseas`、`Interest Credit`）记为 `transaction_type`，折到下一行的类别（`TRF CR`、`TRF DR`）接在后面；中文类别不读取。类别下方的明细行以空格接在类别后面，作为描述。
+- 转数快明细以参考编号开头，编号记为 `order_id`，编号之后的文字作为交易对方。
+- 借记卡消费（`MCY Debit Card`）的明细以 `TRAN DATE 日/月/年` 结尾：日期取这个刷卡日期，并从描述中去掉；其余行的日期取该行日期。每行的该行日期都记为入账日。
 
-- 页眉 `Statement and` / `Issue Date` 右边是月结单日期（如 `29 Nov, 2030`），`Page Number` 右边是 `n of m`。最后一个编号页之后的通知页不解析。
-- 交易在 `Account Activities` → `Deposits` 下，每个账号一段：产品名（目前只认 `Multi-currencies Statement Savings Account`）、印有 `Account No:` 和 `CCY :` 的账户行、中英文两行表头（Date、Transaction Details、Withdrawal、Deposit、Balance），然后是 `B/F BALANCE`、交易行、`C/F BALANCE` 和 `Transaction Summary`。存款部分到下一个大标题（如 `Credit Cards`）或 `***** END OF STATEMENT *****` 为止。
-- 多币种储蓄户口的每个币种有自己的账号，所以每段对应一个账号、一个币种。没有余额也没有交易的账户只出现在账户摘要里，没有交易段。
-- 交易行的英文类别（如 `FPS Local/Overseas`、`Interest Credit`）记为 `transaction_type`，折到下一行的类别（`TRF CR`、`TRF DR`）接在后面；中文类别不读取。类别下面的明细行用空格接在类别后面，作为描述。
-- 转数快明细以参考编号开头，记为 `order_id`，编号之后的文字作为交易对方。
-- 借记卡消费（`MCY Debit Card`）的明细以 `TRAN DATE 日/月/年` 结尾，这是刷卡日期：Bean-Sieve 用它作为交易日期，并从描述中去掉。其余行的交易日期就是该行日期。每一行的该行日期都记为入账日期。
-- 金额右对齐，按金额右边缘落在哪一列判断是支出、存入还是余额。存入记为收入，支出记为支出。
+`B/F BALANCE` 的日期是账单周期的第一天，`C/F BALANCE` 的日期是月结单日期，账单周期为两者之间（含两端）。月结单日期是当月最后一个工作日，可能早于自然月末。
 
-`B/F BALANCE` 的日期是账单周期的第一天，`C/F BALANCE` 的日期是月结单日期，账单周期就是这两天之间（含两端）。月结单日期是当月最后一个工作日，可能早于自然月末。
+以下情况报错并指出文件：
 
-每段从 `B/F BALANCE` 起逐行加减金额，每一行都要等于该行印的余额，最后要等于 `C/F BALANCE`；`Transaction Summary` 印的支出合计和存入合计也要等于各行之和。对不上说明漏读或误读了一行，整份文件报错。以下情况同样报错并指出文件，不做猜测：
-
+- 从 `B/F BALANCE` 逐行累加的余额与某行印出的余额或 `C/F BALANCE` 不一致，或 `Transaction Summary` 印的支出、存入合计与各行之和不一致；
 - 各页的月结单日期或总页数不一致，或页码不连续；
-- 没有 `Account Activities`，它下面第一个类别不是 `Deposits`，或存款部分之后出现未见过的类别；
-- 未见过的产品，账户行读不出账号或币种，或两个账号后四位相同；
-- 某段没有 `B/F BALANCE`（如月中开立的账户）、`C/F BALANCE` 或 `Transaction Summary`，`C/F BALANCE` 不在月结单日期，或各段的 `B/F BALANCE` 日期不同；
+- 没有 `Account Activities`，其下第一个类别不是 `Deposits`，或存款部分之后出现未见过的类别；
+- 账户行读不出账号或币种，或两个账号后四位相同；
+- 某段没有 `B/F BALANCE`、`C/F BALANCE` 或 `Transaction Summary`，`C/F BALANCE` 不在月结单日期，或各段的 `B/F BALANCE` 日期不同；
 - 交易日期不在账单周期内，或刷卡日期晚于该行日期；
 - 任何认不出的行。
 
@@ -69,11 +67,13 @@ rules:
     contra_account: Income:Bank:Interest
 ```
 
-PDF 的每一行带着所在账号的后四位（`card_last4`），所以读 PDF 时 `accounts` 的键写账号后四位，每个币种的账号一项；`card_filter` 也按后四位选择账户。一份月结单代表全部存款账户：每个交易段覆盖整个账单周期，没有交易的段也一样；`accounts` 里有、这份月结单却没有交易段的账户，同样按账单周期检查 Extra。同一账号周期重叠的几份月结单一起传入时，只采纳命令行上靠前的一份。
+读 PDF 时，`accounts` 的键是账号后四位，每个币种的账号一项。PDF 的每行以所在账号的后四位作为 `card_last4`，`card_filter` 也按后四位筛选账户。
 
-CSV 里没有账号，CSV 的行都记到 `accounts` 指向的唯一账户，它也是 Extra 的检查范围。只用 CSV 时键可以随意取（如 `"default"`）；只有一项且写成 4 位数字时，它会作为每行的 `card_last4`。
+一份月结单代表全部存款账户：每个交易段覆盖整个账单周期，没有交易的段也按周期检查 Extra；`accounts` 中有、这份月结单却没有交易段的账户（没有余额也没有交易的账户只出现在账户摘要中）同样按账单周期检查 Extra。同一账号周期重叠的几份月结单只采纳命令行中靠前的一份（见[重叠账单](../reconcile.mdx#重叠账单)）。
 
-加 `balance: true` 会在输出末尾为每个账户追加一条余额断言，金额取入账日期最晚的那一行的余额：来自 PDF 时日期是账单周期结束的次日，来自 CSV 时是该行「过账日」的次日。PDF 里没有交易的账户不生成余额断言。
+CSV 不含账号，所有行记到 `accounts` 指向的唯一账户，Extra 也在该账户上检查。只用 CSV 时键可以任取（如 `"default"`）；只有一项且为 4 位数字时，该键作为每行的 `card_last4`。
+
+`balance: true` 时，每个账户生成一条余额断言，金额取入账日最晚一行的余额：来自 PDF 时日期为账单周期结束的次日，来自 CSV 时为该行「过账日」的次日。PDF 中没有交易的账户不生成余额断言。
 
 ## 解析出的元数据字段
 
@@ -81,31 +81,33 @@ CSV 里没有账号，CSV 的行都记到 `accounts` 指向的唯一账户，它
 | :--- | :--- | :--- |
 | `order_id` | 账项资料 / Transaction Details | 转数快参考编号，只在转数快交易里出现 |
 | `transaction_type` | Transaction Details | 仅 PDF：交易行的英文类别，包括折到下一行的部分 |
-| `balance` | 结余 / Balance | CSV 保留原文的千位分隔符；PDF 不含千分位逗号 |
+| `balance` | 结余 / Balance | CSV 保留原文的千位分隔符；PDF 不含千位分隔符 |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.cncbi_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- PDF 和 CSV 的描述写法不同：PDF 是英文类别加明细，CSV 是「账项资料」原文。按描述匹配的规则要为两种写法各写一条。
-- 同一段时间的 PDF 和 CSV 不会去重，一起传入时同一笔交易会输出两次。每段时间只传一种来源。
-- PDF 和 CSV 在同一次运行里传入时，Extra 只在 PDF 的账单周期内检查：CSV 没有账单周期，它覆盖的日子里账本多出的分录不会列出。
-- 读 PDF 时 `accounts` 必须按账号后四位写键。只有一项 `"default"` 这类键时，PDF 的行带着账号后四位却找不到对应的键，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言；CSV 的行不受影响。
-- `accounts` 指向多个不同账户时，CSV 的行分不出属于哪个账户，每个文件打印一条警告，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言。
-- CSV 的金额一律按港币处理；「过账日」会被读取，但不写进输出。只传 CSV 时，对账范围是第一笔到最后一笔交易的日期，前后各放宽 `date_tolerance` 天。
-- PDF 只支持见过的版面：`Deposits` 下的多币种储蓄户口。定期存款、投资等其他产品或类别出现时报错；月中开立、没有 `B/F BALANCE` 的账户也会报错。
-- 自己两个币种账户之间的换汇在两个交易段里各有一行，不印汇率，两行都会保留，各自匹配账本里同一笔交易的两条 posting。
-- 交易从 PDF 的文字层读取，扫描件或图片转成的 PDF 读不出交易。
+- PDF 和 CSV 的描述写法不同：PDF 为英文类别加明细，CSV 为「账项资料」原文。按描述匹配的规则须为两种写法各写一条。
+- 同一时期的 PDF 和 CSV 不去重，一起传入时同一笔交易输出两次；每个时期只传一种来源。
+- PDF 和 CSV 同时传入时，Extra 只在 PDF 的账单周期内检查，CSV 独有日期上账本多出的分录不列出。
+- 读 PDF 时 `accounts` 须按账号后四位写键。只有一项 `"default"` 这类键时，PDF 的行找不到对应的键，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言；CSV 的行不受影响。
+- `accounts` 指向多个不同账户时，CSV 的行无法归属，每个文件打印一条警告，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言。
+- CSV 的金额一律按港币处理；「过账日」读取但不写入输出。只传 CSV 时，对账范围为第一笔至最后一笔交易的日期，两端各放宽 `date_tolerance` 天。
+- PDF 只支持 `Deposits` 下的多币种储蓄户口（`Multi-currencies Statement Savings Account`）。定期存款、投资等其他产品或类别出现时报错；月中开立、没有 `B/F BALANCE` 的账户也报错。
+- 两个币种账户之间的换汇在两个交易段各有一行，不印汇率；两行都保留，各自匹配账本中同一笔交易的两条 posting。
+- 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
 
-仓库的 [`examples/cncbi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cncbi_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/cncbi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cncbi_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile CNCBI_2030-08_statement.pdf CNCBI_2030_09.csv -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-8 月的综合月结单有一个有交易的港元段（账号后四位 `0900`）和一个没有交易的人民币段，账单周期是 8 月 1 日到 8 月 30 日；9 月来自 CSV。`accounts` 只有 `"0900"` 一项，PDF 和 CSV 的行都记到 `Assets:Bank:CNCBI:HKD`。账本里按刷卡日 8 月 6 日记的 MERCHANT C 消费和 9 月 15 日的晚餐被匹配，不再输出；转数快交易提取出了 `order_id` 和交易对方；`B/F BALANCE`、`C/F BALANCE` 和 CSV 的「承上结余」「转承结余」被跳过。账本里 8 月 21 日那笔在月结单里找不到，被列为 Extra；9 月 20 日那笔不在 PDF 的账单周期里，不列出（见已知限制）。输出末尾按 9 月 30 日的结余生成了 10 月 1 日的余额断言。
+- 8 月综合月结单的账单周期为 8 月 1 日至 8 月 30 日，有一个有交易的港元段（账号后四位 `0900`）和一个没有交易的人民币段；9 月的交易来自 CSV。
+- MERCHANT C 消费按明细中的刷卡日 8 月 6 日与账本匹配。
+- 账本中 9 月 20 日的分录不在 PDF 的账单周期内，不列为 Extra（见已知限制）。
 
 <Tabs items={['CSV 账单', 'PDF 账单', '配置', '已有账本', '输出']}>
 
@@ -117,7 +119,7 @@ bean-sieve reconcile CNCBI_2030-08_statement.pdf CNCBI_2030_09.csv -c bean-sieve
 
 <Tab value="PDF 账单">
 
-账单文件 `CNCBI_2030-08_statement.pdf` 不是纯文本，这里不展开，可在 [`examples/cncbi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cncbi_debit) 下载。
+`CNCBI_2030-08_statement.pdf` 不是纯文本，此处不展示，可从 [`examples/cncbi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/cncbi_debit) 下载。
 
 </Tab>
 

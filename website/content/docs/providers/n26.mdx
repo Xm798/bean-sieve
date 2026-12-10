@@ -5,26 +5,29 @@ description: 解析 N26 欧元账户的月度对账单 PDF（英文版），与�
 
 ## 账单下载方式
 
-登录 N26 App 或网页版，在账户的对账单（Statements）列表里选择月份，下载 PDF。当月尚未结束时下载到的是临时对账单（Preliminary Statement），月结后可下载正式对账单。菜单名称以 N26 当前版本为准。Bean-Sieve 只解析英文版对账单。
+登录 N26 App 或网页版，在账户的对账单（Statements）列表中选择月份，下载 PDF。当月尚未结束时下载的是临时对账单（Preliminary Statement），月结后可下载正式对账单。菜单名称以 N26 当前版本为准。本数据源只解析英文版对账单。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="n26" />
 
-文件名可以随意取，Bean-Sieve 只看内容：PDF 第一页同时出现表头「Booking Date」、页脚「Issued on」和 N26 自己的 BIC「BIC: NTSBDEB1XXX」，并且标题是「Bank Statement Nr. 」或「Preliminary Statement」，才识别为 N26 对账单。这些文字在整页里查找，不限于开头：PDF 的文字顺序是页脚、表格、最后才是标题。德文版（Kontoauszug）不会被识别。
+文件名可任取，只按内容识别：PDF 第一页同时出现表头「Booking Date」、页脚「Issued on」和 N26 的 BIC「BIC: NTSBDEB1XXX」，且标题为「Bank Statement Nr. 」或「Preliminary Statement」时，识别为 N26 对账单。德文版（Kontoauszug）不识别。
 
 支持两种对账单，版面相同：
 
-- **正式对账单**：标题 `Bank Statement Nr. MM/YYYY`，覆盖一个自然月，编号就是对账期所在的月份，页脚每页都印 `Nr. MM/YYYY`。
-- **临时对账单**：标题 `Preliminary Statement`，覆盖当月 1 日到出具当天，页脚不印编号。
+- 正式对账单：标题 `Bank Statement Nr. MM/YYYY`，覆盖一个自然月，编号即对账期所在的月份，页脚每页都印 `Nr. MM/YYYY`。
+- 临时对账单：标题 `Preliminary Statement`，覆盖当月 1 日至出具当天，页脚不印编号。
 
-第一页是交易明细，表头为 Description、Booking Date、Amount。每笔交易依次是：对方名称（同一行右侧是入账日期和金额）、交易类型、`IBAN: … • BIC: …`、可选的一行附言、`Value Date DD.MM.YYYY`。第二页是概览（Overview），列出 Previous balance、Outgoing transactions、Incoming transactions、Your new balance；之后是 Remark 说明页，季末月份的正式对账单还有一页季度余额通知。
+所有交易按欧元（`EUR`）处理。页脚的户名、地址和完整 IBAN 不写进任何交易或报错信息；报错信息也不引用对方名称、附言等无法识别的文字。
 
-金额带正负号、逗号作小数点、末尾是 `€`，如 `-36,18€`；所有交易按欧元（`EUR`）处理。账户后四位取页脚上本账户 IBAN 的最后四个字符。页脚的户名、地址和完整 IBAN 不会写进任何交易或报错信息；报错信息也不引用对方名称、附言等无法识别的文字。
+以下情况整个文件报错：
 
-解析时做三项核对，任何一项不符都会让整份文件报错：负数交易之和等于 Outgoing transactions，正数交易之和等于 Incoming transactions，Previous balance 加上两者等于 Your new balance。此外，每页的对账期、页脚 IBAN、出具日期和页码都要一致，交易的入账日期要落在对账期内且不早于上一行。
+- 负数交易之和不等于 Outgoing transactions，或正数交易之和不等于 Incoming transactions。
+- Previous balance 加上两者不等于 Your new balance。
+- 各页的对账期、页脚 IBAN、出具日期或页码不一致。
+- 交易的入账日期不在对账期内，或早于上一行。
 
-对账期就是该账户的对账范围：账本里落在对账期内、账单里却没有的分录列为 Extra，没有交易的月份也照常覆盖。同一个月的正式对账单和临时对账单一起传入时，无论顺序，都只采用正式对账单。同一个月的两份临时对账单一起传入时，命令行上靠前的一份整份采用，靠后的一份只保留入账日期落在前一份对账期之外的交易，重叠的交易不会重复输出；终端输出的 Statement selection 会列出采纳和丢弃的文件。
+对账期即该账户的对账范围，没有交易的月份也照常检查 Extra。同一个月的正式对账单和临时对账单一起传入时，无论顺序，只采纳正式对账单。同一个月的两份临时对账单一起传入时，命令行上靠前的一份整份采纳，靠后的一份只保留入账日期在前一份对账期之外的交易。采纳和丢弃的文件列在 `Statement selection` 中，见[重叠账单](../reconcile.mdx#重叠账单)。
 
 ## 配置示例
 
@@ -42,11 +45,11 @@ rules:
     contra_account: Expenses:Utilities
 ```
 
-`accounts` 的键是页脚上本账户 IBAN 的最后四个字符。没有列出的账户不纳入 Extra 检查，它的待录入分录记到 `Assets:FIXME`。
+`accounts` 的键是页脚上本账户 IBAN 的最后四个字符。没有列出的账户不检查 Extra，其待录入分录记到 `Assets:FIXME`。
 
-每笔交易的日期取 Value Date（起息日）；入账日期（Booking Date）与之不同时另记为入账日，对账范围按入账日期判断。payee 是对方名称，描述取附言，没有附言时取交易类型。
+每笔交易的日期取 Value Date（起息日）；入账日期（Booking Date）与之不同时另记为入账日，对账范围按入账日判断。`payee` 为对方名称；描述取附言，没有附言时取交易类型。
 
-账单不印每笔交易后的余额，因此不支持 `balance: true` 的余额断言。
+账单不印每笔交易后的余额，不支持 `balance: true`。
 
 ## 解析出的元数据字段
 
@@ -57,32 +60,32 @@ rules:
 | `counterparty_bic` | `BIC:` 部分 | 对方银行的 BIC |
 | `reference` | 附言行 | 只在账单印了附言时输出 |
 
-默认全部输出。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.n26.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 只支持见过的版面：英文版，交易类型只有 `Income` 和 `Outgoing Transfers` 两种转账。刷卡消费、直接扣款（Direct Debit）、外币交易、手续费、Spaces 子账户、千分位分隔符、负余额、对方名称或附言折成多行、德文等其他语言，都还没有见过，遇到时整份文件报错，不做猜测。
-- 交易明细延续到第二页的对账单尚未见过，目前直接报错（不支持多页交易明细）。
+- 只支持见过的版面：英文版，交易类型只有 `Income` 和 `Outgoing Transfers` 两种转账。刷卡消费、直接扣款（Direct Debit）、外币交易、手续费、Spaces 子账户、千位分隔符、负余额、对方名称或附言折成多行、德文等其他语言尚未见过，遇到时整个文件报错。
+- 交易明细延续到第二页的对账单尚未见过，目前报错。
 - 同一天入账的几笔交易按账单印出的顺序输出；N26 在同一天内是否按时间先后排列，尚未确认。
-- 样本里起息日都等于入账日，两者不同时的取法（交易日期取起息日）尚未经过实际账单验证。
-- 临时对账单出具当天、出具之后才入账的交易，在同一个月的下一份临时对账单里会因入账日期落在前一份的对账期内而被剪掉，从而漏掉。有正式对账单时请优先使用正式对账单。
-- 交易从 PDF 的文字层读取，扫描件或图片转成的 PDF 读不出交易。
+- 样本中起息日都等于入账日，两者不同时的取法（交易日期取起息日）尚未经实际账单验证。
+- 临时对账单出具当天、出具之后才入账的交易，在同一个月的下一份临时对账单中因入账日期落在前一份的对账期内而被剪掉，从而漏记。有正式对账单时，优先使用正式对账单。
+- 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
 
-仓库的 [`examples/n26/`](https://github.com/Xm798/bean-sieve/tree/master/examples/n26) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/n26/`](https://github.com/Xm798/bean-sieve/tree/master/examples/n26) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile n26_2032-03.pdf n26_2032-04_preliminary.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-3 月的正式对账单有四笔交易：账本里已有的 employer-a 工资被匹配；utility-b 的起息日比入账日早一天，交易日期取起息日；payee-c 没有命中规则，对方科目为 `Expenses:FIXME`。4 月的临时对账单有一笔 MERCHANT E。3 月 16 日的 store-f 在 3 月的对账期内、账单里没有，被列为 Extra。
+- utility-b 的起息日比入账日早一天，交易日期取起息日。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `n26_2032-03.pdf` 和 `n26_2032-04_preliminary.pdf` 不是纯文本，这里不展开，可在 [`examples/n26/`](https://github.com/Xm798/bean-sieve/tree/master/examples/n26) 下载。
+`n26_2032-03.pdf` 和 `n26_2032-04_preliminary.pdf` 不是纯文本，此处不展示，可从 [`examples/n26/`](https://github.com/Xm798/bean-sieve/tree/master/examples/n26) 下载。
 
 </Tab>
 

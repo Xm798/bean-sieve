@@ -5,25 +5,23 @@ description: 解析汇立银行的多币种综合月结单 PDF，与账本对账
 
 ## 账单下载方式
 
-在 WeLab Bank App 的「总览 → 月结单」下载电子月结单 PDF。这是多币种综合月结单，港币、人民币、美元等币种的交易都在同一份文件里。
+在 WeLab Bank App 的「总览 → 月结单」下载电子月结单 PDF。这是多币种综合月结单，港币、人民币、美元等币种的交易都在同一份文件中。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="welab_debit" />
 
-文件名不含 `welab` 或「汇立」也没关系，Bean-Sieve 会读 PDF 第一页的文字，找到 `WeLab`、「汇立」或 `welab.bank`，或同时出现 `Global Wallet Core Account` 和 `Money Safe` 即可识别。
+文件名不含 `welab` 或「汇立」时，PDF 第一页含 `WeLab`、「汇立」或 `welab.bank`，或同时含 `Global Wallet Core Account` 和 `Money Safe`，也识别为汇立银行月结单。
 
-月结单按币种分段，段头形如 `Core Account (…) - 港元 HKD`，一段跨页时续页没有段头，沿用上一页的币种。账单周期从页眉的 `Your Bank Statement (1 Feb 2030 - 28 Feb 2030)` 读取。
+月结单按币种分段，段头形如 `Core Account (…) - 港元 HKD`。账单周期取页眉的 `Your Bank Statement (1 Feb 2030 - 28 Feb 2030)`。金额为负数的是支出。
 
-每段是日期、种类、交易详情、金额四列。月结单给每一行都画了单元格边框，Bean-Sieve 按这些边框切出行和列，交易详情折成几行都归在同一笔交易里。金额在月结单里负数是支出。月结单是中英双语，中文部分可能是简体也可能是繁体，所以只按英文标签判断行的种类。
+每段的「承上结余」和「帐户结余」不作为交易输出（本期新启用的币种没有承上结余）。承上结余加本段各行金额不等于账户结余时，打印警告，写明币种和差额。
 
-每段开头的「承上结余」（这个币种本期才开始用时没有这一行）和结尾的「帐户结余」不作为交易输出。承上结余加上本段各行金额应当等于账户结余；对不上说明有行没读出来或读错了，Bean-Sieve 会打印警告，写明币种和差额。
-
-- 交易详情里的第一个 `Ref:` 记为 `order_id`。
+- 交易详情中的第一个 `Ref:` 记为 `order_id`。
 - `Receive money from …` 和 `Transfer to …` 后面的名字作为交易对方；卡消费取商户名，如 `WEIXIN*store-c`。
 - 退款（`借记卡退款 Debit Card Refund`）打上 `#refund` 标签，并用 `^<order_id>` 关联。
-- 换汇在两个币种段里各有一行，共用同一个 `Ref: FX…`。两行保留为两笔交易，描述都是 `Foreign currency exchange`。
-- 卡消费的日期列是消费日；交易详情里的 `Transaction Date:` 是之后的入账日，Bean-Sieve 会以此作为入账日，同一币种的交易按入账先后输出。月底消费、下月入账的交易会出现在下一期月结单里。
+- 换汇在两个币种段中各有一行，共用同一个 `Ref: FX…`。两行保留为两笔交易，描述都是 `Foreign currency exchange`。
+- 卡消费的日期列是消费日；交易详情中的 `Transaction Date:` 是之后的入账日，记为入账日，同一币种的交易按入账先后输出。月底消费、下月入账的交易出现在下一期月结单中。
 
 ## 配置示例
 
@@ -43,9 +41,9 @@ rules:
     contra_account: Income:Bank:Interest
 ```
 
-`accounts` 的键是币种代码，每个币种段的交易记到对应的账户。`balance: true` 时，每个币种在账单周期结束的次日生成一条余额断言，金额是该段的账户结余。
+`accounts` 的键是币种代码，每个币种段的交易记到对应的账户。`balance: true` 时，每个币种生成一条余额断言，金额为该段的账户结余，日期规则见[余额断言](../balance.mdx)。
 
-换汇的两行分别匹配账本里同一笔交易的两条 posting，账本可以这样记：
+换汇的两行分别匹配账本中同一笔交易的两条 posting，例如：
 
 ```beancount
 2030-02-10 * "Foreign currency exchange"
@@ -53,7 +51,7 @@ rules:
   Assets:Bank:WeLab:CNY   1000.00 CNY @@ 1100.00 HKD
 ```
 
-港币一行匹配 `-1100.00 HKD`，人民币一行匹配 `1000.00 CNY`。如果两个币种用同一个账户，写成 `Assets:Bank:WeLab -1100.00 HKD @@ 1000.00 CNY` 加 `Assets:Bank:WeLab 1000.00 CNY` 也一样能逐行匹配。
+港币一行匹配 `-1100.00 HKD`，人民币一行匹配 `1000.00 CNY`。两个币种用同一个账户时，写成 `Assets:Bank:WeLab -1100.00 HKD @@ 1000.00 CNY` 加 `Assets:Bank:WeLab 1000.00 CNY` 同样逐行匹配。
 
 ## 解析出的元数据字段
 
@@ -66,30 +64,32 @@ rules:
 | `fx_ref` | 交易详情 | 外币消费经换汇结算时，对应换汇的 `FX Ref` |
 | `balance` | 承上结余、金额 | 这笔入账后的余额，由承上结余按入账顺序逐行累加得出；该段对不上账户结余时不输出 |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.welab_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 账户结余不含月底消费、下月才入账的那几笔。账本按消费日记账时，这几笔会让本期的余额断言对不上，差额就是它们的金额。
-- 行和列依赖月结单画的单元格边框。汇立改了表格画法后，读不出边框的行会被跳过并打印警告，结余核对也会报出差额。遇到时请附上脱敏样例[提 issue](https://github.com/Xm798/bean-sieve/issues)。
-- 交易对方只从转账和卡消费里取，其他交易留空。
-- 退款识别（`ignore_refund_pairs`）：带 `#refund` 标签的收入行（种类含 `Refund`，如 `Debit Card Refund`）视为退款；其 `^<order_id>` 链接取自退款自身的 `Ref` 而非原消费，因此在同币种账户内按入账金额与日期兜底配对。部分退款、消费不在本次月结单中的单边退款、外币消费与退款因汇率变动导致入账金额不等的退款，以及跨数据源的情况，均不配对并照常保留在 Missing。
+- 账户结余不含月底消费、下月才入账的交易。账本按消费日记账时，这些交易使本期的余额断言不符，差额等于其金额。
+- 行和列依赖月结单画出的单元格边框。汇立改变表格画法后，读不出边框的行被跳过并打印警告，结余核对也会报出差额。请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
+- 交易对方只从转账和卡消费中取，其他交易为空。
+- 退款识别（`ignore_refund_pairs`）：带 `#refund` 标签的收入行（种类含 `Refund`，如 `Debit Card Refund`）视为退款。其 `^<order_id>` 链接取自退款自身的 `Ref`，不是原消费的，因此在同币种账户内按入账金额与日期兜底配对。配对条件与不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
 
 ## 输出样例
 
-仓库的 [`examples/welab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/welab_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/welab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/welab_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile welab_203002.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 2 月 10 日换汇按两条 posting 匹配了月结单里的两行，不再输出；1 月 31 日消费、2 月 2 日入账的那笔出现在这期月结单里，按消费日输出；开启 `ignore_refund_pairs` 后，2 月 12 日与 2 月 14 日的 80.00 元借记卡消费和全额退款配对忽略并列在注释块中，2 月 21 日的 100.00 元部分退款（打上 `#refund` 和 `^FT30F007`）以及 2 月 27 日与 2 月 24 日消费同金额的 45.00 元收款均照常留在 Missing；账本里 2 月 20 日那笔在账单里找不到，被列为 Extra。末尾两条余额断言来自港币段和人民币段的账户结余。
+- 1 月 31 日消费、2 月 2 日入账的交易出现在本期月结单中，按消费日输出。
+- 2 月 21 日 100.00 元的部分退款（带 `#refund` 和 `^FT30F007`）不参与配对，保留在 Missing。
+- 2 月 27 日的 45.00 元收款与 2 月 24 日的消费同金额，但不是退款，保留在 Missing。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `welab_203002.pdf` 不是纯文本，这里不展开，可在 [`examples/welab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/welab_debit) 下载。
+`welab_203002.pdf` 不是纯文本，此处不展示，可从 [`examples/welab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/welab_debit) 下载。
 
 </Tab>
 

@@ -5,23 +5,25 @@ description: 解析平安银行借记卡网银导出的交易明细，与账本�
 
 ## 账单下载方式
 
-登录[平安银行个人网上银行](https://bank.pingan.com.cn/m/main/index.html)。扫码登录不需要安装安全控件，macOS 上可用 Chrome。
+登录[平安银行个人网上银行](https://bank.pingan.com.cn/m/main/index.html)。扫码登录无需安装安全控件，macOS 上可使用 Chrome。
 
 1. 点击「账户 → 交易明细」。
 2. 选择时间范围，点击「查询」。
 3. 点击表格下方的「下载」，得到 Excel 文件。
 
-文件名同时含「平安」和「借记」时（如 `平安银行借记卡流水.xlsx`）直接识别；其他文件名按内容识别，见下一节。
+文件名同时含「平安」和「借记」时（如 `平安银行借记卡流水.xlsx`）按文件名识别，否则按内容识别。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="pab_debit" />
 
-文件名不符合时，Bean-Sieve 会读表格前 5 行，同时找到「付款方姓名」「收款方姓名」「交易流水号」就认作平安银行借记卡账单。
+文件名不符合时，表格前 5 行同时含「付款方姓名」「收款方姓名」「交易流水号」的文件识别为平安银行借记卡账单。扩展名为 `.xls` 的 XLSX 文件同样可读。
 
-文件可以是 `.xls` 或 `.xlsx`，有些 `.xls` 实际是 XLSX 格式，也能读。第 1 行是账户信息，卡号后四位从其中打码的卡号（如 `6230****1234`）里取；第 2 行是表头；第 3 行起是交易。
-
-金额的正负由「交易类型」决定：`转入` 是收入，`转出` 是支出。交易对方在转入时取「付款方姓名」，转出时取「收款方姓名」。描述由「摘要」、交易对方和「备注」拼成，备注与交易对方相同时不重复，超过 50 个字时截断并加 `...`。「交易流水号」记为 `order_id`。
+- 卡号后四位取第 1 行账户信息中打码的卡号（如 `6230****1234`）。
+- 「交易类型」为 `转入` 的是收入，`转出` 的是支出。
+- 交易对方在转入时取「付款方姓名」，转出时取「收款方姓名」。
+- 描述由「摘要」、交易对方和「备注」拼成；备注与交易对方相同时不重复，超过 50 个字时截断并加 `...`。
+- 「交易流水号」记为 `order_id`。
 
 ## 配置示例
 
@@ -39,9 +41,9 @@ rules:
     contra_account: Assets:Bank:CMB
 ```
 
-`accounts` 的键是卡号后四位。网银每次导出一张卡的明细，有几张卡就列几项；对账时只把这份文件那张卡对应的账户纳入 Extra 检查。
+`accounts` 的键是卡号后四位。每次导出只含一张卡的明细，有几张卡就列几项；Extra 只检查该文件那张卡对应的账户。
 
-`balance: true` 会在输出末尾追加一条余额断言，金额取这张卡最后一笔交易后的账户余额，日期是该笔交易的次日。
+`balance: true` 时生成余额断言，金额取「账户余额」列，规则见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
@@ -55,28 +57,26 @@ rules:
 | `counterparty_account` | 付款方账号或收款方账号 | 转入取付款方，转出取收款方 |
 | `balance` | 账户余额 | |
 
-默认全部输出，空值会被略去。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.pab_debit.output_metadata` 列出的字段会追加到全局列表上。
+默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
 - 金额一律按人民币处理。
-- 对账范围是这张卡第一笔到最后一笔交易的日期，账本里晚于最后一笔交易的分录不会列为 Extra。
+- 对账范围是这张卡第一笔到最后一笔交易的日期，账本中晚于最后一笔交易的分录不列为 Extra。
 
 ## 输出样例
 
-仓库的 [`examples/pab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/pab_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/pab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/pab_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile 平安银行借记卡流水.xlsx -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-账本里已有的 12 月 27 日晚餐被匹配，不再输出；账本里 12 月 18 日那笔在账单里找不到，被列为 Extra；末尾的余额断言取最后一笔交易后的余额，日期是 12 月 28 日。
-
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 
 <Tab value="账单">
 
-账单文件 `平安银行借记卡流水.xlsx` 不是纯文本，这里不展开，可在 [`examples/pab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/pab_debit) 下载。
+`平安银行借记卡流水.xlsx` 不是纯文本，此处不展示，可从 [`examples/pab_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/pab_debit) 下载。
 
 </Tab>
 
