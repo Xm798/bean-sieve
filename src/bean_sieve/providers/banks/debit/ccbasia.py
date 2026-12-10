@@ -11,7 +11,7 @@ from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
-from ..._tabular import ENGLISH_MONTHS
+from ..._tabular import ENGLISH_MONTH_NAMES, ENGLISH_MONTHS
 from ...base import BaseProvider
 from .._hk_deposit import (
     AmountColumns,
@@ -65,21 +65,6 @@ _VALUE_DATE_X = 260.0
 # Cells of one column start within this many points of each other.
 _X_TOLERANCE = 3.0
 
-# strptime's %B follows the process locale.
-_MONTH_NAMES = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
 _STATEMENT_DATE_RE = re.compile(r"^([A-Z][a-z]+) (\d{1,2}), (\d{4})$")
 _ROW_DATE_RE = re.compile(r"^([A-Z][a-z]{2}) (\d{1,2}), (\d{2})$")
 _BLOCK_RE = re.compile(r"^(\d{12}) - ([A-Z]{3})$")
@@ -184,10 +169,11 @@ class _Reader:
         if len(found) != 1:
             raise self.error(f"page {number} prints no {_DATE_LABEL}")
         match = _STATEMENT_DATE_RE.match(found[0])
-        if match is None or match[1] not in _MONTH_NAMES:
+        month = ENGLISH_MONTH_NAMES.get(match[1]) if match else None
+        if match is None or month is None:
             raise self.error(f"page {number}: unreadable statement date {found[0]!r}")
         try:
-            day = date(int(match[3]), _MONTH_NAMES.index(match[1]) + 1, int(match[2]))
+            day = date(int(match[3]), month, int(match[2]))
         except ValueError:
             raise self.error(
                 f"page {number}: unreadable statement date {found[0]!r}"

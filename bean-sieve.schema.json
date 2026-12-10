@@ -438,6 +438,10 @@
           "description": "Lemfi",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["balance"] } } } }]
         },
+        "revolut": {
+          "description": "Revolut",
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["balance", "counterparty", "card", "original_amount", "original_currency", "exchange_rate"] } } } }]
+        },
         "cncb_debit": {
           "description": "中信银行借记卡",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["summary", "balance", "counterparty_account", "institution", "reference", "card_number", "status"] } } } }]

@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../bean-sieve.schema.json
+
+defaults:
+  currency: USD
+  date_tolerance: 1
+  flag: "!"
+
+providers:
+  revolut:
+    # The key is the currency of the statement's title, "USD Statement".
+    accounts:
+      USD: Assets:Revolut:USD
+    # Takes the exchange fee printed under a foreign-currency card payment.
+    fee_account: Expenses:Bank:Fee
+    balance: true
+
+rules:
+  - description: "^Apple Pay deposit by "
+    contra_account: Liabilities:CreditCard:CardA
+  - description: "^To USD High Yield Savings$"
+    contra_account: Assets:Revolut:Savings
+  - description: "^Standard Delivery Charge$"
+    contra_account: Expenses:Bank:Fee
+  - description: "^Referral reward$"
+    contra_account: Income:Rebate:Revolut
+  - description: "^MERCHANT B$"
+    contra_account: Expenses:Travel

@@ -212,6 +212,23 @@ ENGLISH_MONTHS: dict[str, int] = {
     "Dec": 12,
 }
 
+# Full English month names, matched case-sensitively; strptime's %B follows
+# the process locale.
+ENGLISH_MONTH_NAMES: dict[str, int] = {
+    "January": 1,
+    "February": 2,
+    "March": 3,
+    "April": 4,
+    "May": 5,
+    "June": 6,
+    "July": 7,
+    "August": 8,
+    "September": 9,
+    "October": 10,
+    "November": 11,
+    "December": 12,
+}
+
 
 # Chinese currency names as statements print them. A provider adds its own
 # spellings (e.g. 人民币元) on top of this table.

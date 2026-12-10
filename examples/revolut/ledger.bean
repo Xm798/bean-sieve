@@ -1,0 +1,21 @@
+option "operating_currency" "USD"
+
+2030-03-01 open Assets:Revolut:USD USD
+2030-03-01 open Assets:Revolut:Savings USD
+2030-03-01 open Liabilities:CreditCard:CardA USD
+2030-03-01 open Expenses:Shopping USD
+2030-03-01 open Expenses:Travel
+2030-03-01 open Expenses:Bank:Fee USD
+2030-03-01 open Income:Rebate:Revolut USD
+
+2030-03-03 * "Apple Pay deposit by *0000"
+  Liabilities:CreditCard:CardA  -283.70 USD
+  Assets:Revolut:USD
+
+2030-03-05 * "MERCHANT A"
+  Assets:Revolut:USD  -37.83 USD
+  Expenses:Shopping
+
+2030-03-24 * "store-d" "recorded in the ledger, absent from the statement"
+  Assets:Revolut:USD  -15.77 USD
+  Expenses:Shopping

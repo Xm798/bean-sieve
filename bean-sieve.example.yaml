@@ -239,6 +239,13 @@ providers:
       USD: Assets:Lemfi:USD
     balance: true
 
+  revolut:
+    # Revolut（美国）账户对账单 PDF：键是标题「USD Statement」里的币种代码，目前只支持 USD
+    accounts:
+      USD: Assets:Revolut:USD
+    fee_account: Expenses:Bank:Fee
+    balance: true
+
   cncb_debit:
     # 键是明细第一行账号的后四位
     accounts:

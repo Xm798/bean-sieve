@@ -2278,3 +2278,151 @@ def n26(out_dir: Path) -> None:
         ("+416,86€", "-13,26€", "0,00€", "+403,60€"),
         [],
     )  # fmt: skip
+
+
+@generator("revolut")
+def revolut(out_dir: Path) -> None:
+    # Tops and x positions follow the app's A4 statement. Helvetica keeps Latin
+    # widths close to the app's Roboto; china-s Latin glyphs are a full em wide.
+    pdf = PdfPage(font_size=8.2, fontname="helv")
+    ascender = fitz.Font(pdf.fontname).ascender
+
+    def put(x: float, top: float, text: str, size: float = 8.2) -> None:
+        pdf.put(x, top + ascender * size, text, size)
+
+    def right(x1: float, top: float, text: str, size: float = 8.2) -> None:
+        put(x1 - fitz.get_text_length(text, pdf.fontname, size), top, text, size)
+
+    span = "March 1, 2030 to March 31, 2030"
+    legal = 6.2
+
+    def furniture(number: int) -> None:
+        right(555.6, 69.6, "USD Statement", 20.6)
+        right(553.5, 92.0, "Generated on Apr 2, 2030")
+        right(555.6, 104.4, "Revolut Technologies Inc.")
+        put(85.4, 741.2, "Report lost or stolen card")
+        put(188.2, 740.9, "placeholder-legal-text line one", legal)
+        put(85.4, 751.6, "+1 000 000 0000", 7.4)
+        put(188.2, 753.3, "placeholder-legal-text line two", legal)
+        put(85.4, 762.0, "Get help directly in-app")
+        put(85.4, 772.3, "Scan the QR code", 7.4)
+        put(39.7, 790.1, "© 2030 Revolut Technologies Inc.")
+        # Left of the app's x0: Helvetica's narrower blanks would end the label
+        # past the page number drawn into its gap.
+        put(500.0, 790.1, "Page  of")
+        put(534.6, 790.1, str(number))
+        put(551.0, 790.1, "2")
+
+    def details(top: float, lines: list[tuple[str, str]]) -> None:
+        top += 10.2
+        for text, amount in lines:
+            put(124.8, top, text, 4.5)
+            if amount:
+                put(335.1, top, amount, 4.5)
+            top += 5.25
+
+    furniture(1)
+    put(39.7, 144.0, "TEST USER", 12.4)
+    put(39.7, 170.0, "1 Example St")
+    put(353.0, 170.8, "Account Number")
+    put(432.2, 170.8, "000000000000")
+    put(39.7, 182.4, "Sampletown, ST 00000")
+    put(353.0, 183.2, "ACH routing number")
+    put(432.2, 183.2, "000000000")
+    put(353.0, 205.3, "BIC")
+    put(432.2, 205.3, "TESTUS00")
+
+    put(39.7, 264.8, "Balance summary", 12.4)
+    right(553.5, 293.8, "Closing")
+    for x, label in [
+        (42.7, "Product"),
+        (253.0, "Opening balance"),
+        (335.1, "Money out"),
+        (417.1, "Money in"),
+    ]:
+        put(x, 300.0, label)
+    right(555.6, 306.2, "balance")
+    for top, label in [(325.3, "Account"), (350.0, "Total")]:
+        put(42.7, top, label)
+        put(253.0, top, "$71.02")
+        put(335.1, top, "$169.17")
+        put(417.1, top, "$322.46")
+        right(555.6, top, "$224.31")
+    put(42.7, 335.8, "Where your transactions are remitted", 4.5)
+    put(
+        39.7,
+        369.2,
+        "The balance on your statement might differ from the balance shown in"
+        " your app. The statement balance only reflects completed transactions,"
+        " while the app shows the balance available for use, which accounts for"
+        " pending transactions.",
+        4.5,
+    )
+
+    put(39.7, 411.4, f"Account transactions from {span}", 12.4)
+    for x, label in [
+        (42.7, "Date"),
+        (124.8, "Description"),
+        (335.1, "Money out"),
+        (417.1, "Money in"),
+    ]:
+        put(x, 440.4, label)
+    right(555.6, 440.4, "Balance")
+    card = ("Card: 000000******0000", "")
+    rows: list[tuple[float, str, str, str, str, str, list[tuple[str, str]]]] = [
+        (459.5, "Mar 3, 2030", "Apple Pay deposit by *0000", "", "$283.70",
+         "$354.72", [("From: *0000", "")]),
+        (483.5, "Mar 5, 2030", "MERCHANT A", "$37.83", "", "$316.89",
+         [("Total without Fees", "$37.83"), ("To: MERCHANT A, City-a, ST", ""), card]),
+        (518.0, "Mar 9, 2030", "MERCHANT B", "$20.38", "", "$296.51",
+         [("Standard Exchange Rate outside market hours: $0.20", ""),
+          ("Total without Fees", "$20.18"),
+          ("Revolut Rate $1.00 = 7.19 CNY (ECB rate* $1.00 = 7.21 CNY)", "145.09 CNY"),
+          ("To: MERCHANT B*shop, City-b, CHN", ""), card]),
+        (563.0, "Mar 12, 2030", "Standard Delivery Charge", "$10.71", "", "$285.80",
+         [card]),
+        (587.0, "Mar 18, 2030", "To USD High Yield Savings", "$100.25", "", "$185.55",
+         []),
+        (611.0, "Mar 27, 2030", "Referral reward", "", "$38.76", "$224.31", []),
+    ]  # fmt: skip
+    for top, day, description, money_out, money_in, balance, lines in rows:
+        put(42.7, top, day)
+        put(124.8, top, description)
+        if money_out:
+            put(335.1, top, money_out)
+        if money_in:
+            put(417.1, top, money_in)
+        right(555.6, top, balance)
+        details(top, lines)
+
+    pdf.new_page()
+    furniture(2)
+    put(39.7, 144.0, f"Reverted from {span}", 12.4)
+    for x, label in [
+        (42.7, "Start date"),
+        (124.8, "Description"),
+        (335.1, "Money out"),
+        (417.1, "Money in"),
+    ]:
+        put(x, 173.0, label)
+    put(42.7, 192.2, "Mar 21, 2030")
+    put(124.8, 192.2, "MERCHANT C")
+    put(335.1, 192.2, "$8.96")
+    details(
+        192.2, [("Total without Fees", "$8.96"), ("To: MERCHANT C, City-c", ""), card]
+    )
+    fees = [
+        (258.8, f"Summary of fees from {span}", "$10.91"),
+        (313.5, "Summary of fees (prior month): February", "$2.35"),
+        (368.3, "Summary of fees · Year-to-Date", "$13.26"),
+    ]
+    for top, heading, amount in fees:
+        put(39.7, top, heading, 12.4)
+        put(
+            45.7,
+            top + 31.0,
+            "Total fees paid (total package of services fees and total fees paid)",
+            10.5,
+        )
+        right(549.6, top + 31.0, amount, 10.5)
+    pdf.save(out_dir / "2030-03_Revolut_statement.pdf")

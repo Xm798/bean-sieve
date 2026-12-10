@@ -12,7 +12,12 @@ from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import PdfCell, cell_lines, first_page_text, pdf_cells
-from ..._tabular import ENGLISH_MONTHS, header_columns, read_csv_rows
+from ..._tabular import (
+    ENGLISH_MONTH_NAMES,
+    ENGLISH_MONTHS,
+    header_columns,
+    read_csv_rows,
+)
 from ...base import BaseProvider
 from .._hk_deposit import (
     AMOUNT_RE,
@@ -72,27 +77,9 @@ _SIZE_TOLERANCE = 0.25
 # Cells of one column start within this many points of their header.
 _X_TOLERANCE = 3.0
 
-_FULL_MONTHS = {
-    name: number
-    for number, name in enumerate(
-        (
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ),
-        start=1,
-    )
-}
-_STATEMENT_DATE_RE = re.compile(rf"^(\d{{1,2}}) ({'|'.join(_FULL_MONTHS)}) (\d{{4}})$")
+_STATEMENT_DATE_RE = re.compile(
+    rf"^(\d{{1,2}}) ({'|'.join(ENGLISH_MONTH_NAMES)}) (\d{{4}})$"
+)
 _ROW_DATE_RE = re.compile(rf"^(\d{{1,2}}) ({'|'.join(ENGLISH_MONTHS)})$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _RATE_RE = re.compile(r"^\d+\.\d{6}$")
@@ -193,7 +180,7 @@ class _Reader:
     def read_date(self, number: int, text: str) -> None:
         match = _STATEMENT_DATE_RE.match(text)
         assert match is not None
-        day = date(int(match[3]), _FULL_MONTHS[match[2]], int(match[1]))
+        day = date(int(match[3]), ENGLISH_MONTH_NAMES[match[2]], int(match[1]))
         if self.statement_date is None:
             self.statement_date = day
         elif day != self.statement_date:

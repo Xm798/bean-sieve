@@ -163,6 +163,7 @@ from .banks.debit import (  # noqa: E402, F401
     mybank,
     n26,
     pab,
+    revolut,
     webank,
     welab,
     wise,
