@@ -569,6 +569,11 @@ def _full_reconcile(
             t for t in transactions if date_range[0] <= t.date <= date_range[1]
         ]
 
+    # A printed balance belongs to the row the statement lists it on, so the
+    # balance directives read the rows before a hook merges or drops any.
+    balance_rows = [
+        t for t in transactions if config.get_provider_config(t.provider).balance
+    ]
     transactions = _apply_pre_reconcile_hooks(transactions, context, pset)
 
     sole_accounts = _sole_accounts(transactions, pset, config)
@@ -625,7 +630,13 @@ def _full_reconcile(
         for provider in pset.providers:
             content = provider.post_output(content, result, context)
 
-        content += _generate_balance_directives(transactions, config)
+        # context.date_range is the caller's range; date_range may by now be
+        # the window inferred from the rows.
+        content += _generate_balance_directives(
+            _set_target_accounts(balance_rows, config, preset_rules, sole_accounts),
+            config,
+            context.date_range,
+        )
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(content)
@@ -1137,13 +1148,17 @@ logger = logging.getLogger(__name__)
 def _generate_balance_directives(
     transactions: list[Transaction],
     config: Config,
+    date_range: tuple[date, date] | None = None,
 ) -> str:
     """
     Balance directives for providers configured with ``balance: true``.
 
     Per provider, account and balance currency, the ``balance`` metadata of
     the last row in booking order is asserted the day after its statement
-    period ends, or after its booking date when it has no period.
+    period ends, or after its booking date when it has no period. An explicit
+    ``date_range`` has dropped the rows traded after it, so the directive is
+    dated no later than the day after the range's end, or after the row's
+    booking date when that is later.
     """
     # A row billed in a foreign currency still reports the account's balance
     # in balance_currency, so it belongs with that currency's rows.
@@ -1187,6 +1202,11 @@ def _generate_balance_directives(
             balance_date = last_txn.statement_period[1] + timedelta(days=1)
         else:
             balance_date = last_txn.booked_date + timedelta(days=1)
+        if date_range:
+            balance_date = min(
+                balance_date,
+                max(date_range[1], last_txn.booked_date) + timedelta(days=1),
+            )
 
         lines.append(
             BeancountWriter.format_balance(

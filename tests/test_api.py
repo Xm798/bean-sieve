@@ -334,6 +334,176 @@ def test_balance_follows_statement_order_among_same_moment_rows():
     )
 
 
+@pytest.mark.parametrize(
+    ("period_end", "post_day", "expected_day"),
+    [
+        # The statement ends inside the range: dated as without a range.
+        (date(2030, 9, 20), None, "2030-09-21"),
+        # The statement runs past the range, whose later rows were dropped.
+        (date(2030, 9, 30), None, "2030-09-26"),
+        # The last kept row books after the range ends.
+        (date(2030, 9, 30), 27, "2030-09-28"),
+    ],
+)
+def test_balance_date_under_an_explicit_date_range(
+    period_end: date, post_day: int | None, expected_day: str
+):
+    from bean_sieve.api import _generate_balance_directives
+
+    cfg = Config(providers={"fake_debit": ProviderConfig(balance=True)})
+    row = _balance_row(trade_day=10, post_day=post_day, balance="70.00")
+    row.statement_period = (date(2030, 9, 1), period_end)
+
+    assert _generate_balance_directives(
+        [row], cfg, date_range=(date(2030, 9, 1), date(2030, 9, 25))
+    ) == (f"\n{expected_day} balance Assets:Bank:A  70.00 HKD\n")
+
+
+def test_balance_under_a_date_range_reads_the_statement_of_the_last_row():
+    """Of two statements of one account, the last kept row's sets the date."""
+    from bean_sieve.api import _generate_balance_directives
+
+    cfg = Config(providers={"fake_debit": ProviderConfig(balance=True)})
+    first = _balance_row(trade_day=10, balance="10.00")
+    first.statement_period = (date(2030, 9, 1), date(2030, 9, 15))
+    second = _balance_row(trade_day=20, balance="20.00")
+    second.statement_period = (date(2030, 9, 16), date(2030, 9, 30))
+    date_range = (date(2030, 9, 1), date(2030, 9, 25))
+
+    assert _generate_balance_directives([first, second], cfg, date_range) == (
+        "\n2030-09-26 balance Assets:Bank:A  20.00 HKD\n"
+    )
+    assert _generate_balance_directives([first], cfg, date_range) == (
+        "\n2030-09-16 balance Assets:Bank:A  10.00 HKD\n"
+    )
+
+
+class _PlacedBalanceProvider(BaseProvider):
+    provider_id = "fake_placed"
+    provider_name = "Fake Placed"
+    supported_formats = [".csv"]
+
+    def parse(self, _file_path: Path) -> list[Transaction]:
+        def row(day: int, balance: str, card: str | None, **metadata: str):
+            return Transaction(
+                date=date(2030, 9, day),
+                amount=Decimal("10.00"),
+                currency="CNY",
+                description=f"row-{balance}",
+                provider=self.provider_id,
+                card_last4=card,
+                metadata={"balance": balance, **metadata},
+            )
+
+        return [
+            row(3, "30.00", "1111"),
+            row(4, "40.00", None, method="wallet-m"),
+            row(5, "50.00", "9999"),
+        ]
+
+
+def test_balance_places_rows_like_the_matching_pipeline(tmp_path, monkeypatch):
+    """
+    A row is asserted on the account matching places it on: its card in the
+    provider's accounts, or its method in account_mappings; a row nothing
+    places asserts nothing.
+    """
+    output = tmp_path / "pending.bean"
+
+    _reconcile_cards(
+        tmp_path,
+        monkeypatch,
+        _PlacedBalanceProvider,
+        """\
+        account_mappings:
+          - pattern: wallet-m
+            account: Assets:Bank:M
+        providers:
+          fake_placed:
+            accounts:
+              "1111": Assets:Bank:A
+            balance: true
+        """,
+        "1900-01-01 open Assets:Bank:A\n",
+        output,
+    )
+
+    assert output.read_text(encoding="utf-8").endswith(
+        "\n"
+        "2030-09-04 balance Assets:Bank:A  30.00 CNY\n"
+        "2030-09-05 balance Assets:Bank:M  40.00 CNY\n"
+    )
+
+
+class _BalanceProvider(BaseProvider):
+    """Three cards; each card's last row is one a later step removes."""
+
+    provider_id = "fake_balance"
+    provider_name = "Fake Balance"
+    supported_formats = [".csv"]
+    refund_by_description = True
+
+    def parse(self, _file_path: Path) -> list[Transaction]:
+        def row(day: int, amount: str, description: str, card: str, balance: str):
+            return Transaction(
+                date=date(2030, 1, day),
+                amount=Decimal(amount),
+                currency="CNY",
+                description=description,
+                provider=self.provider_id,
+                card_last4=card,
+                metadata={"balance": balance},
+            )
+
+        return [
+            row(2, "10.00", "purchase-a", "1111", "90.00"),
+            row(5, "-10.00", "退款-a", "1111", "100.00"),
+            row(3, "5.00", "purchase-b", "3333", "50.00"),
+            row(7, "3.00", "ignored-c", "3333", "47.00"),
+            row(4, "8.00", "purchase-d", "2222", "500.00"),
+        ]
+
+
+def test_rows_removed_after_matching_still_carry_the_balance(tmp_path, monkeypatch):
+    """
+    Refund-paired and rule-ignored rows leave the output but still assert
+    their balance; a card the card_filter drops asserts none.
+    """
+    output = tmp_path / "pending.bean"
+
+    result = _reconcile_cards(
+        tmp_path,
+        monkeypatch,
+        _BalanceProvider,
+        """\
+        providers:
+          fake_balance:
+            accounts:
+              "1111": Assets:Bank:A
+              "2222": Assets:Bank:B
+              "3333": Assets:Bank:C
+            card_filter:
+              exclude: ["2222"]
+            ignore_refund_pairs: true
+            balance: true
+        rules:
+          - description: "^ignored-c$"
+            ignore: true
+        """,
+        "1900-01-01 open Assets:Bank:A\n",
+        output,
+    )
+
+    assert [t.description for t in result.processed] == ["purchase-b"]
+    assert len(result.match_result.ignored_refund_pairs) == 1
+    content = output.read_text(encoding="utf-8")
+    assert content.endswith(
+        "\n"
+        "2030-01-06 balance Assets:Bank:A  100.00 CNY\n"
+        "2030-01-08 balance Assets:Bank:C  47.00 CNY\n"
+    )
+
+
 def test_full_reconcile_post_output_precedes_balance_block(tmp_path, monkeypatch):
     from datetime import date
     from decimal import Decimal
@@ -580,9 +750,10 @@ class _TwoCardProvider(BaseProvider):
 def _reconcile_cards(
     tmp_path: Path,
     monkeypatch,
-    provider_cls: type[_TwoCardProvider],
+    provider_cls: type[BaseProvider],
     config_yaml: str,
     ledger_text: str,
+    output_path: Path | None = None,
 ) -> ReconcileResult:
     monkeypatch.setitem(PROVIDERS, provider_cls.provider_id, provider_cls)
     statement = tmp_path / "statement.csv"
@@ -595,6 +766,7 @@ def _reconcile_cards(
         [statement],
         ledger,
         config_path=config_file,
+        output_path=output_path,
         provider_id=provider_cls.provider_id,
     )
 

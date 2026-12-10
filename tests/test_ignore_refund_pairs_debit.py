@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import logging
-from itertools import pairwise
 from pathlib import Path
 
-import fitz
 import pytest
 from beancount import loader as beancount_loader
 
@@ -12,6 +10,7 @@ from tests.helpers import (
     refund_pair_warnings,
     run_full_reconcile,
     run_full_reconcile_with_output,
+    write_zabank_pdf,
 )
 from tests.providers.test_cmb_debit import create_cmb_debit_csv, create_cmb_debit_pdf
 from tests.providers.test_cmbc_debit import _CARD as CMBC_CARD
@@ -92,79 +91,69 @@ option "operating_currency" "CNY"
 
 
 def _write_zabank_pdf(path: Path) -> Path:
-    cols = [30, 95, 390, 450, 515, 580]
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-
-    def put(x: float, y: float, text: str) -> None:
-        page.insert_text((x, y), text, fontsize=5.0, fontname="china-s")
-
-    def draw_table(top: float, rows: list[list[str]]) -> float:
-        y = top
-        for row in rows:
-            h = max(c.count("\n") + 1 for c in row) * 9.0 + 4
-            for (x0, x1), cell in zip(pairwise(cols), row, strict=True):
-                page.draw_rect(fitz.Rect(x0, y, x1, y + h), color=(0, 0, 0), width=0.5)
-                for j, line in enumerate(cell.split("\n")):
-                    put(x0 + 2, y + 7 + j * 9.0, line)
-            y += h
-        return y
-
-    header = [
-        "Date 日期",
-        "Transaction Details 交易详情",
-        "Deposit 存入",
-        "Withdrawal 支出",
-        "Balance 结余",
-    ]
-    put(40, 60, "ZA Bank 众安银行 Consolidated Statement 综合月结单")
-    put(40, 72, "01 Mar 2030 - 31 Mar 2030")
-    put(40, 100, "HKD Savings 港元活期储蓄")
-    y = draw_table(
-        110,
+    return write_zabank_pdf(
+        path,
+        "01 Mar 2030 - 31 Mar 2030",
         [
-            header,
-            ["05 Mar 2030", "Card spending\nSHOP*B", "", "85.00", "915.00"],
-            ["08 Mar 2030", "Card spending\nrefund\nSHOP*B", "85.00", "", "1,000.00"],
-            ["10 Mar 2030", "Card spending\nSHOP*C", "", "60.00", "940.00"],
-            ["12 Mar 2030", "Transfer in 转入\nCORP*REFUND", "60.00", "", "1,000.00"],
-            [
-                "13 Mar 2030",
-                "FPS inward\n存入\nACME REFUND LTD",
-                "60.00",
-                "",
-                "1,060.00",
-            ],
-            ["20 Mar 2030", "Annual fee\nBANK*FEE", "", "50.00", "1,010.00"],
-            ["22 Mar 2030", "Annual fee refund\n年费返还", "50.00", "", "1,060.00"],
-            ["24 Mar 2030", "Card spending\nSHOP*T", "", "40.00", "1,020.00"],
-            ["25 Mar 2030", "Tax refund\n退税", "40.00", "", "1,060.00"],
+            (
+                "HKD Savings 港元活期储蓄",
+                [
+                    ["05 Mar 2030", "Card spending\nSHOP*B", "", "85.00", "915.00"],
+                    [
+                        "08 Mar 2030",
+                        "Card spending\nrefund\nSHOP*B",
+                        "85.00",
+                        "",
+                        "1,000.00",
+                    ],
+                    ["10 Mar 2030", "Card spending\nSHOP*C", "", "60.00", "940.00"],
+                    [
+                        "12 Mar 2030",
+                        "Transfer in 转入\nCORP*REFUND",
+                        "60.00",
+                        "",
+                        "1,000.00",
+                    ],
+                    [
+                        "13 Mar 2030",
+                        "FPS inward\n存入\nACME REFUND LTD",
+                        "60.00",
+                        "",
+                        "1,060.00",
+                    ],
+                    ["20 Mar 2030", "Annual fee\nBANK*FEE", "", "50.00", "1,010.00"],
+                    [
+                        "22 Mar 2030",
+                        "Annual fee refund\n年费返还",
+                        "50.00",
+                        "",
+                        "1,060.00",
+                    ],
+                    ["24 Mar 2030", "Card spending\nSHOP*T", "", "40.00", "1,020.00"],
+                    ["25 Mar 2030", "Tax refund\n退税", "40.00", "", "1,060.00"],
+                ],
+            ),
+            (
+                "CNY 人民币",
+                [
+                    [
+                        "15 Mar 2030",
+                        "Card spending\n消费\nALIPAY*SHOP-A",
+                        "",
+                        "120.00",
+                        "880.00",
+                    ],
+                    [
+                        "18 Mar 2030",
+                        "Card spending reversal\n消费冲正\nALIPAY*SHOP-A",
+                        "120.00",
+                        "",
+                        "1,000.00",
+                    ],
+                ],
+            ),
         ],
     )
-    put(40, y + 30, "CNY 人民币")
-    draw_table(
-        y + 40,
-        [
-            header,
-            [
-                "15 Mar 2030",
-                "Card spending\n消费\nALIPAY*SHOP-A",
-                "",
-                "120.00",
-                "880.00",
-            ],
-            [
-                "18 Mar 2030",
-                "Card spending reversal\n消费冲正\nALIPAY*SHOP-A",
-                "120.00",
-                "",
-                "1,000.00",
-            ],
-        ],
-    )
-    doc.save(path)
-    doc.close()
-    return path
 
 
 def test_zabank_debit_pairs_chinese_and_english_refund_details_across_lines(

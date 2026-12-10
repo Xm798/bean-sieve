@@ -1,11 +1,14 @@
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from bean_sieve.api import full_reconcile
 from bean_sieve.core.types import Transaction
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.banks.debit.zabank import ZABankProvider
+from tests.helpers import write_zabank_pdf
 
 
 class TestZABankProvider:
@@ -245,6 +248,33 @@ class TestZABankExchangeMerge:
         assert merged.price_currency == "HKD"
         assert "CNY→HKD" in merged.description
 
+    def test_balance_of_the_bought_section_survives_the_merge(self, tmp_path: Path):
+        """The exchange is the CNY section's last row; the merge keeps its HKD row."""
+        statement = _write_exchange_pdf(tmp_path / "zabank_203105.pdf")
+        config = tmp_path / "bean-sieve.yaml"
+        config.write_text(
+            "providers:\n"
+            "  zabank_debit:\n"
+            "    accounts:\n"
+            "      HKD: Assets:Bank:ZABank\n"
+            "      CNY: Assets:Bank:ZABank\n"
+            "    balance: true\n",
+            encoding="utf-8",
+        )
+        ledger = tmp_path / "ledger.bean"
+        ledger.write_text("2030-01-01 open Assets:Bank:ZABank\n", encoding="utf-8")
+        out = tmp_path / "out.bean"
+
+        result = full_reconcile(
+            [statement], ledger, config_path=config, output_path=out
+        )
+
+        assert len(result.processed) == 3
+        assert re.findall(r"^.* balance .*$", out.read_text(), re.M) == [
+            "2031-06-01 balance Assets:Bank:ZABank  700.00 CNY",
+            "2031-06-01 balance Assets:Bank:ZABank  1587.00 HKD",
+        ]
+
     def test_unpaired_exchange_kept(self):
         lone = Transaction(
             date=date(2026, 3, 31),
@@ -359,3 +389,46 @@ class TestZABankContentDetection:
 
         with patch("fitz.open", return_value=mock_doc):
             assert not ZABankProvider._match_content(tmp_path / "test.pdf")
+
+
+def _write_exchange_pdf(path: Path) -> Path:
+    """One exchange of 713.00 HKD for 600.00 CNY, the CNY section's last row."""
+    exchange = (
+        "Currency exchange 货币兑换\n"
+        "sell卖出 HKD 713.00 buy买入 CNY 600.00\n"
+        "Transaction number 交易编号: 310510000001"
+    )
+    return write_zabank_pdf(
+        path,
+        "01 May 2031 - 31 May 2031",
+        [
+            (
+                "HKD Savings 港元活期储蓄",
+                [
+                    ["01 May 2031", "Opening balance 上期结余", "", "", "2,000.00"],
+                    ["12 May 2031", exchange, "", "713.00", "1,287.00"],
+                    [
+                        "20 May 2031",
+                        "Transfer in 转入\nPAYER*A",
+                        "300.00",
+                        "",
+                        "1,587.00",
+                    ],
+                ],
+            ),
+            (
+                "CNY 人民币",
+                [
+                    ["01 May 2031", "Opening balance 上期结余", "", "", "500.00"],
+                    [
+                        "05 May 2031",
+                        "Card spending 消费\nSHOP*B",
+                        "",
+                        "400.00",
+                        "100.00",
+                    ],
+                    ["12 May 2031", exchange, "600.00", "", "700.00"],
+                ],
+            ),
+        ],
+    )

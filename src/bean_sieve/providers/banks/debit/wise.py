@@ -136,11 +136,11 @@ class WiseProvider(BaseProvider):
             for i, cells in enumerate(table[1:], 1)
         ]
         self._check_file(file_path, rows)
-        fees = self._fold_fees(file_path, rows)
+        fee_rows = self._fold_fees(file_path, rows)
 
         transactions = [
             self._to_transaction(
-                file_path, row, fees.get(row.id) if row.tx_type == "DEBIT" else None
+                file_path, row, fee_rows.get(row.id) if row.tx_type == "DEBIT" else None
             )
             for row in reversed(rows)
             if not row.is_fee
@@ -328,12 +328,12 @@ class WiseProvider(BaseProvider):
                 )
 
     @staticmethod
-    def _fold_fees(file_path: Path, rows: list[_Row]) -> dict[str, Decimal]:
-        """Return each fee-paying DEBIT row's fee by id, checked against its fee row."""
+    def _fold_fees(file_path: Path, rows: list[_Row]) -> dict[str, _Row]:
+        """Return each fee-paying DEBIT row's fee row by id, checked against it."""
         parents = {
             row.id: row for row in rows if not row.is_fee and row.tx_type == "DEBIT"
         }
-        fees: dict[str, Decimal] = {}
+        fee_rows: dict[str, _Row] = {}
         for row in rows:
             if not row.is_fee:
                 continue
@@ -353,25 +353,29 @@ class WiseProvider(BaseProvider):
                     f"({row.details_type}) does not match {parent_id}'s Total fees "
                     f"{parent.total_fees} ({parent.details_type})"
                 )
-            fees[parent_id] = -row.amount
+            fee_rows[parent_id] = row
         for parent in parents.values():
-            if parent.total_fees and parent.id not in fees:
+            if parent.total_fees and parent.id not in fee_rows:
                 raise ValueError(
                     f"{file_path}: row {parent.line}: Total fees {parent.total_fees} "
                     f"of {parent.id} has no fee row"
                 )
-        return fees
+        return fee_rows
 
     def _to_transaction(
-        self, file_path: Path, row: _Row, fee: Decimal | None
+        self, file_path: Path, row: _Row, fee_row: _Row | None
     ) -> Transaction:
         cells = row.cells
+        fee = -fee_row.amount if fee_row else None
+        # The folded row ends where the later of the pair leaves the balance;
+        # the file lists rows newest first.
+        closing = fee_row if fee_row and fee_row.line < row.line else row
         currency = cells["Currency"]
         details_type = row.details_type
         is_return = row.tx_type == "CREDIT" and details_type == "TRANSFER"
 
         metadata: dict[str, object] = {
-            "balance": cells["Running Balance"],
+            "balance": closing.cells["Running Balance"],
             "type": details_type,
         }
         if cells["Payment Reference"]:

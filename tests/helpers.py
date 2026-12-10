@@ -2,8 +2,10 @@ import base64
 import logging
 from collections.abc import Sequence
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
+import fitz
 from openpyxl import Workbook
 
 from bean_sieve.api import full_reconcile
@@ -275,3 +277,45 @@ def write_detail_csv(
 
 def refund_pair_warnings(caplog) -> list[logging.LogRecord]:
     return [r for r in caplog.records if "ignore_refund_pairs" in r.message]
+
+
+_ZABANK_HEADER = [
+    "Date 日期",
+    "Transaction Details 交易详情",
+    "Deposit 存入",
+    "Withdrawal 支出",
+    "Balance 结余",
+]
+
+
+def write_zabank_pdf(
+    path: Path, period: str, sections: Sequence[tuple[str, list[list[str]]]]
+) -> Path:
+    """A ZA Bank consolidated statement: one table per (heading, rows) section."""
+    cols = [30, 95, 390, 450, 515, 580]
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+
+    def put(x: float, y: float, text: str) -> None:
+        page.insert_text((x, y), text, fontsize=5.0, fontname="china-s")
+
+    def draw_table(top: float, rows: list[list[str]]) -> float:
+        y = top
+        for row in rows:
+            h = max(c.count("\n") + 1 for c in row) * 9.0 + 4
+            for (x0, x1), cell in zip(pairwise(cols), row, strict=True):
+                page.draw_rect(fitz.Rect(x0, y, x1, y + h), color=(0, 0, 0), width=0.5)
+                for j, line in enumerate(cell.split("\n")):
+                    put(x0 + 2, y + 7 + j * 9.0, line)
+            y += h
+        return y
+
+    put(40, 60, "ZA Bank 众安银行 Consolidated Statement 综合月结单")
+    put(40, 72, period)
+    y = 70.0
+    for heading, rows in sections:
+        put(40, y + 30, heading)
+        y = draw_table(y + 40, [_ZABANK_HEADER, *rows])
+    doc.save(path)
+    doc.close()
+    return path

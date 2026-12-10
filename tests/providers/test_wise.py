@@ -1,6 +1,7 @@
 import csv
 import io
-from datetime import date, time
+import re
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -267,6 +268,29 @@ class TestParse:
             assert txn.statement_period == (date(2031, 3, 2), date(2031, 3, 8))
             assert "Payee Account Number" not in txn.metadata
 
+    @pytest.mark.parametrize("fee_newer", [False, True])
+    def test_folded_row_keeps_the_balance_after_both_rows(
+        self, tmp_path: Path, fee_newer: bool
+    ) -> None:
+        rows = (
+            [
+                DEPOSIT,
+                _with(CONVERSION_SELL, Running_Balance="229.77"),
+                _with(
+                    CONVERSION_FEE,
+                    Date_Time="03-03-2031 10:00:00.202",
+                    Running_Balance="228.55",
+                ),
+            ]
+            if fee_newer
+            else [DEPOSIT, CONVERSION_FEE, CONVERSION_SELL]
+        )
+
+        _, exchange = _parse(tmp_path, rows)
+
+        assert exchange.fee == Decimal("1.22")
+        assert exchange.metadata["balance"] == "228.55"
+
     def test_other_currency_rows(self, tmp_path: Path) -> None:
         txns = WiseProvider().parse(_write(tmp_path / "usd.csv", USD_ROWS))
 
@@ -454,7 +478,11 @@ providers:
 
 
 def _reconcile(
-    tmp_path: Path, paths: list[Path], config: str = CONFIG, keep_overlap: bool = False
+    tmp_path: Path,
+    paths: list[Path],
+    config: str = CONFIG,
+    keep_overlap: bool = False,
+    date_range: tuple[date, date] | None = None,
 ):
     config_path = tmp_path / "bean-sieve.yaml"
     config_path.write_text(config, encoding="utf-8")
@@ -467,6 +495,7 @@ def _reconcile(
         config_path=config_path,
         output_path=out,
         keep_overlap=keep_overlap,
+        date_range=date_range,
     )
     return result, out.read_text(encoding="utf-8")
 
@@ -570,3 +599,182 @@ class TestReconcile:
         assert len(missing) == 7
         assert [t.order_id for t in missing].count("BALANCE-7100000001") == 1
         assert text.count("Assets:Bank:Wise  345.31 USD @@ 308.31 EUR") == 1
+
+
+class TestBalance:
+    """`balance: true` asserts each currency file's last Running Balance."""
+
+    CONFIG = CONFIG + "    balance: true\n"
+    LAYOUTS = (
+        "last_of_bought",
+        "last_of_sold",
+        "last_of_both",
+        "last_of_both_after_earlier_rows",
+        "in_the_middle",
+        "fee",
+    )
+
+    @staticmethod
+    def _chain(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+        """Fill in Running Balance, oldest row first."""
+        balance = Decimal(0)
+        chained = []
+        for row in rows:
+            balance += Decimal(row["Amount"])
+            chained.append(_with(row, Running_Balance=f"{balance:.2f}"))
+        return chained
+
+    @staticmethod
+    def _deposit(n: int, stamp: str, amount: str, currency: str) -> dict[str, str]:
+        return _row(
+            f"TRANSFER-75000000{n}",
+            stamp,
+            amount,
+            "",
+            "CREDIT",
+            "DEPOSIT",
+            currency=currency,
+        )
+
+    @staticmethod
+    def _payment(n: int, stamp: str, amount: str, currency: str) -> dict[str, str]:
+        return _row(
+            f"TRANSFER-76000000{n}",
+            stamp,
+            amount,
+            "",
+            "DEBIT",
+            "TRANSFER",
+            currency=currency,
+        )
+
+    @staticmethod
+    def _conversion(
+        fee: str | None = None,
+    ) -> tuple[dict[str, str], dict[str, str], dict[str, str] | None]:
+        """Sell 400.00 EUR (fee included) for 480.00 USD on 2032-05-10."""
+        exchange = {
+            "Exchange_From": "EUR",
+            "Exchange_To": "USD",
+            "Exchange_Rate": "1.20000",
+            "Exchange_To_Amount": "480.00",
+        }
+        stamp = "10-05-2032 10:00:00.201"
+        sold = Decimal("400.00") - Decimal(fee or 0)
+        sell = _row(
+            "BALANCE-7700000001",
+            stamp,
+            f"-{sold:.2f}",
+            "",
+            "DEBIT",
+            "CONVERSION",
+            total_fees=fee or "0.00",
+            **exchange,
+        )
+        buy = _row(
+            "BALANCE-7700000001",
+            stamp,
+            "480.00",
+            "",
+            "CREDIT",
+            "CONVERSION",
+            currency="USD",
+            **exchange,
+        )
+        fee_row = (
+            _row(
+                "FEE-BALANCE-7700000001",
+                "10-05-2032 10:00:00.200",
+                f"-{fee}",
+                "",
+                "DEBIT",
+                "CONVERSION",
+                total_fees="0",
+            )
+            if fee
+            else None
+        )
+        return sell, buy, fee_row
+
+    @classmethod
+    def _files(cls, layout: str) -> tuple[list[dict], list[dict]]:
+        sell, buy, fee_row = cls._conversion("4.00" if layout == "fee" else None)
+        eur_before = cls._deposit(1, "02-05-2032 09:00:00.100", "1000.00", "EUR")
+        usd_before = cls._deposit(2, "01-05-2032 09:00:00.100", "100.00", "USD")
+        eur_after = cls._payment(1, "15-05-2032 09:00:00.100", "-50.00", "EUR")
+        usd_after = cls._payment(2, "16-05-2032 09:00:00.100", "-20.00", "USD")
+        eur, usd = {
+            "last_of_bought": ([eur_before, sell, eur_after], [usd_before, buy]),
+            "last_of_sold": ([eur_before, sell], [buy, usd_after]),
+            "last_of_both": ([eur_before, sell], [buy]),
+            "last_of_both_after_earlier_rows": ([eur_before, sell], [usd_before, buy]),
+            "in_the_middle": (
+                [eur_before, sell, eur_after],
+                [usd_before, buy, usd_after],
+            ),
+            "fee": ([eur_before, fee_row, sell], [usd_before, buy]),
+        }[layout]
+        return cls._chain(eur), cls._chain(usd)
+
+    @staticmethod
+    def _directives(text: str) -> dict[str, tuple[str, str]]:
+        return {
+            currency: (day, amount)
+            for day, amount, currency in re.findall(
+                r"^(\S+) balance Assets:Bank:Wise\s+(\S+) (\S+)$", text, re.M
+            )
+        }
+
+    @staticmethod
+    def _closing(rows: list[dict[str, str]]) -> tuple[str, str]:
+        last = rows[-1]
+        day = datetime.strptime(last["Date"], "%d-%m-%Y").date()
+        return (day + timedelta(days=1)).isoformat(), last["Running Balance"]
+
+    @pytest.mark.parametrize("layout", LAYOUTS)
+    def test_each_currency_asserts_its_file_closing_balance(
+        self, tmp_path: Path, layout: str
+    ) -> None:
+        eur, usd = self._files(layout)
+        paths = [
+            _write(tmp_path / "eur.csv", eur),
+            _write(tmp_path / "usd.csv", usd),
+        ]
+        result, text = _reconcile(tmp_path, paths, self.CONFIG)
+
+        assert [t.order_id for t in result.processed].count("BALANCE-7700000001") == 1
+        assert self._directives(text) == {
+            "EUR": self._closing(eur),
+            "USD": self._closing(usd),
+        }
+
+    @pytest.mark.parametrize(
+        ("date_range", "expected"),
+        [
+            # The file runs past the range: the balance before the cut row,
+            # asserted the day after the range ends.
+            ((date(2032, 5, 1), date(2032, 5, 20)), ("2032-05-21", "1000.00")),
+            # The file lies inside the range: as without a range.
+            ((date(2032, 5, 1), date(2032, 5, 31)), ("2032-05-26", "950.00")),
+        ],
+    )
+    def test_explicit_date_range(
+        self,
+        tmp_path: Path,
+        date_range: tuple[date, date],
+        expected: tuple[str, str],
+    ) -> None:
+        rows = self._chain(
+            [
+                self._deposit(1, "02-05-2032 09:00:00.100", "1000.00", "EUR"),
+                self._payment(1, "25-05-2032 09:00:00.100", "-50.00", "EUR"),
+            ]
+        )
+        _, text = _reconcile(
+            tmp_path,
+            [_write(tmp_path / "eur.csv", rows)],
+            self.CONFIG,
+            date_range=date_range,
+        )
+
+        assert self._directives(text) == {"EUR": expected}
