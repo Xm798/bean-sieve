@@ -1,0 +1,111 @@
+---
+title: 建银亚洲
+description: 解析中国建设银行（亚洲）月结单 PDF 里的储蓄账户交易，与账本对账
+---
+
+## 账单下载方式
+
+登录建银亚洲网上银行或手机银行，在电子月结单页面选择月份，下载存款账户月结单 PDF。一份文件包含名下各储蓄账户、各币种的交易。
+
+## 支持的文件格式与识别方式
+
+<ProviderFacts id="ccbasia_debit" />
+
+文件名可以随意取，Bean-Sieve 只看内容：PDF 第一页同时出现「財務總結(港元等值)」「Financial Summary(HKD Equiv.)」和「戶口結餘綜合概況」才识别为建银亚洲月结单。银行名称只印在徽标图片里，不作为依据；建银亚洲的信用卡月结单和扫描件形式的存款通知书不会被认成这一家。
+
+月结单第一页是财务总结和户口结余概况，不解析。交易从第二页的「戶口進支記錄 Detailed Account Activities」开始：
+
+- 标题下面紧接中英双语表头：帳戶/交易日期、詳情、生效日、存入、支出、結餘。
+- 只认两种账户产品：「多種貨幣儲蓄戶口 / Multi-Currency Statement Savings Account」和「月結單儲蓄戶口 / Statement Savings Account」。每个产品下按「账号 - 币种」（如 `000000000300 - HKD`）分段，同一个账号可以有几个币种段。
+- 每段以「上次結餘 BALANCE B/F」开头，以「結餘 ENDING BALANCE」结尾，这两行不作为交易输出。
+- 交易行的最后一行是中英相连的交易类型（如 `轉帳Fund Transfer`、`結息Interest Payment`）；类型前面的几行是银行给出的说明，Bean-Sieve 用空格把它们接成描述，没有说明时以交易类型作为描述。
+- 金额右对齐，按金额右边缘落在哪一列判断是存入、支出还是结余。存入记为收入，支出记为支出。
+- 交易表之后的定期存款表和末尾的说明文字（后面几页可能重复章节标题）不解析；末尾没有文字的空白页跳过。
+
+月结单不印账单周期。「上次結餘」的日期是上一期的月结单日期，「結餘」行的日期是本期月结单日期（页眉的「日期 Statement Date」），账单周期取「上次結餘」日期的次日到月结单日期。Bean-Sieve 不假定固定的账单日。交易日期只印两位年份，世纪按月结单日期补全。
+
+每段从上次结余起逐行加减金额，每一行都要等于该行印的结余，最后要等于「結餘」行；对不上说明漏读或误读了一行，整份文件报错。以下情况同样报错并指出文件，不做猜测：
+
+- 各页的月结单日期不一致，或某段的「結餘」行日期不是月结单日期；
+- 某一段没有「上次結餘」行（见过的月结单每段都有，首次出现的币种段也印一行零余额），或各段的上次结余日期不同；
+- 交易日期不在账单周期内；
+- 交易表跨页（尚未见过这种版面），或在定期存款表、末尾说明之后以及后面的页面上又出现交易表头、账户产品或「账号 - 币种」段落；
+- 出现未见过的账户产品、交易行最后一行不是中英交易类型、「生效日」列有内容、某行没有印结余；
+- 两个账号的后四位相同，或同一账号出现在两个产品下；
+- 余额带负号或「DR」等未见过的写法，或任何认不出的行。
+
+## 配置示例
+
+```yaml title="bean-sieve.yaml" config
+providers:
+  ccbasia_debit:
+    balance: true
+    accounts:
+      "0300": Assets:Bank:CCBAsia:MultiCurrency
+      "0400": Assets:Bank:CCBAsia:Savings
+
+rules:
+  - description: "^結息"
+    contra_account: Income:Bank:Interest
+```
+
+`accounts` 的键是账号的后四位。同一账号下的各币种段记在同一个账户里，交易的币种取自所在的币种段。每个账号都覆盖整个账单周期，没有交易的账号也一样：账本里落在周期内、月结单里却没有的分录列为 Extra。同一账号周期重叠的几份月结单一起传入时，只采纳命令行上靠前的一份。`card_filter` 按后四位筛选账号。
+
+`balance: true` 时，每个有交易的账户、币种在账单周期结束的次日生成一条余额断言，金额是该币种最后一笔交易后的结余。
+
+## 解析出的元数据字段
+
+| 字段 | 来源列 | 说明 |
+| :--- | :--- | :--- |
+| `transaction_type` | 詳情 | 交易行最后一行的中英交易类型，如 `轉帳Fund Transfer`、`結息Interest Payment`、`劃款Transferral` |
+| `balance` | 結餘 | 该笔交易后的余额，不含千分位逗号 |
+
+默认全部输出。要只输出其中几项，在 `defaults.output_metadata` 里列出字段名；`providers.ccbasia_debit.output_metadata` 列出的字段会追加到全局列表上。
+
+## 已知限制
+
+- 只支持见过的版面：两种储蓄账户产品，交易表完整印在一页上。往来账户等其他产品，或交易多到跨页的月结单会报错。
+- 「生效日」列从未见过有内容，出现时报错。
+- 每个币种段都必须以「上次結餘」行开头，缺这一行的月结单报错，不按零余额推算。
+- 余额断言按 Beancount 账户和币种各取一条，金额是该币种最后一笔交易（按日期）所在账号的结余。两个都持有港元的账号映射到同一个 Beancount 账户时，这个账户里是两个账号的港元之和，断言却只取其中一个账号的结余，会对不上；需要 `balance: true` 时请把每个账号映射到各自的账户。
+- 交易没有稳定的编号，`order_id` 为空；不提取交易对方，规则请按描述匹配。
+- 手续费、换汇、冲正等交易尚未见过；透支时余额的印法未见过，带负号或 `DR` 的余额会报错。
+- 交易从 PDF 的文字层读取，扫描件或图片转成的 PDF 读不出交易。
+
+## 输出样例
+
+仓库的 [`examples/ccbasia_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/ccbasia_debit) 目录是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+
+```bash
+bean-sieve reconcile ccbasia_203003.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
+```
+
+月结单日期为 2030 年 3 月 31 日，上次结余日期为 2 月 28 日，账单周期是 3 月 1 日到 3 月 31 日。账号 `0300` 有港元和人民币两段，账号 `0400` 没有交易。账本里的工资和人民币转入被匹配；港元转出、人民币转入定期存款和利息输出为待录入分录；3 月 18 日记在 `0400` 账户上的 store-f 在周期内、月结单里没有，被列为 Extra。输出末尾为 `0300` 账户的港元和人民币各追加一条 4 月 1 日的余额断言。
+
+<Tabs items={['账单', '配置', '已有账本', '输出']}>
+
+<Tab value="账单">
+
+账单文件 `ccbasia_203003.pdf` 不是纯文本，这里不展开，可在 [`examples/ccbasia_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/ccbasia_debit) 下载。
+
+</Tab>
+
+<Tab value="配置">
+
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/ccbasia_debit/bean-sieve.yaml</include>
+
+</Tab>
+
+<Tab value="已有账本">
+
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/ccbasia_debit/ledger.bean</include>
+
+</Tab>
+
+<Tab value="输出">
+
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/ccbasia_debit/expected.bean</include>
+
+</Tab>
+
+</Tabs>

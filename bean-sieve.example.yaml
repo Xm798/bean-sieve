@@ -259,6 +259,13 @@ providers:
       USD: Assets:Bank:BOCHK:USD
     balance: true
 
+  ccbasia_debit:
+    # 建银亚洲 月结单 PDF：键是账号后四位，同一账号下的各币种记在同一个账户
+    accounts:
+      "0300": Assets:Bank:CCBAsia:MultiCurrency
+      "0400": Assets:Bank:CCBAsia:Savings
+    balance: true
+
   hsbchk_debit:
     # 汇丰香港 储蓄账户（CSV 不含账号，只配一个账户，键名随意）
     accounts:

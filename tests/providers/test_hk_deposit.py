@@ -232,12 +232,15 @@ class TestBlockReader:
         with pytest.raises(ValueError, match="printed again"):
             r.enter("HKD", "HKD")
 
-    def test_enter_with_another_currency_raises(self):
+    def test_same_key_another_currency_opens_a_block(self):
         r = reader()
-        r.enter("1234", "HKD")
+        hkd = r.enter("1234", "HKD")
+        usd = r.enter("1234", "USD")
 
-        with pytest.raises(ValueError, match="HKD and"):
-            r.enter("1234", "USD")
+        assert usd is not hkd
+        assert [(b.key, b.currency) for b in r.blocks] == [("1234", "HKD"), ("1234", "USD")]  # fmt: skip
+        with pytest.raises(ValueError, match="block '1234' printed again after block '1234'"):  # fmt: skip
+            r.enter("1234", "HKD")
 
     @pytest.mark.parametrize(
         ("lines", "message"),
@@ -390,6 +393,25 @@ class TestCoverages:
             ("USD", *period, "statement", 0),
         ]  # fmt: skip
         assert all(c.rows == [] for c in kept)
+
+    def test_one_per_key_across_currencies(self):
+        period = (date(2030, 1, 2), date(2030, 1, 31))
+        blocks = [
+            Block("1234", "HKD", rows=[_row(5, "3.00")]),
+            Block("1234", "USD", rows=[_row(6, "3.00")]),
+            Block("5678", "HKD"),
+        ]
+        rows = [
+            Transaction(date=date(2030, 1, 5), amount=Decimal(3), currency=c, description="x", card_last4="1234")
+            for c in ("HKD", "USD")
+        ]  # fmt: skip
+
+        covered = with_rows(block_coverages(blocks, period), rows)
+
+        assert [(c.account, c.source, [t.currency for t in c.rows]) for c in covered] == [
+            ("1234", "statement", ["HKD", "USD"]),
+            ("5678", "statement", []),
+        ]  # fmt: skip
 
 
 def test_pdf_cell_right_edge(tmp_path: Path):

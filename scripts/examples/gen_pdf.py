@@ -1529,6 +1529,104 @@ def bochk_debit(out_dir: Path) -> None:
     pdf.save(out_dir / "bochk_203003.pdf")
 
 
+@generator("ccbasia_debit")
+def ccbasia_debit(out_dir: Path) -> None:
+    # china-t draws every glyph one em wide, so Latin-only cells use helv to
+    # keep their real width; amounts are placed by their right edge, which
+    # the parser reads.
+    pdf = PdfPage(font_size=7, fontname="china-t")
+
+    def put(x: float, top: float, text: str, size: float = 7) -> None:
+        font = "helv" if text.isascii() else "china-t"
+        pdf.put(x, top + size, text, size, font)
+
+    def right(x1: float, top: float, text: str) -> None:
+        put(x1 - fitz.get_text_length(text, "helv", 7), top, text)
+
+    def header(number: int) -> None:
+        put(63, 126.5, "CUSTOMER NAME", 8)
+        put(300, 132.7, "日期 Statement Date", 8)
+        put(450, 132.7, "March 31, 2030", 8)
+        put(300, 161.7, "頁數 Page", 8)
+        put(450, 161.7, f"{number} of", 8)
+        put(480, 161.7, "3", 8)
+        put(300, 190.7, "客戶熱線 Cust. Hotline", 8)
+        put(450, 190.7, "HOTLINE", 8)
+
+    def title() -> None:
+        put(72, 335.2, "戶口進支記錄 Detailed Account Activities", 10)
+
+    def row(top: float, day: str, text: str, deposit: str = "", withdrawal: str = "", balance: str = "") -> None:  # fmt: skip
+        put(80, top, day)
+        put(177, top, text)
+        for x1, amount in [(416, deposit), (494, withdrawal), (572, balance)]:
+            if amount:
+                right(x1, top, amount)
+
+    header(1)
+    put(63, 137.1, "ADDRESS LINE 1", 8)
+    put(72, 333.6, "財務總結(港元等值)", 10)
+    put(200, 340.2, "戶口結餘綜合概況 Consolidated Account Summary", 8)
+    put(72, 346.9, "Financial Summary(HKD Equiv.)", 10)
+
+    pdf.new_page()
+    header(2)
+    title()
+    for x, label in [(95.8, "帳戶/交易日期"), (218, "詳情"), (299, "生效日"), (372, "存入"), (450, "支出"), (528, "結餘")]:  # fmt: skip
+        put(x, 365.8, label, 8)
+    for x, label in [(83.3, "Account/Trans. Date"), (204.4, "Description"), (290.5, "Value Date"), (365.4, "Deposit"), (436.5, "Withdrawal"), (521.5, "Balance")]:  # fmt: skip
+        put(x, 376.5, label, 8)
+    put(80, 397.0, "多種貨幣儲蓄戶口")
+    put(80, 406.3, "Multi-Currency Statement Savings Account")
+    put(80, 421.6, "000000000300 - HKD")
+    row(436.3, "Feb 28, 30", "上次結餘 BALANCE B/F", balance="4,726.58")
+    row(456.3, "Mar 3, 30", "FPS OUT CR:PERSONAL", withdrawal="1,384.27", balance="3,342.31")  # fmt: skip
+    put(177, 465.6, "PYMT//PAYEE A")
+    put(177, 474.9, "轉帳Fund Transfer")
+    row(483.3, "Mar 12, 30", "FPS IN CR:PERSONAL", deposit="8,957.46", balance="12,299.77")  # fmt: skip
+    put(177, 492.6, "PYMT//EMPLOYER C")
+    put(177, 501.9, "轉帳Fund Transfer")
+    row(510.3, "Mar 31, 30", "結息Interest Payment", deposit="0.62", balance="12,300.39")  # fmt: skip
+    row(530.3, "Mar 31, 30", "結餘 ENDING BALANCE", balance="12,300.39")
+    put(80, 555.6, "000000000300 - CNY")
+    row(570.3, "Feb 28, 30", "上次結餘 BALANCE B/F", balance="46.52")
+    row(590.3, "Mar 14, 30", "FPS IN CR:PERSONAL", deposit="7,618.35", balance="7,664.87")  # fmt: skip
+    put(177, 599.6, "PYMT//PAYEE B")
+    put(177, 608.9, "轉帳Fund Transfer")
+    row(617.3, "Mar 21, 30", "劃款Transferral", withdrawal="6,904.73", balance="760.14")  # fmt: skip
+    row(637.3, "Mar 31, 30", "結餘 ENDING BALANCE", balance="760.14")
+    put(80, 657.0, "月結單儲蓄戶口")
+    put(80, 667.3, "Statement Savings Account")
+    put(80, 682.6, "000000000400 - HKD")
+    row(697.3, "Feb 28, 30", "上次結餘 BALANCE B/F", balance="319.76")
+    row(717.3, "Mar 31, 30", "結餘 ENDING BALANCE", balance="319.76")
+    put(88.2, 741.5, "存款類別/號碼/保證利率", 8)
+    for x, label in [(212.5, "生效日"), (279.5, "到期日"), (354.5, "利率"), (414.3, "到期/下期利息"), (519.5, "本金")]:  # fmt: skip
+        put(x, 746.8, label, 8)
+    put(74.6, 752.2, "Deposit Type/No./Guaranteed", 8)
+    for x, label in [(198.7, "Effective Date"), (265.6, "Maturity Date"), (338.8, "Interest Rate"), (417.0, "Interest Due"), (494.8, "Principal Account")]:  # fmt: skip
+        put(x, 757.5, label, 8)
+    put(123, 762.8, "Rate", 8)
+
+    pdf.new_page()
+    header(3)
+    title()
+    put(77, 397.0, "定期存款")
+    put(77, 406.3, "Time Deposit")
+    put(77, 421.6, "0000000000000000000*2 - CNY")
+    put(197, 421.6, "Mar 21, 30")
+    put(264, 421.6, "Jun 21, 30")
+    put(369, 421.6, "2.8500%")
+    right(477, 421.6, "49.63")
+    right(572, 421.6, "6,904.73")
+    put(77, 456.5, "如需要提供本行存款戶口號碼予其他機構，請參考以下填寫方法：", 8)
+    put(77, 477.8, "You may follow the below instructions when providing the Bank's deposit account number to other institutions.", 8)  # fmt: skip
+
+    # The bank appends a page without any text.
+    pdf.new_page()
+    pdf.save(out_dir / "ccbasia_203003.pdf")
+
+
 # Left edge of each 微众银行 column's text; amounts and balances are
 # right-aligned at the x1 of their column.
 _WEBANK_X = {

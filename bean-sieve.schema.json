@@ -450,6 +450,10 @@
           "description": "中银香港储蓄账户",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_type", "balance"] } } } }]
         },
+        "ccbasia_debit": {
+          "description": "建银亚洲储蓄账户",
+          "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["transaction_type", "balance"] } } } }]
+        },
         "hsbchk_debit": {
           "description": "汇丰香港储蓄账户",
           "allOf": [{ "$ref": "#/$defs/providerConfig" }, { "properties": { "output_metadata": { "items": { "enum": ["balance", "balance_currency"] } } } }]

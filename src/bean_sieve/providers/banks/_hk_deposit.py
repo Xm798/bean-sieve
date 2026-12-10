@@ -179,20 +179,15 @@ class BlockReader:
         return ValueError(f"{self.file_path}: {message}")
 
     def enter(self, key: str, currency: str) -> Block:
-        """Open the block, or resume it when a page break repeated its heading.
+        """Open the block of this key and currency, or resume it when a page break repeated its heading.
 
         Raises when the block was already closed (the account printed twice),
-        when another block was entered since (a page break resumes only the
-        block it interrupted), or when ``key`` was opened with another
-        currency.
+        or when another block was entered since (a page break resumes only the
+        block it interrupted).
         """
         for block in self.blocks:
-            if block.key != key:
+            if (block.key, block.currency) != (key, currency):
                 continue
-            if block.currency != currency:
-                raise self.error(
-                    f"block {key!r} printed in {block.currency} and {currency}"
-                )
             if block.closing is not None:
                 raise self.error(f"block {key!r} printed again after its closing row")
             if block is not self.blocks[-1]:
@@ -335,8 +330,11 @@ def statement_period(
 def block_coverages(
     blocks: Sequence[Block], period: tuple[date, date]
 ) -> list[Coverage]:
-    """One statement Coverage per block, blocks without rows included; rows left empty."""
-    return [Coverage(block.key, *period, source="statement") for block in blocks]
+    """One statement Coverage per block key, keys whose blocks have no rows included; rows left empty."""
+    return [
+        Coverage(key, *period, source="statement")
+        for key in dict.fromkeys(block.key for block in blocks)
+    ]
 
 
 def with_rows(

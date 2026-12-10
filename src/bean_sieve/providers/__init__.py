@@ -150,6 +150,7 @@ from .banks.debit import boc as boc_debit  # noqa: E402, F401
 from .banks.debit import bochk as bochk_debit  # noqa: E402, F401
 from .banks.debit import bocom as bocom_debit  # noqa: E402, F401
 from .banks.debit import ccb as ccb_debit  # noqa: E402, F401
+from .banks.debit import ccbasia as ccbasia_debit  # noqa: E402, F401
 from .banks.debit import cib as cib_debit  # noqa: E402, F401
 from .banks.debit import cmb as cmb_debit  # noqa: E402, F401
 from .banks.debit import cmbc as cmbc_debit  # noqa: E402, F401

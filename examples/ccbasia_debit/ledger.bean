@@ -1,0 +1,23 @@
+option "operating_currency" "HKD"
+
+2030-01-01 open Assets:Bank:CCBAsia:MultiCurrency HKD,CNY
+2030-01-01 open Assets:Bank:CCBAsia:Savings HKD
+2030-01-01 open Assets:Bank:CCBAsia:TimeDeposit CNY
+2030-01-01 open Expenses:Gifts HKD
+2030-01-01 open Expenses:Shopping HKD
+2030-01-01 open Income:Bank:Interest
+2030-01-01 open Income:Salary HKD
+2030-01-01 open Income:Transfer CNY
+
+2030-03-12 * "EMPLOYER C" "salary"
+  Assets:Bank:CCBAsia:MultiCurrency  8957.46 HKD
+  Income:Salary
+
+2030-03-14 * "PAYEE B" "transfer in"
+  Assets:Bank:CCBAsia:MultiCurrency  7618.35 CNY
+  Income:Transfer
+
+; The statement savings account printed no transaction this month.
+2030-03-18 * "store-f" "recorded in the ledger, absent from the statement"
+  Assets:Bank:CCBAsia:Savings  -23.81 HKD
+  Expenses:Shopping
