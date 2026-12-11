@@ -173,12 +173,12 @@ from .banks.debit import (  # noqa: E402, F401
     n26,
     pab,
     revolut,
+    sofi,
     webank,
     welab,
     wise,
     zabank,
 )
-from .banks.debit import sofi as sofi_debit  # noqa: E402, F401
 from .banks.debit import spdb as spdb_debit  # noqa: E402, F401
 from .payment import alipay, app_store, jd, meituan, wechat  # noqa: E402, F401
 

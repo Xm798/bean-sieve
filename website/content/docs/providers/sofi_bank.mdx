@@ -9,7 +9,7 @@ description: 解析 SoFi（美国）Checking 和 Savings 账户的月度对账�
 
 ## 支持的文件格式与识别方式
 
-<ProviderFacts id="sofi_debit" />
+<ProviderFacts id="sofi_bank" />
 
 ## 配置示例
 
@@ -18,7 +18,7 @@ defaults:
   currency: USD
 
 providers:
-  sofi_debit:
+  sofi_bank:
     accounts:
       "1111": Assets:Bank:SoFi:Checking
       "2222": Assets:Bank:SoFi:Savings
@@ -55,7 +55,7 @@ rules:
 
 ## 输出样例
 
-[`examples/sofi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_debit) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
+[`examples/sofi_bank/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_bank) 是一组虚构数据，也是端到端测试的输入。在该目录下运行：
 
 ```bash
 bean-sieve reconcile sofi_203003.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
@@ -67,25 +67,25 @@ bean-sieve reconcile sofi_203003.pdf -c bean-sieve.yaml -l ledger.bean -o pendin
 
 <Tab value="账单">
 
-`sofi_203003.pdf` 不是纯文本，此处不展示，可从 [`examples/sofi_debit/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_debit) 下载。
+`sofi_203003.pdf` 不是纯文本，此处不展示，可从 [`examples/sofi_bank/`](https://github.com/Xm798/bean-sieve/tree/master/examples/sofi_bank) 下载。
 
 </Tab>
 
 <Tab value="配置">
 
-<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/sofi_debit/bean-sieve.yaml</include>
+<include lang="yaml" meta='title="bean-sieve.yaml"'>../../../../examples/sofi_bank/bean-sieve.yaml</include>
 
 </Tab>
 
 <Tab value="已有账本">
 
-<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/sofi_debit/ledger.bean</include>
+<include lang="beancount" meta='title="ledger.bean"'>../../../../examples/sofi_bank/ledger.bean</include>
 
 </Tab>
 
 <Tab value="输出">
 
-<include lang="beancount" meta='title="pending.bean"'>../../../../examples/sofi_debit/expected.bean</include>
+<include lang="beancount" meta='title="pending.bean"'>../../../../examples/sofi_bank/expected.bean</include>
 
 </Tab>
 

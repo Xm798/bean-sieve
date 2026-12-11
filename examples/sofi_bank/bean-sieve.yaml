@@ -6,7 +6,7 @@ defaults:
   flag: "!"
 
 providers:
-  sofi_debit:
+  sofi_bank:
     # Keys are the four digits in each account's title, "Checking Account - 1111".
     accounts:
       "1111": Assets:Bank:SoFi:Checking

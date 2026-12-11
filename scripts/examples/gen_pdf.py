@@ -1023,8 +1023,8 @@ class _SoFiStatement:
         self.footer(total, total)
 
 
-@generator("sofi_debit")
-def sofi_debit(out_dir: Path) -> None:
+@generator("sofi_bank")
+def sofi_bank(out_dir: Path) -> None:
     statement = _SoFiStatement()
     statement.block(
         "Checking Account - 1111",

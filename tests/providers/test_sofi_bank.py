@@ -13,7 +13,7 @@ import fitz
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
-from bean_sieve.providers.banks.debit.sofi import SoFiDebitProvider, _Reader
+from bean_sieve.providers.banks.debit.sofi import SoFiProvider, _Reader
 from tests.helpers import select_coverage
 
 FOOTER = "SoFi Checking and Savings accounts are offered through SoFi Bank, N.A., Member FDIC"  # fmt: skip
@@ -137,20 +137,20 @@ def _statement(tmp_path: Path, *blocks: list[Page], name: str = "s.pdf") -> Path
 
 
 def _parse(path: Path):
-    return SoFiDebitProvider().parse(path)
+    return SoFiProvider().parse(path)
 
 
 class TestDetection:
     def test_registration(self):
-        provider = get_provider("sofi_debit")
-        assert isinstance(provider, SoFiDebitProvider)
+        provider = get_provider("sofi_bank")
+        assert isinstance(provider, SoFiProvider)
         assert provider.supported_formats == [".pdf"]
         assert provider.per_card_statement is True
         assert provider.coverage_priority == ("statement",)
 
     def test_detects_statement_by_content(self, tmp_path: Path):
         detected = auto_detect_provider(_statement(tmp_path, name="any-name.pdf"))
-        assert isinstance(detected, SoFiDebitProvider)
+        assert isinstance(detected, SoFiProvider)
 
     @pytest.mark.parametrize(
         "dropped", ["Monthly Statement Period", "Transaction Details", FOOTER]
@@ -162,11 +162,11 @@ class TestDetection:
             for line in pages[0]
         ]
         path = _write_pdf(tmp_path / "s.pdf", pages)
-        assert not SoFiDebitProvider.can_handle(path)
+        assert not SoFiProvider.can_handle(path)
 
     def test_file_name_alone_does_not_match(self, tmp_path: Path):
         path = _write_pdf(tmp_path / "sofi_statement.pdf", [[["SoFi Invest"]]])
-        assert not SoFiDebitProvider.can_handle(path)
+        assert not SoFiProvider.can_handle(path)
 
 
 class TestParse:
@@ -203,7 +203,7 @@ class TestParse:
             "transaction_id": "301-900001001",
             "balance": "5678.00",
         }
-        assert salary.provider == "sofi_debit"
+        assert salary.provider == "sofi_bank"
         assert salary.source_file == path
         assert salary.statement_period == (date(2030, 3, 1), date(2030, 3, 31))
         assert purchase.amount == Decimal("43.21")
@@ -225,7 +225,7 @@ class TestParse:
 
     def test_empty_account(self, tmp_path: Path):
         empty = _savings([], ("$734.54", "$0.00", "$734.54"))
-        provider = SoFiDebitProvider()
+        provider = SoFiProvider()
         path = _statement(tmp_path, _checking(), empty)
 
         txns = provider.parse(path)
@@ -542,7 +542,7 @@ class TestLayoutErrors:
 
 class TestCoverage:
     def test_one_coverage_per_account(self, tmp_path: Path):
-        provider = SoFiDebitProvider()
+        provider = SoFiProvider()
         path = _statement(tmp_path)
         txns = provider.parse(path)
 
@@ -554,7 +554,7 @@ class TestCoverage:
         ]  # fmt: skip
 
     def test_rows_follow_the_transactions_passed(self, tmp_path: Path):
-        provider = SoFiDebitProvider()
+        provider = SoFiProvider()
         path = _statement(tmp_path)
         kept = [t for t in provider.parse(path) if t.card_last4 == "2222"]
 
@@ -564,14 +564,14 @@ class TestCoverage:
 
     def test_before_parse(self, tmp_path: Path):
         with pytest.raises(RuntimeError):
-            SoFiDebitProvider().coverage(tmp_path / "s.pdf", [])
+            SoFiProvider().coverage(tmp_path / "s.pdf", [])
 
     def test_overlapping_copy_dropped_per_account(self, tmp_path: Path):
         empty = _savings([], ("$734.54", "$0.00", "$734.54"))
         first = _statement(tmp_path, _checking(), empty, name="a.pdf")
         second = _statement(tmp_path, name="b.pdf")
 
-        selection, kept = select_coverage(SoFiDebitProvider(), [first, second])
+        selection, kept = select_coverage(SoFiProvider(), [first, second])
 
         assert {t.source_file for t in kept} == {first}
         assert len(kept) == 8

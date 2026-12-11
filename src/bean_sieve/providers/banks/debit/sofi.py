@@ -268,7 +268,7 @@ def _check(reader: _Reader, blocks: list[_Block]) -> None:
 
 
 @register_provider
-class SoFiDebitProvider(BaseProvider):
+class SoFiProvider(BaseProvider):
     """
     Provider for SoFi Bank (US) monthly Checking and Savings statements (PDF).
 
@@ -285,7 +285,7 @@ class SoFiDebitProvider(BaseProvider):
       account title, without the column header
     """
 
-    provider_id = "sofi_debit"
+    provider_id = "sofi_bank"
     provider_name = "SoFi 银行"
     supported_formats = [".pdf"]
     per_card_statement = True
