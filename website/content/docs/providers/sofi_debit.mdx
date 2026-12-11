@@ -11,28 +11,6 @@ description: 解析 SoFi（美国）Checking 和 Savings 账户的月度对账�
 
 <ProviderFacts id="sofi_debit" />
 
-PDF 第一页同时含页脚「SoFi Checking and Savings accounts are offered through SoFi Bank」、页眉「Monthly Statement Period」和「Transaction Details」时，识别为 SoFi 账单。文件名中的「sofi」不作为依据，SoFi 的投资、贷款、信用卡等其他 PDF 不会识别为此数据源。
-
-一份 PDF 依次是 Checking 和 Savings 两个账户的账单，各有页眉、汇总和明细表。
-
-- 卡号后四位取账户标题（如 `Checking Account - 1111`）中的四位数字，与账号后四位一致。
-- 每笔交易占两行：日期、类型、描述、金额和余额一行，`Transaction ID: <编号>` 一行。
-- 金额带 `$`，前面有 `-` 的是转出，没有的是转入；所有金额按美元（`USD`）处理。
-- 明细按时间倒序排列（同一天内也是新的在前），输出时按入账先后。
-
-BALANCE 是每行之后的余额。从 Beginning Balance 起逐行累加金额，每行须等于该行的余额，最后一行须等于 Current Balance；没有交易的账户两个余额须相等。不一致说明漏读或误读了一行，整份文件报错。利息行（类型 `Interest Earned`）的合计与 Monthly Interest Paid 不一致时只记警告，因为汇总可能包含以往期间的调整。
-
-以下情况报错并指出文件：
-
-- 两个账户印的对账期不同。
-- 交易日期不在对账期内。
-- 描述折成两行。
-- 交易行下缺少 Transaction ID 行。
-- 账户标题既不是 Checking 也不是 Savings。
-- 同一账户出现两次。
-
-对账期（Monthly Statement Period）是每个账户各自的对账范围；没有交易的账户同样覆盖自己的对账期。同一账户对账期重叠的几份账单一起传入时，只采纳命令行中靠前的一份，其余各份该账户的交易丢弃，见[重叠账单](../reconcile.mdx#重叠账单)。
-
 ## 配置示例
 
 ```yaml title="bean-sieve.yaml" config
@@ -53,28 +31,26 @@ rules:
     contra_account: Income:Salary
 ```
 
-`accounts` 的键是账户标题中的四位数字，Checking 和 Savings 各列一项。没有列出的账户不检查 Extra，其待录入分录记到 `Assets:FIXME`。
+`accounts` 的键是账户标题（如 `Checking Account - 1111`）中的四位数字，Checking 和 Savings 各列一项。没有列出的账户不检查 Extra，其待录入分录记到 `Assets:FIXME`。
 
 `balance: true` 时为每个账户生成一条余额断言，见[余额断言](../balance.mdx)。
 
-每笔交易的 `order_id` 是「账户后四位:Transaction ID」，例如 `1111:309-1`。账本分录的 `order_id` 元数据与之相同时直接配对；两个账户的利息行编号可能相同，加上账户后四位以区分。
-
 ## 解析出的元数据字段
 
-| 字段 | 来源列 | 说明 |
+| 字段 | 含义 | 示例 |
 | :--- | :--- | :--- |
-| `transaction_type` | TYPE | 如 `Debit Card`、`Direct Deposit`、`Interest Earned` |
-| `transaction_id` | Transaction ID 行 | 账单上印的编号，如 `309-1` |
-| `balance` | BALANCE | 该笔交易后的余额，不含 `$` 和千位分隔符 |
+| `order_id` | 账号后四位与 Transaction ID，以 `:` 连接 | `1111:309-1` |
+| `card_last4` | 账号后四位，即 `accounts` 的键 | `1111` |
+| `transaction_type` | 账单的交易类型（TYPE） | `Debit Card`、`Interest Earned` |
+| `transaction_id` | 账单上印的 Transaction ID | `309-1` |
+| `balance` | 该笔交易后的余额，不含 `$` 和千位分隔符 | `4273.57` |
 
-默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- Checking 和 Savings 之间的互转在两个账户中各列一行，两行都保留。账本已记录这笔转账（一条分录同时有两个账户的 posting）时，两行各自匹配本账户的 posting；账本没有时生成两条待录入分录（转出方、转入方各一条），须手动删除其中一条。
-- 只支持见过的版面：一份文件含 Checking、Savings 账户，每笔交易的描述只占一行。只含一个账户的文件按同样规则解析；Vaults、联名账户、透支、退款、手续费等情况尚未见过，版面不符时报错。
-- 账单每行只印一个日期，用作交易日期；借记卡消费的这个日期是刷卡日还是入账日，账单未说明。
-- 重新下载同一期账单时 Transaction ID 是否保持不变，尚未验证。
+- Checking 和 Savings 之间的互转在两个账户中各列一行。账本没有记录这笔转账时生成两条待录入分录，须手动删除其中一条。
+- 只支持含 Checking、Savings 账户的月度账单。Vaults、联名账户等尚未见过的版面报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
 - 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例

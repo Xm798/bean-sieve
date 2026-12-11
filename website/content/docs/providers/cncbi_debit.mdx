@@ -12,42 +12,7 @@ description: 解析中信银行（国际）导出的 CSV 交易明细和综合�
 
 <ProviderFacts id="cncbi_debit" />
 
-### CSV
-
-文件开头含以下简体、繁体或英文表头之一的 CSV 识别为本数据源，文件名不含 `CNCBI` 也可以：
-
-```text
-过账日,交易日,账项资料,支出,收入,结余
-過賬日,交易日,賬項資料,支出,收入,結餘
-Post Date,Trans.Date,Description,Debit,Credit,Balance
-```
-
-- 日期取「交易日」。
-- 「承上结余」「转承结余」及其繁体、英文写法的余额结转行跳过。
-- 描述为「账项资料」原文。转数快交易的账项资料以 `FICT`、`FOCT` 等开头的参考编号记为 `order_id`，编号之后的文字作为交易对方。
-
-### 综合月结单 PDF
-
-第一页同时含 `CONSOLIDATED STATEMENT` 和 `Your Portfolio Summary`、且文件中出现 `www.cncbinternational.com` 的 PDF 识别为综合月结单，文件名不影响识别。同一银行的信用卡月结单由[中信银行（国际）信用卡](/docs/providers/cncbi_credit)解析。
-
-- 交易取自 `Account Activities` → `Deposits`。多币种储蓄户口的每个币种有自己的账号，每段对应一个账号、一个币种。
-- 每段的 `B/F BALANCE`、`C/F BALANCE` 和 `Transaction Summary` 不输出。
-- 存入记为收入，支出记为支出。
-- 交易行的英文类别（如 `FPS Local/Overseas`、`Interest Credit`）记为 `transaction_type`，折到下一行的类别（`TRF CR`、`TRF DR`）接在后面；中文类别不读取。类别下方的明细行以空格接在类别后面，作为描述。
-- 转数快明细以参考编号开头，编号记为 `order_id`，编号之后的文字作为交易对方。
-- 借记卡消费（`MCY Debit Card`）的明细以 `TRAN DATE 日/月/年` 结尾：日期取这个刷卡日期，并从描述中去掉；其余行的日期取该行日期。每行的该行日期都记为入账日。
-
-`B/F BALANCE` 的日期是账单周期的第一天，`C/F BALANCE` 的日期是月结单日期，账单周期为两者之间（含两端）。月结单日期是当月最后一个工作日，可能早于自然月末。
-
-以下情况报错并指出文件：
-
-- 从 `B/F BALANCE` 逐行累加的余额与某行印出的余额或 `C/F BALANCE` 不一致，或 `Transaction Summary` 印的支出、存入合计与各行之和不一致；
-- 各页的月结单日期或总页数不一致，或页码不连续；
-- 没有 `Account Activities`，其下第一个类别不是 `Deposits`，或存款部分之后出现未见过的类别；
-- 账户行读不出账号或币种，或两个账号后四位相同；
-- 某段没有 `B/F BALANCE`、`C/F BALANCE` 或 `Transaction Summary`，`C/F BALANCE` 不在月结单日期，或各段的 `B/F BALANCE` 日期不同；
-- 交易日期不在账单周期内，或刷卡日期晚于该行日期；
-- 任何认不出的行。
+同一银行的信用卡月结单由[中信银行（国际）信用卡](/docs/providers/cncbi_credit)解析。
 
 ## 配置示例
 
@@ -67,34 +32,32 @@ rules:
     contra_account: Income:Bank:Interest
 ```
 
-读 PDF 时，`accounts` 的键是账号后四位，每个币种的账号一项。PDF 的每行以所在账号的后四位作为 `card_last4`，`card_filter` 也按后四位筛选账户。
+读 PDF 时，`accounts` 的键是账号后四位，每个币种的账号一项；`card_filter` 也按账号后四位筛选。
 
-一份月结单代表全部存款账户：每个交易段覆盖整个账单周期，没有交易的段也按周期检查 Extra；`accounts` 中有、这份月结单却没有交易段的账户（没有余额也没有交易的账户只出现在账户摘要中）同样按账单周期检查 Extra。同一账号周期重叠的几份月结单只采纳命令行中靠前的一份（见[重叠账单](../reconcile.mdx#重叠账单)）。
+CSV 不含账号，所有行记到 `accounts` 指向的唯一账户。只用 CSV 时键可以任取（如 `"default"`）。
 
-CSV 不含账号，所有行记到 `accounts` 指向的唯一账户，Extra 也在该账户上检查。只用 CSV 时键可以任取（如 `"default"`）；只有一项且为 4 位数字时，该键作为每行的 `card_last4`。
-
-`balance: true` 时，每个账户生成一条余额断言，金额取入账日最晚一行的余额：来自 PDF 时日期为账单周期结束的次日，来自 CSV 时为该行「过账日」的次日。PDF 中没有交易的账户不生成余额断言。
+`balance: true` 时为每个有交易的账户生成一条余额断言，见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
-| 字段 | 来源列 | 说明 |
-| :--- | :--- | :--- |
-| `order_id` | 账项资料 / Transaction Details | 转数快参考编号，只在转数快交易里出现 |
-| `transaction_type` | Transaction Details | 仅 PDF：交易行的英文类别，包括折到下一行的部分 |
-| `balance` | 结余 / Balance | CSV 保留原文的千位分隔符；PDF 不含千位分隔符 |
+| 字段 | 含义 | 示例 | 来源 |
+| :--- | :--- | :--- | :--- |
+| `order_id` | 转数快参考编号，只在转数快交易中出现；编号之后的文字作为交易对方 | `FICT3009021000000001` | CSV、PDF |
+| `card_last4` | PDF：账号后四位。CSV：`accounts` 只有一项且键为四位数字时取该键 | `0900` | CSV、PDF |
+| `transaction_type` | 交易行的英文类别，含折到下一行的部分 | `FPS Local/Overseas TRF CR` | PDF |
+| `balance` | 该笔交易后的余额。CSV 保留原文的千位分隔符，PDF 不含 | `1,000.00`（CSV）、`1000.00`（PDF） | CSV、PDF |
 
-默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+
+CSV 的日期取「交易日」，「过账日」不写入输出；PDF 的日期取该行日期，借记卡消费取明细中的刷卡日。
 
 ## 已知限制
 
-- PDF 和 CSV 的描述写法不同：PDF 为英文类别加明细，CSV 为「账项资料」原文。按描述匹配的规则须为两种写法各写一条。
 - 同一时期的 PDF 和 CSV 不去重，一起传入时同一笔交易输出两次；每个时期只传一种来源。
-- PDF 和 CSV 同时传入时，Extra 只在 PDF 的账单周期内检查，CSV 独有日期上账本多出的分录不列出。
-- 读 PDF 时 `accounts` 须按账号后四位写键。只有一项 `"default"` 这类键时，PDF 的行找不到对应的键，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言；CSV 的行不受影响。
-- `accounts` 指向多个不同账户时，CSV 的行无法归属，每个文件打印一条警告，银行一侧的 posting 输出为 `Assets:FIXME`，也不生成余额断言。
-- CSV 的金额一律按港币处理；「过账日」读取但不写入输出。只传 CSV 时，对账范围为第一笔至最后一笔交易的日期，两端各放宽 `date_tolerance` 天。
-- PDF 只支持 `Deposits` 下的多币种储蓄户口（`Multi-currencies Statement Savings Account`）。定期存款、投资等其他产品或类别出现时报错；月中开立、没有 `B/F BALANCE` 的账户也报错。
-- 两个币种账户之间的换汇在两个交易段各有一行，不印汇率；两行都保留，各自匹配账本中同一笔交易的两条 posting。
+- PDF 和 CSV 的描述写法不同：PDF 为英文类别加明细，CSV 为「账项资料」原文。按描述匹配的规则须为两种写法各写一条。
+- 以下行的 posting 输出为 `Assets:FIXME`，也不生成余额断言：`accounts` 的键不是账号后四位（如只有一项 `"default"`）时 PDF 的行；`accounts` 指向多个不同账户时 CSV 的行，后者每个文件打印一条警告。
+- CSV 的金额一律按港币处理。
+- PDF 只支持多币种储蓄户口。定期存款、投资等其他产品，以及月中开立、没有 `B/F BALANCE` 的账户报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
 - 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
@@ -107,7 +70,7 @@ bean-sieve reconcile CNCBI_2030-08_statement.pdf CNCBI_2030_09.csv -c bean-sieve
 
 - 8 月综合月结单的账单周期为 8 月 1 日至 8 月 30 日，有一个有交易的港元段（账号后四位 `0900`）和一个没有交易的人民币段；9 月的交易来自 CSV。
 - MERCHANT C 消费按明细中的刷卡日 8 月 6 日与账本匹配。
-- 账本中 9 月 20 日的分录不在 PDF 的账单周期内，不列为 Extra（见已知限制）。
+- 账本中 9 月 20 日的分录不在 PDF 的账单周期内，CSV 不设账单周期，因此不列为 Extra。
 
 <Tabs items={['CSV 账单', 'PDF 账单', '配置', '已有账本', '输出']}>
 

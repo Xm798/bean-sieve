@@ -5,26 +5,11 @@ description: 解析 Capital One 的 Discover it 信用卡月度 PDF 账单，与
 
 ## 账单下载方式
 
-登录 Capital One 的 Discover 卡账户（账单首页印着的 `discover.capitalone.com`），在账单（Statements）页面下载某个月的 PDF 账单。文件名不影响识别。
+登录 Capital One 的 Discover 卡账户（账单首页印着的 `discover.capitalone.com`），在账单（Statements）页面下载某个月的 PDF 账单。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="capitalone_credit" />
-
-目前只支持 Capital One 发出的 Discover it 信用卡月度账单 PDF。Capital One 的其他信用卡和银行账户账单版式不同，不在支持范围内；误识别时因版式要素不符而报错，不输出错误的交易。
-
-- 页眉的 `Card ending in` 给出卡号后四位，`OPEN TO CLOSE DATE` 给出账单周期。每页页眉和 Account Summary 下方印的周期须一致。
-- 交易取自交易页左侧的 Transactions 表格，至 Fees and Interest Charged 为止；右侧的 Rewards Summary（返现积分）不读取。
-- 表格按持卡人分段，分段标题形如 `<持卡人> #<卡号后四位>: <类别>`。类别只识别 `PAYMENTS AND CREDITS`（还款与入账，金额带 `-`，记为负数）和 `PURCHASES`（消费，记为正数）。
-
-交易行只印 `MM/DD`，年份取不晚于账单周期结束日的最近日期，因此跨年账单中 12 月的交易归入上一年。交易日早于周期开始的行（周期开始前刷卡、本期才入账）照常输出。
-
-读完后核对以下各项，任一项不符时报错并指出文件：
-
-- `PAYMENTS AND CREDITS` 各行合计等于 Payments and Credits（该项有时印为 `- $X`，有时印为 `$X`，按绝对值比较）。
-- `PURCHASES` 各行合计等于 Transactions。
-- Previous Balance − Payments and Credits + Transactions + Cash Advances + Fees Charged + Interest Charged = New Balance。
-- Cash Advances、Fees Charged、Interest Charged 以及 Fees and Interest Charged 中两项的本期合计都须为 `$0.00`。
 
 ## 配置示例
 
@@ -43,24 +28,22 @@ rules:
     contra_account: Expenses:Shopping
 ```
 
-`accounts` 的键是卡号后四位，即页眉 `Card ending in` 和分段标题 `#dddd` 中的数字。所有金额按美元（`USD`）输出，账本中的信用卡账户须允许该币种。交易描述包含商户名、电话或网址和州名，不拆出交易对方，规则按 `description` 写。
+`accounts` 的键是卡号后四位，即页眉 `Card ending in` 和分段标题 `#dddd` 中的数字。没有列出的卡，其待录入分录记到 `Assets:FIXME`。
 
 ## 解析出的元数据字段
 
-| 字段 | 来源 | 说明 |
+| 字段 | 含义 | 示例 |
 | :--- | :--- | :--- |
-| `card_last4` | 分段标题 | `#dddd` 中的卡号后四位 |
+| `card_last4` | 交易所在分段标题 `<持卡人> #<卡号后四位>` 中的卡号后四位 | `2468` |
 
-账单没有入账日、参考号和交易时间。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 只识别 `PAYMENTS AND CREDITS` 和 `PURCHASES` 两类分段。账单中出现手续费、利息、取现等分段，或这几项金额不为 0 时，整份账单报错，不做部分解析。
-- 交易表格跨页续印的版式尚无样本：下一页没有新的分段标题而直接续印交易行时报错。
-- 附属卡账单尚无样本，附属卡交易按其分段标题中的卡号后四位记账。
-- 外币交易尚无样本，账单中出现汇率等附加行时报错。
-- 一份账单即一个周期，同一周期的两份账单一起传入时，只采纳命令行中靠前的一份。
-- 不支持退款识别（`ignore_refund_pairs`）：商户退款的版式尚无样本，而 `PAYMENTS AND CREDITS` 中的还款和返现不能视为退款，开启后不配对任何交易。
+- 金额一律按美元处理，账本中的信用卡账户须允许 `USD`。
+- 只支持 Discover it 信用卡的月度账单，且只识别 `PAYMENTS AND CREDITS` 和 `PURCHASES` 两类分段。其他 Capital One 账单，手续费、利息、取现不为 0 的账单，外币交易的汇率附加行，以及跨页续印、没有新分段标题的交易表格报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
+- 不支持退款识别（`ignore_refund_pairs`）。
+- 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
 

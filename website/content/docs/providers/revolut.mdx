@@ -13,29 +13,6 @@ description: 解析 Revolut（美国）账户的对账单 PDF，与账本对账
 
 <ProviderFacts id="revolut" />
 
-文件名不影响识别。PDF 第一页的文字同时含以下内容时，识别为 Revolut 账户对账单：
-
-- 标题 `<币种代码> Statement`，例如 `USD Statement`；
-- `Revolut Technologies Inc.`；
-- `Balance summary` 和 `Account transactions from `。
-
-标题为其他币种时文件仍识别为 Revolut，但解析时报错并说明该币种尚不支持。
-
-对账单的起止日期取自「Account transactions from … to …」标题，含首尾两天。交易表只含已完成的交易。「Reverted from … to …」表（可能没有）列出被撤销、从未完成的刷卡授权，这些授权不计入余额，也不在交易表中，读取后丢弃，不输出。
-
-- `Money out` 列为支出，`Money in` 列为收入。
-- 外币消费的非交易时段换汇费（`Standard Exchange Rate outside market hours`）写进 `fee`，记到 `fee_account`（未配置时为 `defaults.fee_account`）；`Money out` 是含换汇费的扣款，对方科目得到的是不含手续费的金额，并以原币金额 `@@` 定价，例如 `Expenses:Travel  142.07 CNY @@ 19.76 USD`。
-- 交易表没有交易编号，按日期、金额和币种匹配；外币消费也可按原币金额匹配。
-
-以下情况报错并指出文件和页码：
-
-- 某行余额不等于上一行余额加减本行金额，或最后一行不等于期末余额。
-- 支出、收入合计与 Balance summary 不一致。
-- 明细行 `Total without Fees`（不含手续费的金额）不等于扣款减换汇费。
-- 换汇费与卡片寄送费（`Standard Delivery Charge`）之和不等于本期费用合计。
-- 交易日期不在对账单起止日期之内，或早于上一行。
-- 出现未见过的版面：交易表跨页续排、描述折成两行、未见过的明细行、交易表为空、Balance summary 中有 Account 以外的产品。
-
 ## 配置示例
 
 ```yaml title="bean-sieve.yaml" config
@@ -58,36 +35,29 @@ rules:
     contra_account: Expenses:Travel
 ```
 
-`accounts` 的键是币种代码（取自标题），该文件的交易都记到对应的账户。转入储蓄（`To USD High Yield Savings`）在账单上是一笔普通支出，用规则记到自己的储蓄账户。刷卡消费的描述为商户简称，按 `description` 写规则；带城市的完整商户信息在 `counterparty` 元数据中。
+`accounts` 的键是币种代码，即标题 `<币种代码> Statement` 中的币种（如 `USD`）。没有列出的币种，其交易记到 `Assets:FIXME`。
 
-`balance: true` 时生成一条余额断言，规则见[余额断言](../balance.mdx)。
+外币刷卡消费的非交易时段换汇费（`Standard Exchange Rate outside market hours`）记到 `fee_account`，未配置时记到 `defaults.fee_account`。
 
-对账范围为对账单印出的起止日期。同一币种的几个文件时间重叠时，按以下规则取舍（另见[重叠账单](../reconcile.mdx#重叠账单)）：
-
-- 月结单：起止日期正好是一个自然月（1 日至月末），且右上角 `Generated on` 的生成日期在月末之后。
-- 导出：其他文件，包括其他范围（自定义区间、开户当月从开户日开始）和在月末当天或之前生成的整月文件（此时当月最后几天的交易可能尚未列全）。
-- 月结单优先，导出只保留已采纳的月结单之外日期的交易，同一笔交易不输出两次。两个导出重叠时，命令行上靠前的优先。
+`balance: true` 时为每个有交易的账户生成一条余额断言，见[余额断言](../balance.mdx)。
 
 ## 解析出的元数据字段
 
-| 字段 | 来源 | 说明 |
+| 字段 | 含义 | 示例 |
 | :--- | :--- | :--- |
-| `balance` | Balance | 该交易之后的余额，去掉 `$` 和千位分隔符 |
-| `counterparty` | `To:` / `From:` 明细 | 刷卡消费的商户及城市，或充值来源 |
-| `card` | `Card:` 明细 | 卡号后四位 |
-| `original_amount` | 汇率明细 | 外币消费的原币金额 |
-| `original_currency` | 汇率明细 | 外币消费的币种代码 |
-| `exchange_rate` | 汇率明细 | Revolut 汇率，1 美元兑多少原币 |
+| `card_last4` | 账户币种，即 `accounts` 的键 | `USD` |
+| `balance` | 「Balance」，该笔交易后的余额，不含 `$` 和千位分隔符 | `296.51` |
+| `counterparty` | 明细 `To:` 或 `From:` 之后的内容：刷卡消费的商户及城市，或充值来源 | `MERCHANT B*shop, City-b, CHN` |
+| `card` | 明细 `Card:` 中的卡号后四位 | `0000` |
+| `original_amount` | 外币消费的原币金额 | `142.07` |
+| `original_currency` | 外币消费的币种代码 | `CNY` |
+| `exchange_rate` | Revolut 汇率，1 单位账户币种兑多少原币 | `7.19` |
 
-默认输出全部字段，略去空值；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
-- 只验证过美元账户的对账单，其他币种、储蓄账户（Vault）或多币种的对账单报错。遇到时请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
-- 交易表跨页续排的版面尚未见过，交易多到一页放不下时报错；没有交易的对账单也报错，因此这类月份不参与对账。
-- 已见过的明细只有以下几种：充值、刷卡消费、外币刷卡消费、卡片寄送费、转入储蓄、推荐奖励。转账、ATM 取现、退款、账户内换汇和其他手续费尚未见过，遇到时报错。
-- 交易表的 Date 很可能是交易完成的日期，可能晚于商户小票上的日期；账单上没有说明，按 Date 原样记录。
-- 第一页页眉读不到恰好一行 `Generated on` 生成日期，或生成日期早于起止日期的开始日时报错。
+- 只支持美元账户、交易表在一页之内且有交易的对账单；明细只见过充值、刷卡消费、外币刷卡消费、卡片寄送费、转入储蓄和推荐奖励。其他币种、储蓄账户（Vault）、多币种对账单、跨页的交易表、没有交易的对账单，以及转账、ATM 取现、退款、账户内换汇和其他手续费报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
 - 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例

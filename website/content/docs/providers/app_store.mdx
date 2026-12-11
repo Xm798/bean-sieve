@@ -31,8 +31,6 @@ description: 解析 App Store 购买记录（浏览器导出的 HAR），与账�
 
 <ProviderFacts id="app_store" />
 
-每条购买记录按商品拆成多行，一个订单中有几件商品就输出几笔交易。交易时间为接口给出的 UTC 时间，换算为北京时间后取日期。
-
 ## 配置示例
 
 ```yaml title="bean-sieve.yaml" config
@@ -48,33 +46,28 @@ rules:
     contra_account: Expenses:Digital:Subscription
 ```
 
-购买记录中没有付款方式，`account_mappings` 对 App Store 不起作用，付款账户的处理见[已知限制](#已知限制)。
-
-`providers.app_store.accounts` 的键可任取，只有值起作用：值为检查 [Extra](../reconcile.mdx#extra-与对账范围) 的账户。账单每一行记的是付款一侧，只有 `Assets` 和 `Liabilities` 开头的账户参与匹配和 Extra 检查。因此须填写 Apple ID 余额等资产账户；填写 `Expenses:Digital:Apple` 等费用账户时，不会有任何分录列为 Extra。
-
-`payee` 为 App 或服务的名称，`description` 为商品名（如「月度会员」），规则可按任一字段匹配。
+`accounts` 的键可任取，只有值起作用：值为检查 [Extra](../reconcile.mdx#extra-与对账范围) 的账户。须填写 Apple ID 余额等 `Assets` 或 `Liabilities` 账户；填写 `Expenses:Digital:Apple` 等费用账户时，没有分录列为 Extra。
 
 ## 解析出的元数据字段
 
-| 字段 | 来源 | 说明 |
+| 字段 | 含义 | 示例 |
 | :--- | :--- | :--- |
-| `time` | `pliDate` | 北京时间的时分秒 |
-| `order_id` | `weborder`、`itemId` | 两者以 `-` 连接，如 `MXG0000000002-900000000000002`；同一订单的多个商品各有订单号 |
-| `media_type` | `localizedContent.mediaType` | 商品类型 |
-| `item_id` | `itemId` | 商品行编号 |
-| `adam_id` | `adamId` | App 在 App Store 中的编号 |
+| `time` | 购买时间，由接口的 UTC 时间换算为北京时间 | `01:30:00` |
+| `order_id` | 订单号与商品行编号，以 `-` 连接；同一订单的每件商品各有一个 | `MXG0000000002-900000000000002` |
+| `media_type` | 商品类型 | `App`、`App 内购买项目` |
+| `item_id` | 商品行编号 | `900000000000002` |
+| `adam_id` | App 在 App Store 中的编号 | `9000000002` |
 
-默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+
+交易日期为北京时间的日期。
 
 ## 已知限制
 
-- 购买记录中没有付款方式，生成的分录付款账户一律为 `Assets:FIXME`，并入账本前须手动改为实际账户。
+- 购买记录中没有付款方式，付款一侧的账户一律输出为 `Assets:FIXME`，并入账本前须手动改为实际账户。
 - 匹配时不限定账户：账本中任何 `Assets` 或 `Liabilities` 账户上金额相同、日期在 `date_tolerance` 以内的分录都可能识别为同一笔。同一天有其他同金额的支出时，须核对匹配结果。
-- 购买记录不带起止时间。对账范围取第一笔到最后一笔交易的日期，两端各放宽 `date_tolerance` 天。指定范围时在命令行加 `--date-range 2030-07-01:2030-07-31`。
-- 免费商品和金额为 0 的行不输出。
-- 退款（接口 `isCredit` 为真的行）输出为收入，金额为负。
-- 退款识别（`ignore_refund_pairs`）：`isCredit` 为真的行视为退款，在同币种内与最近的前一笔同金额 Missing 购买兜底配对。不同币种的购买与退款不配对；其他不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
-- 币种按金额前的符号识别，如 `US$`、`HK$`、`€`。单独的 `¥` 按人民币处理，日区账号的 `¥` 也视为人民币。无法识别的符号跳过该行并打印警告。
+- 币种按金额前的符号识别。只有 `¥` 时按人民币处理，`JP¥` 按日元；无法识别的符号跳过该行并打印警告。
+- 退款识别（`ignore_refund_pairs`）：标为退款（`isCredit`）的行视为退款，在同币种内与最近的前一笔同金额 Missing 购买配对忽略。配对条件与不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
 
 ## 输出样例
 

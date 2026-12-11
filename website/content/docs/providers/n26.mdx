@@ -11,24 +11,6 @@ description: 解析 N26 欧元账户的月度对账单 PDF（英文版），与�
 
 <ProviderFacts id="n26" />
 
-文件名可任取，只按内容识别：PDF 第一页同时出现表头「Booking Date」、页脚「Issued on」和 N26 的 BIC「BIC: NTSBDEB1XXX」，且标题为「Bank Statement Nr. 」或「Preliminary Statement」时，识别为 N26 对账单。德文版（Kontoauszug）不识别。
-
-支持两种对账单，版面相同：
-
-- 正式对账单：标题 `Bank Statement Nr. MM/YYYY`，覆盖一个自然月，编号即对账期所在的月份，页脚每页都印 `Nr. MM/YYYY`。
-- 临时对账单：标题 `Preliminary Statement`，覆盖当月 1 日至出具当天，页脚不印编号。
-
-所有交易按欧元（`EUR`）处理。页脚的户名、地址和完整 IBAN 不写进任何交易或报错信息；报错信息也不引用对方名称、附言等无法识别的文字。
-
-以下情况整个文件报错：
-
-- 负数交易之和不等于 Outgoing transactions，或正数交易之和不等于 Incoming transactions。
-- Previous balance 加上两者不等于 Your new balance。
-- 各页的对账期、页脚 IBAN、出具日期或页码不一致。
-- 交易的入账日期不在对账期内，或早于上一行。
-
-对账期即该账户的对账范围，没有交易的月份也照常检查 Extra。同一个月的正式对账单和临时对账单一起传入时，无论顺序，只采纳正式对账单。同一个月的两份临时对账单一起传入时，命令行上靠前的一份整份采纳，靠后的一份只保留入账日期在前一份对账期之外的交易。采纳和丢弃的文件列在 `Statement selection` 中，见[重叠账单](../reconcile.mdx#重叠账单)。
-
 ## 配置示例
 
 ```yaml title="bean-sieve.yaml" config
@@ -45,30 +27,29 @@ rules:
     contra_account: Expenses:Utilities
 ```
 
-`accounts` 的键是页脚上本账户 IBAN 的最后四个字符。没有列出的账户不检查 Extra，其待录入分录记到 `Assets:FIXME`。
+`accounts` 的键是页脚上本账户 IBAN 的最后四个字符。没有列出的账户，其交易的账户输出为 `Assets:FIXME`。
 
-每笔交易的日期取 Value Date（起息日）；入账日期（Booking Date）与之不同时另记为入账日，对账范围按入账日判断。`payee` 为对方名称；描述取附言，没有附言时取交易类型。
-
-账单不印每笔交易后的余额，不支持 `balance: true`。
+账单不印每笔交易后的余额，`balance: true` 不生成余额断言。
 
 ## 解析出的元数据字段
 
-| 字段 | 来源 | 说明 |
+| 字段 | 含义 | 示例 |
 | :--- | :--- | :--- |
-| `transaction_type` | 交易类型行 | `Income` 或 `Outgoing Transfers` |
-| `counterparty_account` | `IBAN:` 行 | 对方 IBAN，按账单原样输出 |
-| `counterparty_bic` | `BIC:` 部分 | 对方银行的 BIC |
-| `reference` | 附言行 | 只在账单印了附言时输出 |
+| `card_last4` | 页脚本账户 IBAN 的最后四个字符，即 `accounts` 的键 | `0090` |
+| `reference` | 附言，只在账单印了附言时出现 | `contract-b-0000` |
+| `transaction_type` | 交易类型 | `Income`、`Outgoing Transfers` |
+| `counterparty_account` | 对方 IBAN，按账单原样输出 | `NL00QQQQ0000000000` |
+| `counterparty_bic` | 对方银行的 BIC | `QQQQNL3B` |
 
-默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+
+日期取「Value Date」（起息日），「Booking Date」（入账日）不写入输出。
 
 ## 已知限制
 
-- 只支持见过的版面：英文版，交易类型只有 `Income` 和 `Outgoing Transfers` 两种转账。刷卡消费、直接扣款（Direct Debit）、外币交易、手续费、Spaces 子账户、千位分隔符、负余额、对方名称或附言折成多行、德文等其他语言尚未见过，遇到时整个文件报错。
-- 交易明细延续到第二页的对账单尚未见过，目前报错。
-- 同一天入账的几笔交易按账单印出的顺序输出；N26 在同一天内是否按时间先后排列，尚未确认。
-- 样本中起息日都等于入账日，两者不同时的取法（交易日期取起息日）尚未经实际账单验证。
-- 临时对账单出具当天、出具之后才入账的交易，在同一个月的下一份临时对账单中因入账日期落在前一份的对账期内而被剪掉，从而漏记。有正式对账单时，优先使用正式对账单。
+- 同一个月的两份临时对账单一起传入时，后一份中入账日落在前一份对账范围内的交易被丢弃，前一份出具当天及之后才入账的交易因此漏记。有正式对账单时，使用正式对账单。
+- 金额一律按欧元处理。
+- 只支持英文版、交易类型只有 `Income` 和 `Outgoing Transfers` 的对账单。刷卡消费、直接扣款（Direct Debit）、外币交易、手续费、Spaces 子账户、千位分隔符、负余额、折成多行的对方名称或附言，以及交易明细延续到第二页的对账单尚未见过，遇到时整个文件报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
 - 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
@@ -79,7 +60,7 @@ rules:
 bean-sieve reconcile n26_2032-03.pdf n26_2032-04_preliminary.pdf -c bean-sieve.yaml -l ledger.bean -o pending.bean
 ```
 
-- utility-b 的起息日比入账日早一天，交易日期取起息日。
+- utility-b 的起息日比入账日早一天，日期取起息日。
 
 <Tabs items={['账单', '配置', '已有账本', '输出']}>
 

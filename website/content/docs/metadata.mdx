@@ -21,9 +21,21 @@ icon: Tags
 | `provider` | str | 数据源 ID |
 | `metadata` | dict | 账单中的其他列，各数据源的字段见对应的[数据源页面](./providers/index.mdx) |
 
+## 通用元数据字段
+
+生成的交易头下先写以下字段，再写各数据源自己的字段（见对应的[数据源页面](./providers/index.mdx)）。数据源自己的字段值为空、`/` 或 `-` 时不写出。
+
+| 字段 | 含义 | 出现条件 |
+| :--- | :--- | :--- |
+| `time` | 交易时间 | 数据源读出交易时间时 |
+| `order_id` | 订单号或流水号，用于[按订单号匹配](#订单号记在其他账户) | 数据源设置时，含义见数据源页面 |
+| `card_last4` | 卡号后四位 | 数据源设置时，含义见数据源页面；账户列入 `diagnostics.meta_check_accounts` 时改写在 posting 下，见[输出时写入卡号](#输出时写入卡号) |
+| `source` | 数据源 ID，如 `alipay` | 每笔交易 |
+| `matched_rule` | 命中规则的 `description` 条件 | 带 `description` 条件、设置了 `contra_account` 的规则命中时 |
+
 ## 选择输出的元数据
 
-默认将 `metadata` 中所有非空字段写在交易下。只输出其中几项时，在 `defaults.output_metadata` 中列出字段名：
+默认写出全部通用元数据字段和数据源字段。只输出其中几项时，在 `defaults.output_metadata` 中列出字段名：
 
 ```yaml title="bean-sieve.yaml" config
 defaults:

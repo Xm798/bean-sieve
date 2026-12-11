@@ -21,11 +21,9 @@ description: 解析上海银行信用卡电子邮件账单，与账本对账
 
 <ProviderFacts id="bosc_credit" />
 
-日期取交易日。金额后的符号表示方向：`+` 是消费，`-` 是还款或退款。对账范围取正文中的账单周期。读不到账单周期时，每张卡的对账范围取该卡交易日期的跨度。
-
 ## 配置示例
 
-名下所有卡共用一个额度、一份账单，账本中通常只建一个账户。`accounts` 的键是卡号后四位，每张卡都指向该账户：
+名下所有卡共用一个额度、一份账单，账本中通常只建一个账户。`accounts` 的键是交易行末尾的卡号后四位，每张卡都指向该账户：
 
 ```yaml title="bean-sieve.yaml" config
 providers:
@@ -41,7 +39,9 @@ rules:
     contra_account: Assets:Bank:Checking
 ```
 
-多张卡共用一个账户时，账户名看不出是哪张卡。`posting_metadata` 中写上 `card_last4`，输出时把卡号后四位写在信用卡 posting 下。
+卡号为空的行和卡号不在 `accounts` 中的行，账户输出为 `Assets:FIXME`。
+
+多张卡共用一个账户时，`posting_metadata` 中写上 `card_last4`，输出时把卡号后四位写在信用卡 posting 下。
 
 将账户列入 `diagnostics.meta_check_accounts` 后，匹配到的分录缺少 `card_last4` 或与账单不一致时输出提示，匹配结果不受影响（见[检查账本里的卡号](../metadata.mdx#检查账本里的卡号)）：
 
@@ -51,21 +51,20 @@ diagnostics:
     - Liabilities:CreditCard:BOSC
 ```
 
-交易摘要写入描述，交易对方为空，可用规则的 `target_payee` 补充。
-
 ## 解析出的元数据字段
 
-| 字段 | 来源列 | 说明 |
+| 字段 | 含义 | 示例 |
 | :--- | :--- | :--- |
-| `card_last4` | 卡号末四位 | 该列为空时不出现 |
+| `card_last4` | 交易行的卡号后四位，即 `accounts` 的键；该格为空时不出现 | `4321` |
 
-默认输出全部字段；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
+
+日期取交易日，入账日不写入输出。
 
 ## 已知限制
 
 - 金额一律按人民币处理。
-- 卡号后四位为空的行，以及卡号不在 `accounts` 中的行，账户输出为 `Assets:FIXME`。
-- 退款识别（`ignore_refund_pairs`）：交易摘要以 `退货` 或 `退款` 开头的收入行（金额带 `-` 后缀）视为退款，在同卡内与最近的前一笔同金额 Missing 消费配对忽略。还款、刷卡金或活动返还、年费及手续费返还不视为退款。配对条件与不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
+- 退款识别（`ignore_refund_pairs`）：交易摘要以 `退货` 或 `退款` 开头、金额带 `-` 后缀的行视为退款，在同卡内与最近的前一笔同金额 Missing 消费配对忽略。还款、刷卡金或活动返还、年费及手续费返还不视为退款。配对条件与不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
 
 ## 输出样例
 

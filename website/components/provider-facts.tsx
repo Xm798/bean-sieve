@@ -91,10 +91,10 @@ function detection(p: Provider): ReactNode {
       {matching.filenameKeywordsIgnoreCase && '（不区分大小写）'}
     </>
   ) : null;
-  // A custom check's keywords may apply to some formats only, so its rule is
-  // left to the page.
+  // A custom check's keywords may apply to some formats only, so they are not
+  // listed as if they held for every file.
   const byContent = p.contentScopes.includes('custom') ? (
-    '按文件内容识别（规则见下文）'
+    '按文件内容识别'
   ) : p.contentKeywords.length > 0 ? (
     <>
       {p.contentScopes
