@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from ....core.coverage import Coverage
 from ....core.metadata_keys import IS_REFUND
 from ....core.types import ReconcileContext, Transaction
 from ... import register_provider
@@ -27,8 +28,14 @@ SECTION_MARKERS: dict[str, str] = {
 }
 
 _TITLE = "综合月结单"
-# The title and bank name print above the statement period, at the top of page 1.
-_HEADER_CHARS = 500
+# Printed in the header block that ends every page's text, whatever the row
+# count; the Chinese bank name is written with a Kangxi radical, so the
+# ASCII forms are the ones to match.
+_BANK = "ZA Bank Limited"
+_SITE = "bank.za.group"
+_PERIOD_RE = re.compile(
+    _TITLE + r"\s*(\d{1,2}\s+\w{3}\s+\d{4})\s*-\s*(\d{1,2}\s+\w{3}\s+\d{4})"
+)
 _REFUND_RE = re.compile(r"消费冲正|refund", re.IGNORECASE)
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _DETAIL_META_RE = re.compile(
@@ -58,23 +65,19 @@ class ZABankProvider(BaseProvider):
     provider_name = "众安银行"
     supported_formats = [".pdf"]
     filename_keywords = ["zabank", "众安", "ZA Bank"]
-    content_keywords = ["ZA Bank", "众安银行"]
+    coverage_priority = ("statement",)
 
     def is_refund(self, tx: Transaction) -> bool:
         return tx.is_income and bool(tx.metadata.get(IS_REFUND))
 
     @classmethod
     def _match_content(cls, file_path: Path) -> bool:
-        """Match the statement title next to the bank name in the page header.
+        """Match the title, the bank's legal name and its site in the header block.
 
         Another bank's statement names ZA Bank on a transfer row, so the name
-        alone anywhere on the page would claim it.
+        alone would claim it.
         """
-        try:
-            header = cls._read_pdf_first_page(file_path)[:_HEADER_CHARS]
-        except Exception:
-            return False
-        return _TITLE in header and any(kw in header for kw in cls.content_keywords)
+        return cls._first_page_with(file_path, (_TITLE, _BANK, _SITE)) is not None
 
     def parse(self, file_path: Path) -> list[Transaction]:
         with open_pdf(file_path) as doc:
@@ -82,6 +85,7 @@ class ZABankProvider(BaseProvider):
             transactions: list[Transaction] = []
             row_counter = 0
             last_currency: str | None = None
+            currencies: dict[str, None] = {}
 
             for page_num in range(doc.page_count):
                 page = doc[page_num]
@@ -107,6 +111,7 @@ class ZABankProvider(BaseProvider):
                         continue
 
                     last_currency = currency
+                    currencies[currency] = None
 
                     for row in table.extract():
                         txn = self._parse_row(
@@ -115,7 +120,25 @@ class ZABankProvider(BaseProvider):
                         if txn:
                             transactions.append(txn)
                             row_counter += 1
+        coverages: list[Coverage] = []
+        if statement_period:
+            self.assign_statement_periods(transactions, statement_period)
+            coverages = [
+                Coverage(currency, *statement_period, source="statement")
+                for currency in currencies
+            ]
+        self._keep_coverages(file_path, coverages)
         return transactions
+
+    def coverage(
+        self, file_path: Path, transactions: list[Transaction]
+    ) -> list[Coverage]:
+        """Cover the statement period for each currency section, quiet ones included.
+
+        Requires parse() of file_path on this provider: reads the sections it
+        kept.
+        """
+        return self._kept_coverages(file_path, transactions)
 
     def pre_reconcile(
         self,
@@ -367,11 +390,7 @@ class ZABankProvider(BaseProvider):
     def _extract_statement_period(self, doc) -> tuple[date, date] | None:
         if doc.page_count < 1:
             return None
-        text = doc[0].get_text()[:_HEADER_CHARS]
-        match = re.search(
-            r"(\d{1,2}\s+\w{3}\s+\d{4})\s*-\s*(\d{1,2}\s+\w{3}\s+\d{4})", text
-        )
-        if match:
+        if match := _PERIOD_RE.search(doc[0].get_text()):
             start = self._parse_date(match.group(1))
             end = self._parse_date(match.group(2))
             if start and end:

@@ -4,10 +4,13 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from bean_sieve.core.types import Transaction
 from bean_sieve.providers import get_provider
+from bean_sieve.providers._pdf import first_page_text
 from bean_sieve.providers.banks.debit.zabank import ZABankProvider
-from tests.helpers import reconcile_files, write_zabank_pdf
+from tests.helpers import reconcile_files, select_coverage, write_zabank_pdf
 
 
 class TestZABankProvider:
@@ -324,71 +327,229 @@ class TestZABankSectionDetection:
         assert ZABankProvider._get_currency_for_position(100.0, []) is None
 
 
+def _page_text(rows: int) -> str:
+    """Page 1's text as PyMuPDF orders it: the body, then the header block."""
+    body = (
+        "Deposit Summary 存款摘要\nClosing Balance 本期结余\nHKD Equivalent\n港元等值\n"
+        " HKD Savings 港元活期储蓄 (0.10%)\n1,000.00\n1,000.00\n"
+        "Transaction History 交易历史\nHKD Savings 港元活期储蓄\n"
+        "TEST USER\nFLAT A, 1 SAMPLE ROAD\nHONG KONG\n"
+        "Date\n日期\nTransaction Details\n 收支详情\nDeposit\n 存入\n"
+        "Withdrawal\n 支出\nBalance\n 结余\n"
+        "01 Mar 2030\nOpening balance 上期结余\n1,000.00\n"
+    )
+    body += "".join(
+        f"02 Mar 2030\nCard spending 消费\nSHOP*{i:02d}\n1.00\n{999 - i}.00\n"
+        for i in range(rows)
+    )
+    header = (
+        "CONSOLIDATED MONTHLY STATEMENT 综合月结单\n"
+        "01 Mar 2030 - 31 Mar 2030\n"
+        "Account Number 账户号码: 000000000\n"
+        "Statement Date 结单日期: 31 Mar 2030\n"
+        "ZA Bank Limited 众安银\u2f8f有限公司\n"
+        "1 SAMPLE ROAD, HONG KONG\n"
+        "香港样例道1号\n"
+        "bank.za.group\n"
+        "P.1 of 1\n"
+    )
+    return body + header
+
+
+def _mock_pdf(text: str) -> MagicMock:
+    page = MagicMock()
+    page.get_text.return_value = text
+    doc = MagicMock()
+    doc.page_count = 1
+    doc.needs_pass = 0
+    doc.__getitem__ = MagicMock(return_value=page)
+    doc.__enter__.return_value = doc
+    return doc
+
+
 class TestZABankStatementPeriod:
     def test_extract_period(self):
         provider = ZABankProvider()
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = (
+        doc = _mock_pdf(
             "CONSOLIDATED MONTHLY STATEMENT 综合月结单\n01 Mar 2026 - 31 Mar 2026\n"
         )
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
 
-        result = provider._extract_statement_period(mock_doc)
+        result = provider._extract_statement_period(doc)
         assert result == (date(2026, 3, 1), date(2026, 3, 31))
+
+    def test_extract_period_after_the_rows(self):
+        text = _page_text(rows=30)
+        assert text.index("综合月结单") > 500
+
+        result = ZABankProvider()._extract_statement_period(_mock_pdf(text))
+        assert result == (date(2030, 3, 1), date(2030, 3, 31))
 
     def test_extract_period_no_match(self):
         provider = ZABankProvider()
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = "Some other content"
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
-
-        assert provider._extract_statement_period(mock_doc) is None
+        assert (
+            provider._extract_statement_period(_mock_pdf("Some other content")) is None
+        )
 
 
 class TestZABankContentDetection:
     def test_match_content_zabank(self, tmp_path):
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = "ZA Bank Limited 众安银行有限公司\nCONSOLIDATED MONTHLY STATEMENT 综合月结单\n"
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.needs_pass = 0
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
-        mock_doc.__enter__.return_value = mock_doc
+        with patch("fitz.open", return_value=_mock_pdf(_page_text(rows=2))):
+            assert ZABankProvider._match_content(tmp_path / "test.pdf")
 
-        with patch("fitz.open", return_value=mock_doc):
+    def test_match_content_with_the_header_block_past_many_rows(self, tmp_path):
+        text = _page_text(rows=30)
+        assert text.index("综合月结单") > 500
+
+        with patch("fitz.open", return_value=_mock_pdf(text)):
             assert ZABankProvider._match_content(tmp_path / "test.pdf")
 
     def test_no_match_other_bank(self, tmp_path):
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = "中国银行信用卡账单"
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.needs_pass = 0
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
-        mock_doc.__enter__.return_value = mock_doc
-
-        with patch("fitz.open", return_value=mock_doc):
+        with patch("fitz.open", return_value=_mock_pdf("中国银行信用卡账单")):
             assert not ZABankProvider._match_content(tmp_path / "test.pdf")
 
     def test_no_match_for_a_transfer_naming_za_bank(self, tmp_path):
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = (
+        text = (
             "Other Bank 综合月结单\n01 Mar 2030 - 31 Mar 2030\n"
             + "padding\n" * 80
-            + "Transfer to ZA Bank 众安银行\n"
+            + "Transfer to ZA Bank Limited 众安银行\n"
         )
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.needs_pass = 0
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
-        mock_doc.__enter__.return_value = mock_doc
-
-        with patch("fitz.open", return_value=mock_doc):
+        with patch("fitz.open", return_value=_mock_pdf(text)):
             assert not ZABankProvider._match_content(tmp_path / "test.pdf")
+
+    def test_neutral_file_name_detected_by_content(self, tmp_path: Path):
+        rows = [
+            [
+                "02 Mar 2030",
+                f"Card spending 消费\nSHOP*{i:02d}",
+                "",
+                "1.00",
+                f"{999 - i}.00",
+            ]
+            for i in range(20)
+        ]
+        path = write_zabank_pdf(
+            tmp_path / "Statement_203003.pdf",
+            "01 Mar 2030 - 31 Mar 2030",
+            [("HKD Savings 港元活期储蓄", [_OPENING, *rows])],
+        )
+        assert first_page_text(path).index("综合月结单") > 500
+
+        assert ZABankProvider.can_handle(path)
+        txns = ZABankProvider().parse(path)
+        assert len(txns) == 20
+        assert {t.statement_period for t in txns} == {MARCH}
+
+
+_OPENING = ["01 Mar 2030", "Opening balance 上期结余", "", "", "1,000.00"]
+MARCH = (date(2030, 3, 1), date(2030, 3, 31))
+_LEDGER_CONFIG = (
+    "providers:\n"
+    "  zabank_debit:\n"
+    "    accounts:\n"
+    "      HKD: Assets:Bank:ZABank\n"
+    "      CNY: Assets:Bank:ZABank\n"
+)
+
+
+def _quiet_statement(path: Path) -> Path:
+    return write_zabank_pdf(
+        path,
+        "01 Mar 2030 - 31 Mar 2030",
+        [
+            ("HKD Savings 港元活期储蓄", [_OPENING]),
+            (
+                "CNY 人民币",
+                [["01 Mar 2030", "Opening balance 上期结余", "", "", "0.00"]],
+            ),
+        ],
+    )
+
+
+def _busy_statement(path: Path) -> Path:
+    return write_zabank_pdf(
+        path,
+        "01 Mar 2030 - 31 Mar 2030",
+        [
+            (
+                "HKD Savings 港元活期储蓄",
+                [
+                    _OPENING,
+                    [
+                        "05 Mar 2030",
+                        "Card spending 消费\nSHOP*A",
+                        "",
+                        "45.00",
+                        "955.00",
+                    ],
+                    [
+                        "09 Mar 2030",
+                        "Transfer in 转入\nPAYER*B",
+                        "65.00",
+                        "",
+                        "1,020.00",
+                    ],
+                ],
+            ),
+            (
+                "CNY 人民币",
+                [["01 Mar 2030", "Opening balance 上期结余", "", "", "0.00"]],
+            ),
+        ],
+    )
+
+
+class TestZABankCoverage:
+    def test_quiet_statement_covers_each_section(self, tmp_path: Path):
+        provider = ZABankProvider()
+        path = _quiet_statement(tmp_path / "zabank_203003.pdf")
+
+        txns = provider.parse(path)
+
+        assert txns == []
+        assert [
+            (c.account, c.start, c.end, len(c.rows), c.source)
+            for c in provider.coverage(path, txns)
+        ] == [("HKD", *MARCH, 0, "statement"), ("CNY", *MARCH, 0, "statement")]
+
+    def test_rows_go_to_their_section(self, tmp_path: Path):
+        provider = ZABankProvider()
+        path = _busy_statement(tmp_path / "zabank_203003.pdf")
+
+        coverages = provider.coverage(path, provider.parse(path))
+
+        assert [(c.account, len(c.rows)) for c in coverages] == [("HKD", 2), ("CNY", 0)]
+
+    def test_before_parse(self, tmp_path: Path):
+        with pytest.raises(RuntimeError):
+            ZABankProvider().coverage(tmp_path / "s.pdf", [])
+
+    def test_quiet_statement_reports_in_period_posting_as_extra(self, tmp_path: Path):
+        statement = _quiet_statement(tmp_path / "zabank_203003.pdf")
+        ledger = (
+            "2030-01-01 open Assets:Bank:ZABank\n"
+            "2030-01-01 open Expenses:Food\n"
+            '2030-03-12 * "SHOP"\n'
+            "  Assets:Bank:ZABank  -25.00 HKD\n"
+            "  Expenses:Food  25.00 HKD\n"
+        )
+
+        result, _ = reconcile_files(
+            tmp_path, [statement], _LEDGER_CONFIG, ledger, output_name=None
+        )
+
+        assert [(e.txn.date, e.posting.account) for e in result.match_result.extra] == [
+            (date(2030, 3, 12), "Assets:Bank:ZABank")
+        ]
+
+    def test_two_copies_of_a_month_list_each_row_once(self, tmp_path: Path):
+        first = _busy_statement(tmp_path / "zabank_203003.pdf")
+        second = _busy_statement(tmp_path / "zabank_203003_copy.pdf")
+
+        selection, kept = select_coverage(ZABankProvider(), [first, second])
+
+        assert {t.source_file for t in kept} == {first}
+        assert len(kept) == 2
+        assert len(selection.adopted) == 2
 
 
 def _write_exchange_pdf(path: Path) -> Path:

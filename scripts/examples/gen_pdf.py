@@ -272,11 +272,11 @@ def zabank_debit(out_dir: Path) -> None:
         return y
 
     header = [
-        "Date 日期",
-        "Transaction Details 交易详情",
-        "Deposit 存入",
-        "Withdrawal 支出",
-        "Balance 结余",
+        "Date\n日期",
+        "Transaction Details\n收支详情",
+        "Deposit\n存入",
+        "Withdrawal\n支出",
+        "Balance\n结余",
     ]
     exchange = (
         "Currency exchange 货币兑换\n"
@@ -284,12 +284,20 @@ def zabank_debit(out_dir: Path) -> None:
         "Transaction number 交易编号: 300310000001"
     )
 
-    pdf.put(40, 60, "ZA Bank 众安银行 Consolidated Statement 综合月结单")
-    pdf.put(40, 72, "01 Mar 2030 - 31 Mar 2030")
-
-    pdf.put(40, 100, "HKD Savings 港元活期储蓄")
+    # The bank writes its header block last, so it ends the page's text even
+    # though it is drawn at the top; the body comes first here too.
+    pdf.put(40, 150, "Deposit Summary 存款摘要")
+    pdf.put(300, 150, "Closing Balance 本期结余")
+    pdf.put(450, 150, "HKD Equivalent")
+    pdf.put(450, 157, "港元等值")
+    table(160, [[" HKD Savings 港元活期储蓄 (0.10%)", "", "", "8,818.50", "8,818.50"]])
+    pdf.put(40, 190, "Transaction History 交易历史")
+    pdf.put(40, 205, "HKD Savings 港元活期储蓄")
+    pdf.put(400, 205, "TEST USER")
+    pdf.put(400, 212, "FLAT A, 1 SAMPLE ROAD")
+    pdf.put(400, 219, "HONG KONG")
     y = table(
-        110,
+        225,
         [
             header,
             ["01 Mar 2030", "Opening balance 上期结余", "", "", "5,000.00"],
@@ -315,6 +323,18 @@ def zabank_debit(out_dir: Path) -> None:
             ["28 Mar 2030", "Card spending refund 消费冲正\nWEIXIN*SHOP-E", "120.00", "", "1,060.00"],
         ],
     )  # fmt: skip
+
+    pdf.put(40, 91, "CONSOLIDATED MONTHLY STATEMENT 综合月结单")
+    pdf.put(40, 103, "01 Mar 2030 - 31 Mar 2030")
+    pdf.put(40, 115, "Account Number 账户号码: 000000000")
+    pdf.put(40, 127, "Statement Date 结单日期: 31 Mar 2030")
+    # The bank prints U+2F8F (a Kangxi radical) for 行; the built-in font
+    # reads it back as U+884C.
+    pdf.put(40, 771, "ZA Bank Limited 众安银\u2f8f有限公司")
+    pdf.put(40, 783, "1 SAMPLE ROAD, HONG KONG")
+    pdf.put(40, 795, "香港样例道1号")
+    pdf.put(40, 807, "bank.za.group")
+    pdf.put(520, 807, "P.1 of 1")
     pdf.save(out_dir / "zabank_203003.pdf")
 
 

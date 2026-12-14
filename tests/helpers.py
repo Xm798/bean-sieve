@@ -371,18 +371,22 @@ def refund_pair_warnings(caplog) -> list[logging.LogRecord]:
 
 
 _ZABANK_HEADER = [
-    "Date 日期",
-    "Transaction Details 交易详情",
-    "Deposit 存入",
-    "Withdrawal 支出",
-    "Balance 结余",
+    "Date\n日期",
+    "Transaction Details\n收支详情",
+    "Deposit\n存入",
+    "Withdrawal\n支出",
+    "Balance\n结余",
 ]
 
 
 def write_zabank_pdf(
     path: Path, period: str, sections: Sequence[tuple[str, list[list[str]]]]
 ) -> Path:
-    """A ZA Bank consolidated statement: one table per (heading, rows) section."""
+    """A ZA Bank consolidated statement: one table per (heading, rows) section.
+
+    As in the bank's file, the header block drawn at the top of the page comes
+    last in the text stream, after every row.
+    """
     cols = [30, 95, 390, 450, 515, 580]
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
@@ -401,12 +405,20 @@ def write_zabank_pdf(
             y += h
         return y
 
-    put(40, 60, "ZA Bank 众安银行 Consolidated Statement 综合月结单")
-    put(40, 72, period)
-    y = 70.0
+    put(40, 150, "Transaction History 交易历史")
+    y = 150.0
     for heading, rows in sections:
-        put(40, y + 30, heading)
-        y = draw_table(y + 40, [_ZABANK_HEADER, *rows])
+        put(40, y + 20, heading)
+        y = draw_table(y + 30, [_ZABANK_HEADER, *rows])
+    put(40, 91, "CONSOLIDATED MONTHLY STATEMENT 综合月结单")
+    put(40, 103, period)
+    put(40, 115, "Account Number 账户号码: 000000000")
+    put(40, 127, f"Statement Date 结单日期: {period.split(' - ')[1]}")
+    put(40, 771, "ZA Bank Limited 众安银\u2f8f有限公司")
+    put(40, 783, "1 SAMPLE ROAD, HONG KONG")
+    put(40, 795, "香港样例道1号")
+    put(40, 807, "bank.za.group")
+    put(520, 807, "P.1 of 1")
     doc.save(path)
     doc.close()
     return path
