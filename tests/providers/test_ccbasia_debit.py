@@ -120,6 +120,23 @@ def table(*lines: Line) -> list[Line]:
     return [TITLE, *HEADER, *lines]
 
 
+def broken_savings() -> tuple[list[Line], list[Line]]:
+    """The savings block broken between two complete rows, its headings printed once."""
+    return [
+        *product("月結單儲蓄戶口"),
+        block(SAVINGS, "HKD"),
+        bf("319.76"),
+        row("Mar  6,  30", "FPS IN CR:PERSONAL", dep="53.17", bal="372.93"),
+        cont("PYMT//PAYEE C"),
+        cont("轉帳Fund Transfer"),
+    ], [
+        row("Mar  18,  30", "PAYMENT TO CARD", wd="61.15", bal="311.78"),
+        cont("信用卡還款Credit Card"),
+        cont("Repayment"),
+        end("311.78"),
+    ]
+
+
 def default_pages() -> list[list[Line]]:
     return [
         table(*multi_blocks(), *savings_blocks(), *TIME_DEPOSITS),
@@ -127,14 +144,22 @@ def default_pages() -> list[list[Line]]:
     ]
 
 
-def _font(text: str) -> str:
-    return "helv" if text.isascii() else "china-t"
+# Droid Sans Fallback prints Latin letters proportionally beside Chinese, as
+# the bank's font does, so a mixed line ends where the bank's would.
+_CJK_FONT = fitz.Font("cjk")
 
 
 def _put(page: fitz.Page, x: float, top: float, text: str, size: float = 7.0, right: bool = False) -> None:  # fmt: skip
+    if text.isascii():
+        if right:
+            x -= fitz.get_text_length(text, fontname="helv", fontsize=size)
+        page.insert_text((x, top + size), text, fontname="helv", fontsize=size)
+        return
     if right:
-        x -= fitz.get_text_length(text, fontname=_font(text), fontsize=size)
-    page.insert_text((x, top + size), text, fontname=_font(text), fontsize=size)
+        x -= _CJK_FONT.text_length(text, fontsize=size)
+    writer = fitz.TextWriter(page.rect)
+    writer.append((x, top + size), text, font=_CJK_FONT, fontsize=size)
+    writer.write_text(page)
 
 
 def write_pdf(
@@ -163,6 +188,7 @@ def write_pdf(
                 _put(page, cell.x, 335 + 12 * i, cell.text, cell.size, cell.right)
     if blank_page:
         doc.new_page(width=595, height=842)
+    doc.subset_fonts()
     doc.save(path)
     doc.close()
     return path
@@ -294,6 +320,75 @@ class TestParse:
             (date(2030, 3, 9), "PROMOTION X - TIER 1 REWARD", "轉帳存入Deposit Via Transfer"),
         ]  # fmt: skip
 
+    def test_wrapped_transaction_type(self, tmp_path: Path):
+        first, second = broken_savings()
+        txns = parse(write_pdf(tmp_path / "s.pdf", [table(*first, *second, *NOTICE)]))
+
+        assert [(t.description, t.metadata["transaction_type"]) for t in txns] == [
+            ("FPS IN CR:PERSONAL PYMT//PAYEE C", "轉帳Fund Transfer"),
+            ("PAYMENT TO CARD", "信用卡還款Credit Card Repayment"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("lines", "kind"),
+        [
+            (["轉帳Fund Transfer", "Internationalisation"], "轉帳Fund Transfer Internationalisation"),
+            (["轉帳存入Deposit Via Transfer", "Overseas Branch"], "轉帳存入Deposit Via Transfer Overseas Branch"),
+        ],
+        ids=["one word", "first of two words"],
+    )  # fmt: skip
+    def test_type_wraps_a_word_past_the_edge(self, tmp_path: Path, lines, kind):
+        pages = _savings(row("Mar  3,  30", "FPS IN CR:PERSONAL", dep="0.62", bal="320.38"), *map(cont, lines), end("320.38"))  # fmt: skip
+        txns = parse(write_pdf(tmp_path / "s.pdf", pages))
+
+        assert [(t.description, t.metadata["transaction_type"]) for t in txns] == [
+            ("FPS IN CR:PERSONAL", kind)
+        ]
+
+
+class TestPageBreak:
+    def test_block_continues_on_the_next_page(self, tmp_path: Path):
+        first, second = broken_savings()
+        pages = [table(*multi_blocks(), *first), table(*second, *NOTICE)]
+        txns = parse(write_pdf(tmp_path / "s.pdf", pages))
+
+        assert len(txns) == 6
+        assert [
+            (t.date, t.card_last4, t.currency, t.amount, t.description,
+             t.metadata["transaction_type"], t.metadata["balance"], t.source_line)
+            for t in txns[4:]
+        ] == [
+            (date(2030, 3, 6), "0400", "HKD", Decimal("-53.17"), "FPS IN CR:PERSONAL PYMT//PAYEE C", "轉帳Fund Transfer", "372.93", 5),
+            (date(2030, 3, 18), "0400", "HKD", Decimal("61.15"), "PAYMENT TO CARD", "信用卡還款Credit Card Repayment", "311.78", 6),
+        ]  # fmt: skip
+
+    def test_coverage_unchanged_by_the_break(self, tmp_path: Path):
+        first, second = broken_savings()
+        provider = CCBAsiaDebitProvider()
+        broken = write_pdf(tmp_path / "a.pdf", [table(*multi_blocks(), *first), table(*second, *NOTICE)])  # fmt: skip
+        whole = write_pdf(tmp_path / "b.pdf", [table(*multi_blocks(), *first, *second, *NOTICE)])  # fmt: skip
+
+        def shape(path: Path):
+            coverages = provider.coverage(path, provider.parse(path))
+            return [(c.account, c.start, c.end, len(c.rows), c.source) for c in coverages]  # fmt: skip
+
+        period = (date(2030, 3, 1), date(2030, 3, 31))
+        assert shape(whole) == [("0300", *period, 4, "statement"), ("0400", *period, 2, "statement")]  # fmt: skip
+        assert shape(broken) == shape(whole)
+
+    @pytest.mark.parametrize(
+        "pages",
+        [
+            [table(*multi_blocks()), table(*savings_blocks(), *NOTICE)],
+            [table(*multi_blocks()[:9]), table(*multi_blocks()[9:], *savings_blocks())],
+            [table(*multi_blocks()[:7]), table(*multi_blocks()[7:11]), table(*multi_blocks()[11:], *savings_blocks(), *NOTICE)],
+            [table(*multi_blocks(), *savings_blocks()), table(*TIME_DEPOSITS, *NOTICE)],
+        ],
+        ids=["between products", "between blocks", "two breaks", "no row after the header"],
+    )  # fmt: skip
+    def test_break_between_complete_lines(self, tmp_path: Path, pages):
+        assert len(parse(write_pdf(tmp_path / "s.pdf", pages))) == 4
+
 
 def _replace(old: Line, new: Line) -> list[list[Line]]:
     return replace_line(default_pages(), old, new)
@@ -318,15 +413,25 @@ class TestErrors:
             (lambda: [[TITLE, HEADER[1], *multi_blocks()]], None, "not followed by its column header"),
             (lambda: [[TITLE, HEADER[0], HEADER[1][:-1], *multi_blocks()]], None, "not followed by its column header"),
             (lambda: [table(*NOTICE)], None, "no account"),
-            (lambda: [table(*multi_blocks()), [TITLE, *HEADER, *savings_blocks()]], None, "activity table continues on page 3"),
             (lambda: [table(*multi_blocks()), [TITLE, *savings_blocks(), *NOTICE]], None, "activity table continues on page 3"),
             (lambda: [table(*multi_blocks()), [*savings_blocks(), *NOTICE]], None, "activity table continues on page 3"),
             (lambda: [table(*multi_blocks()), [TITLE, block(SAVINGS, "HKD"), bf("3.00"), end("3.00")]], None, "activity table continues on page 3"),
             (lambda: [table(*multi_blocks(), *NOTICE, *savings_blocks())], None, "activity table continues on page 2"),
             (lambda: [table(*multi_blocks(), *savings_blocks(), *NOTICE, *HEADER)], None, "activity table continues on page 2"),
-            (lambda: [table(*multi_blocks()[:-1]), [TITLE, multi_blocks()[-1]]], None, "runs over the end of page 2"),
-            (lambda: [table(*multi_blocks(), [Put(80, "月結單儲蓄戶口")])], None, "runs over the end of page 2"),
-            (lambda: [table(*multi_blocks(), *product("月結單儲蓄戶口"))], None, "runs over the end of page 2"),
+            (lambda: [table(*multi_blocks(), *NOTICE), table(*savings_blocks())], None, "activity table continues on page 3"),
+            (lambda: [table(*multi_blocks(), *savings_blocks(), *NOTICE), [TITLE, row("Mar  18,  30", "結息Interest Payment", dep="0.62", bal="320.38")]], None, "activity table continues on page 3"),
+            (lambda: [table(*multi_blocks(), *savings_blocks()), [TITLE, row("Mar  18,  30", "結息Interest Payment", dep="0.62", bal="320.38"), *NOTICE]], None, "activity table continues on page 3"),
+            (lambda: [table(*multi_blocks()[:-1]), [TITLE, multi_blocks()[-1]]], None, "ends before its ENDING BALANCE row, at the end of page 2: page 3 does not repeat its column header"),
+            (lambda: [table(*multi_blocks()[:-1]), [multi_blocks()[-1]]], None, "ends before its ENDING BALANCE row, at the end of page 2: page 3 does not repeat"),
+            (lambda: [table(*multi_blocks()[:-1])], None, "ends before its ENDING BALANCE row, at the end of page 2, the last page"),
+            (lambda: [table(*multi_blocks()[:-1], *NOTICE)], None, "ends before its ENDING BALANCE row, on page 2"),
+            (lambda: [table(*multi_blocks(), [Put(80, "月結單儲蓄戶口")])], None, "ends inside product '月結單儲蓄戶口', at the end of page 2, the last page"),
+            (lambda: [table(*multi_blocks(), *product("月結單儲蓄戶口"))], None, "ends inside product '月結單儲蓄戶口', at the end of page 2, the last page"),
+            (lambda: [table(*multi_blocks(), *product("月結單儲蓄戶口")[:1]), table(*product("月結單儲蓄戶口")[1:], *savings_blocks()[2:])], None, "breaks between page 2 and page 3 inside product '月結單儲蓄戶口'"),
+            (lambda: [table(*multi_blocks(), *product("月結單儲蓄戶口")), table(*savings_blocks()[2:])], None, "breaks between page 2 and page 3 inside product '月結單儲蓄戶口'"),
+            (lambda: [table(*broken_savings()[0][:-1]), table(broken_savings()[0][-1], *broken_savings()[1])], None, "0400 HKD: activity table breaks between page 2 and page 3 inside row 1 (2030-03-06)"),
+            (lambda: [table(*broken_savings()[0], *broken_savings()[1][:2]), table(*broken_savings()[1][2:])], None, "0400 HKD, page 3, line at y=370.5: activity table breaks between page 2 and page 3 inside a row"),
+            (lambda: [table(*broken_savings()[0]), table(row("Mar  18,  30", "PAYMENT TO CARD", wd="61.15", bal="311.77"), *broken_savings()[1][1:])], None, "balance printed after row 2 (2030-03-18) differs"),
             (lambda: [table(*product("多種貨幣儲蓄戶口"), *savings_blocks())], None, "lists no account"),
             (lambda: _replace(product("月結單儲蓄戶口")[0], [Put(80, "往來戶口")]), None, "unexpected line"),
             (lambda: _replace(product("月結單儲蓄戶口")[1], [Put(80, "Multi-Currency Statement Savings Account")]), None, "followed by"),
@@ -345,6 +450,9 @@ class TestErrors:
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62"), CLOSE), None, "prints no balance"),
             (lambda: _savings(row("Mar  3,  30", "", dep="0.62", bal="320.38"), CLOSE), None, "has no description"),
             (lambda: _savings(row("Mar  3,  30", "FPS IN CR:PERSONAL", dep="0.62", bal="320.38"), cont("PYMT//PAYEE A"), end("320.38")), None, "ends without a transaction type"),
+            (lambda: _savings(row("Mar  3,  30", "FPS IN CR:PERSONAL", dep="0.62", bal="320.38"), cont("轉帳Fund Transfer"), cont("PAYEE C"), end("320.38")), None, "ends without a transaction type"),
+            (lambda: _savings(row("Mar  3,  30", "FPS IN CR:PERSONAL", dep="0.62", bal="320.38"), cont("名稱NAME A"), cont("PAYEE C"), end("320.38")), None, "ends without a transaction type"),
+            (lambda: _savings(row("Mar  3,  30", "PAYMENT TO CARD", wd="0.62", bal="319.14"), cont("信用卡還款Credit Card"), cont("Repayment"), cont("Repayment"), end("319.14")), None, "ends without a transaction type"),
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", bal="320.39"), CLOSE), None, "balance printed after row 1 (2030-03-03) differs"),
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", wd="0.62", bal="319.76"), CLOSE), None, "exactly one of deposit and withdrawal"),
             (lambda: _savings(row("Mar  3,  30", "結息Interest Payment", dep="0.62", bal="320.38"), cont("x") + [Put(416, "3.00", right=True)], CLOSE), None, "amounts on an undated line"),
@@ -378,6 +486,8 @@ class TestErrors:
             (lambda: _savings(row("Mar  3,  30", f"FPS {TOKEN}", bal="320.38") + [Put(520, TOKEN)], CLOSE), "page 2, line at y=418.5: the cell at x=520.0 is not an amount of any column"),
             (lambda: _savings(cont(TOKEN), CLOSE), "0400 HKD, page 2, line at y=418.5: undated line before the first row"),
             (lambda: _savings(CLOSE, cont(TOKEN)), "0400 HKD, page 2, line at y=430.5: line after the closing row of 2030-03-31"),
+            (lambda: [table(*product("月結單儲蓄戶口"), block(SAVINGS, "HKD"), bf("319.76"), row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", bal="320.38"), cont(TOKEN)), table(cont("轉帳Fund Transfer"), end("320.38"))], "0400 HKD: activity table breaks between page 2 and page 3 inside row 1 (2030-03-03)"),
+            (lambda: [table(*product("月結單儲蓄戶口"), block(SAVINGS, "HKD"), bf("319.76"), row("Mar  3,  30", f"FPS {TOKEN}", dep="0.62", bal="320.38"), cont("轉帳Fund Transfer")), table(cont(TOKEN), end("320.38"))], "0400 HKD, page 3, line at y=370.5: activity table breaks between page 2 and page 3 inside a row"),
         ],
     )  # fmt: skip
     def test_message_quotes_no_statement_text(

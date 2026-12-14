@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from datetime import date
+from enum import Enum
 from pathlib import Path
 
 from ....core.coverage import Coverage
@@ -72,11 +73,46 @@ _BLOCK_RE = re.compile(r"^(\d{12}) - ([A-Z]{3})$")
 # The transaction type closes every row: Chinese immediately followed by
 # English (轉帳Fund Transfer).
 _TYPE_RE = re.compile(r"^[一-鿿]+[A-Za-z][A-Za-z ]*$")
+# A long English part of the type wraps by word onto one line below it
+# (信用卡還款Credit Card, then Repayment).
+_TYPE_WRAP_RE = re.compile(r"^[A-Za-z]+(?: [A-Za-z]+)*$")
+# Lines of the description column end by x=278.0; the wrapped type seen
+# would end at 288.6 on one line.
+_WRAP_EDGE = 283.0
+# A space is about this many em wide (Helvetica's 278 units).
+_SPACE_EM = 0.278
 
 
 def _normalised(cells: list[PdfCell]) -> list[PdfCell]:
     """The bank pads labels and dates with runs of spaces inside one cell."""
     return [replace(cell, text=" ".join(cell.text.split())) for cell in cells]
+
+
+def _texts(line: list[PdfCell]) -> list[str]:
+    return [cell.text for cell in line]
+
+
+def _wraps(type_end: float, cells: list[PdfCell]) -> bool:
+    """Whether the line holds the English words of the type ending at ``type_end``.
+
+    It does when its first word would have run past the wrap edge on the
+    type's own line.
+    """
+    if len(cells) != 1:
+        return False
+    cell = cells[0]
+    if not (at(cell, _DESCRIPTION_X) and _TYPE_WRAP_RE.match(cell.text)):
+        return False
+    word = cell.text.split(" ")[0]
+    # The cell's width shared out by characters stands in for the word's own.
+    width = (cell.x1 - cell.x0) * len(word) / len(cell.text)
+    return type_end + _SPACE_EM * cell.size + width > _WRAP_EDGE
+
+
+class _State(Enum):
+    BEFORE = "before"
+    OPEN = "open"
+    ENDED = "ended"
 
 
 class _Reader:
@@ -88,12 +124,15 @@ class _Reader:
             file_path, opening_labels=[_OPENING], closing_labels=[_CLOSING]
         )
         self.statement_date: date | None = None
-        self.table_page: int | None = None
+        self.state = _State.BEFORE
+        self.page_number = 0
         self.columns: AmountColumns | None = None
         self.product: str | None = None
         self.product_has_block = True
         self.awaiting_english = False
         self.block: Block | None = None
+        # Right edge of the previous line when it printed a row's type.
+        self.type_end: float | None = None
         self.products: dict[str, str] = {}
         self.numbers: dict[str, str] = {}
 
@@ -105,28 +144,26 @@ class _Reader:
             return
         lines = cell_lines(_normalised(cells))
         self.read_date(number, lines)
-        if self.table_page is not None:
-            self.reject_activity(number, lines)
+        previous, self.page_number = self.page_number, number
+        if self.state is _State.ENDED:
+            self.reject_activity(lines)
             return
         title = next(
-            (
-                i
-                for i, line in enumerate(lines)
-                if [c.text for c in line] == [_SECTION_TITLE]
-            ),
+            (i for i, line in enumerate(lines) if _texts(line) == [_SECTION_TITLE]),
             None,
         )
+        header = [] if title is None else lines[title + 1 : title + 3]
+        repeats_header = [_texts(line) for line in header] == [_HEADER_ZH, _HEADER_EN]
+        if self.state is _State.OPEN and not repeats_header:
+            # The table ended with the previous page; this one only follows it.
+            self.end_table(
+                f"at the end of page {previous}: page {number} does not repeat"
+                " its column header"
+            )
+            self.reject_activity(lines)
+            return
         if title is None:
             return
-        self.table_page = number
-        header = lines[title + 1 : title + 3]
-        if [[c.text for c in line] for line in header] != [_HEADER_ZH, _HEADER_EN]:
-            raise self.error(
-                f"page {number}: {_SECTION_TITLE} is not followed by its column header"
-            )
-        self.columns = AmountColumns.from_header(header[1], _AMOUNT_LABELS)
-        if self.columns is None:
-            raise self.error(f"page {number}: unreadable column header")
         rest = lines[title + 3 :]
         end = next(
             (
@@ -135,26 +172,88 @@ class _Reader:
                 if line[0].text == _TIME_DEPOSIT_HEADER
                 or line[0].text.startswith(_NOTICE_PREFIX)
             ),
-            len(rest),
+            None,
         )
-        for line in rest[:end]:
+        body = rest if end is None else rest[:end]
+        if not repeats_header:
+            raise self.error(
+                f"page {number}: {_SECTION_TITLE} is not followed by its column header"
+            )
+        self.columns = AmountColumns.from_header(header[1], _AMOUNT_LABELS)
+        if self.columns is None:
+            raise self.error(f"page {number}: unreadable column header")
+        if self.state is _State.OPEN:
+            self.resume(previous, body)
+        self.state = _State.OPEN
+        for line in body:
             self.line(line)
-        self.close_page(number)
-        self.reject_activity(number, rest[end:])
+        if end is not None:
+            self.end_table(f"on page {number}")
+            self.reject_activity(rest[end:])
 
-    def reject_activity(self, number: int, lines: list[list[PdfCell]]) -> None:
+    def resume(self, previous: int, body: list[list[PdfCell]]) -> None:
+        """Requires the page break to fall between two complete lines of the grammar.
+
+        A break inside a block was seen only between two complete rows, the
+        page going on with the next dated row and reprinting no heading. Lines
+        of one row, or a product heading and its accounts, split by the break
+        would have to be joined across pages in a layout never seen.
+        """
+        where = f"between page {previous} and page {self.page_number}"
+        if self.awaiting_english or not self.product_has_block:
+            raise self.error(
+                f"activity table breaks {where} inside product {self.product!r}"
+            )
+        block = self.block
+        if block is None or block.closing is not None:
+            return
+        if block.rows and not _TYPE_RE.match(block.rows[-1].descriptions[-1]):
+            raise self.table.block_error(
+                block,
+                f"activity table breaks {where} inside row {len(block.rows)}"
+                f" ({block.rows[-1].day})",
+            )
+        first = body[0][0] if body else None
+        if first is not None and not (
+            at(first, _DATE_X) and _ROW_DATE_RE.match(first.text)
+        ):
+            raise self.table.block_error(
+                block,
+                f"activity table breaks {where} inside a row",
+                self.where(body[0]),
+            )
+
+    def end_table(self, where: str) -> None:
+        """Requires every product and block to be complete where the table ends."""
+        self.state = _State.ENDED
+        if self.block is not None and self.block.closing is None:
+            raise self.table.block_error(
+                self.block, f"activity table ends before its {_CLOSING} row, {where}"
+            )
+        if self.awaiting_english or not self.product_has_block:
+            raise self.error(
+                f"activity table ends inside product {self.product!r}, {where}"
+            )
+
+    def reject_activity(self, lines: list[list[PdfCell]]) -> None:
         """Requires every line past the table's end to lie outside the activity table.
 
         Activity content there (a column header, a product or an account
-        heading) means the table goes on after a page break or an end
-        marker, a layout never seen.
+        heading, a dated row) means the table goes on in a layout never seen:
+        after an end marker, or on a page that does not repeat the column
+        header. Time deposit lines start with their deposit number instead.
         """
         for line in lines:
-            texts = [c.text for c in line]
-            if texts in (_HEADER_ZH, _HEADER_EN) or (
-                len(texts) == 1 and (texts[0] in _PRODUCTS or _BLOCK_RE.match(texts[0]))
+            texts = _texts(line)
+            if (
+                texts in (_HEADER_ZH, _HEADER_EN)
+                or (
+                    len(texts) == 1
+                    and (texts[0] in _PRODUCTS or _BLOCK_RE.match(texts[0]))
+                )
+                or (at(line[0], _DATE_X) and _ROW_DATE_RE.match(texts[0]))
             ):
-                raise self.error(f"activity table continues on page {number}")
+                raise self.error(f"activity table continues on page {self.page_number}")
 
     def read_date(self, number: int, lines: list[list[PdfCell]]) -> None:
         found = right_of(lines, _DATE_LABEL)
@@ -175,20 +274,12 @@ class _Reader:
                 f"page {number} statement date {day} differs from {self.statement_date}"
             )
 
-    def close_page(self, number: int) -> None:
-        """Requires the whole table on this page: a continuation layout was never seen."""
-        open_block = self.block is not None and self.block.closing is None
-        if open_block or self.awaiting_english or not self.product_has_block:
-            raise self.error(
-                f"activity table runs over the end of page {number}, which is unsupported"
-            )
-
     def where(self, line: list[PdfCell]) -> str:
-        assert self.table_page is not None
-        return line_at(self.table_page, line)
+        return line_at(self.page_number, line)
 
     def line(self, line: list[PdfCell]) -> None:
-        texts = [cell.text for cell in line]
+        texts = _texts(line)
+        type_end, self.type_end = self.type_end, None
         if self.awaiting_english:
             assert self.product is not None
             expected = _PRODUCTS[self.product]
@@ -215,7 +306,7 @@ class _Reader:
             self.dated(line)
             return
         if at(first, _DESCRIPTION_X) and self.block is not None:
-            self.continuation(line)
+            self.continuation(line, type_end)
             return
         raise self.error(f"{self.where(line)}: unexpected line in the activity table")
 
@@ -283,13 +374,20 @@ class _Reader:
                 block, f"row {len(block.rows) + 1} ({day}) prints no balance", where
             )
         self.table.add(block, day, description, parts.amounts, where=where)
+        if kind is LineKind.ROW and _TYPE_RE.match(description):
+            self.type_end = parts.text[-1].x1
 
-    def continuation(self, line: list[PdfCell]) -> None:
+    def continuation(self, line: list[PdfCell], type_end: float | None) -> None:
         assert self.columns is not None and self.block is not None
         where = self.where(line)
         parts = split_line(line, self.columns, self.file_path, where=where)
         text = self.description(parts.text, line)
+        if type_end is not None and not parts.amounts and _wraps(type_end, parts.text):
+            self.block.rows[-1].descriptions[-1] += f" {text}"
+            return
         self.table.add(self.block, None, text, parts.amounts, where=where)
+        if not parts.amounts and _TYPE_RE.match(text):
+            self.type_end = parts.text[-1].x1
 
 
 def _read_blocks(file_path: Path) -> tuple[list[Block], date]:
@@ -298,7 +396,9 @@ def _read_blocks(file_path: Path) -> tuple[list[Block], date]:
         reader.page(number, cells)
     if reader.statement_date is None:
         raise reader.error("no text page")
-    if reader.table_page is None:
+    if reader.state is _State.OPEN:
+        reader.end_table(f"at the end of page {reader.page_number}, the last page")
+    if reader.state is _State.BEFORE:
         raise reader.error(f"no {_SECTION_TITLE} section")
     blocks = reader.table.blocks
     if not blocks:
@@ -333,7 +433,11 @@ class CCBAsiaDebitProvider(BaseProvider):
     - Each block opens with 上次結餘 BALANCE B/F, dated the previous statement
       date, and closes with 結餘 ENDING BALANCE, dated the statement date. A
       row prints its narrative on the dated line and the lines below, and its
-      bilingual transaction type on the last line
+      bilingual transaction type last, a long English part wrapped onto
+      further lines
+    - A page the table runs onto repeats the section title and both column
+      header lines, then goes on with the interrupted block's next dated row
+      without reprinting its headings
     - The time deposit table and the closing notice follow the activities;
       a later page may repeat the section title over them
     - No printed period: it runs from the day after the B/F date to the

@@ -45,7 +45,7 @@ rules:
 ## 已知限制
 
 - 两个持有同一币种的账号映射到同一个 Beancount 账户时，余额断言只取其中一个账号的结余，与账本不符。需要 `balance: true` 时，将每个账号映射到各自的账户。
-- 只支持「多種貨幣儲蓄戶口 / Multi-Currency Statement Savings Account」和「月結單儲蓄戶口 / Statement Savings Account」，且交易表须印在一页上。往来账户等其他产品、交易跨页、「生效日」列有内容、币种段缺少「上次結餘」行或余额带负号、`DR` 等写法的月结单报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
+- 只支持「多種貨幣儲蓄戶口 / Multi-Currency Statement Savings Account」和「月結單儲蓄戶口 / Statement Savings Account」。往来账户等其他产品、一笔交易被分页截断、「生效日」列有内容、币种段缺少「上次結餘」行或余额带负号、`DR` 等写法的月结单报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
 - 扫描件或图片转成的 PDF 读不出交易。
 
 ## 输出样例
