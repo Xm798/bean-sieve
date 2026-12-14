@@ -14,6 +14,11 @@ import pytest
 
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.banks.debit.welab import WeLabProvider
+from tests.helpers import (
+    run_full_reconcile,
+    run_full_reconcile_with_output,
+    select_coverage,
+)
 
 # Cell edges of the real statement table. Every row outlines its own cells; a
 # shaded balance row splits the width its own way, sharing the Amount cell
@@ -520,3 +525,144 @@ class TestEmptyStatement:
         doc.save(str(path))
         doc.close()
         assert WeLabProvider().parse(path) == []
+
+
+_HKD = "核心账户 Core Account (1010000000) - 港元 HKD (包括智安存 Include Money Safe)"
+_USD = "核心账户 Core Account (1010000000) - 美元 USD"
+_CNY = "核心账户 Core Account (1010000000) - 人民币 CNY"
+_MARCH = (date(2030, 3, 1), date(2030, 3, 31))
+
+
+def _march(
+    *sections: tuple[str, list[tuple[str, list[str], list[str], str]] | None],
+) -> _Statement:
+    """A March 2030 statement; a section given rows None prints only its closing line."""
+    st = _Statement()
+    st.put(40, 75, " Your Bank Statement (1 Mar 2030 - 31 Mar 2030)")
+    st.put(40, 90, "寰球钱包 核心账户 Global Wallet Core Account")
+    st.put(40, 100, "智安存 Money Safe")
+    st.put(40, 110, "列印日期 Date of Issue: 3 Apr 2030")
+    for marker, rows in sections:
+        st.section(marker)
+        if rows is None:
+            st.put(440, st.y + 11, "-")
+            st.balance("31 Mar 2030", _CLOSING, "0.00")
+        else:
+            st.balance("1 Mar 2030", _OPENING, "40.00")
+            for row in rows:
+                st.row(*row)
+            closing = Decimal("40.00") + sum((Decimal(r[3]) for r in rows), Decimal(0))
+            st.balance("31 Mar 2030", _CLOSING, f"{closing:.2f}")
+        st.y += 30
+    return st
+
+
+_MARCH_ROW = ("9 Mar 2030", ["收款", "Receive money"], ["Receive money from 测试用户", "Ref: FT30M1"], "60.00")  # fmt: skip
+
+_CONFIG = """
+providers:
+  welab_debit:
+    accounts:
+      HKD: Assets:Bank:WeLab
+      USD: Assets:Bank:WeLab
+      CNY: Assets:Bank:WeLab
+"""
+
+
+class TestCoverage:
+    @staticmethod
+    def _covered(path: Path) -> list[tuple[str, date, date, int]]:
+        provider = WeLabProvider()
+        txns = provider.parse(path)
+        coverages = provider.coverage(path, txns)
+        assert all(c.source == "statement" and not c.clip for c in coverages)
+        return [(c.account, c.start, c.end, len(c.rows)) for c in coverages]
+
+    def test_printed_sections_without_rows(self, tmp_path: Path) -> None:
+        path = _march((_HKD, []), (_USD, []), (_CNY, [])).save(tmp_path / "x.pdf")
+        assert self._covered(path) == [
+            ("HKD", *_MARCH, 0),
+            ("USD", *_MARCH, 0),
+            ("CNY", *_MARCH, 0),
+        ]
+
+    def test_first_statement_with_only_a_closing_line(self, tmp_path: Path) -> None:
+        path = _march((_HKD, None)).save(tmp_path / "x.pdf")
+        assert WeLabProvider().parse(path) == []
+        assert self._covered(path) == [("HKD", *_MARCH, 0)]
+
+    def test_section_with_rows_beside_a_quiet_one(self, tmp_path: Path) -> None:
+        path = _march((_HKD, [_MARCH_ROW]), (_CNY, [])).save(tmp_path / "x.pdf")
+        assert self._covered(path) == [("HKD", *_MARCH, 1), ("CNY", *_MARCH, 0)]
+
+    def test_no_period_without_a_printed_one(self, tmp_path: Path) -> None:
+        st = _Statement()
+        st.section(_HKD)
+        st.row(*_MARCH_ROW)
+        st.balance("31 Mar 2030", _CLOSING, "60.00")
+        path = st.save(tmp_path / "x.pdf")
+        provider = WeLabProvider()
+        txns = provider.parse(path)
+        assert [t.statement_period for t in txns] == [None]
+        assert provider.coverage(path, txns) == []
+
+    def test_row_posted_after_the_period_keeps_the_printed_one(
+        self, tmp_path: Path
+    ) -> None:
+        late = ("31 Mar 2030", ["借记卡消费", "Debit Card spending"], ["WEIXIN*shop-z CHN Online", "Ref: FT30M2, Transaction Date: 2 Apr 2030"], "-15.00")  # fmt: skip
+        path = _march((_CNY, [late])).save(tmp_path / "x.pdf")
+        provider = WeLabProvider()
+        (txn,) = provider.parse(path)
+        assert txn.post_date == date(2030, 4, 2)
+        assert txn.statement_period == _MARCH
+        assert self._covered(path) == [("CNY", *_MARCH, 1)]
+
+        config = _CONFIG.replace("welab_debit:", "welab_debit:\n    balance: true")
+        _, text = run_full_reconcile_with_output(
+            tmp_path, [path], config, "2030-01-01 open Assets:Bank:WeLab\n"
+        )
+        assert "2030-04-01 balance Assets:Bank:WeLab" in text
+
+    def test_coverage_before_parse_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(RuntimeError, match="before parse"):
+            WeLabProvider().coverage(tmp_path / "x.pdf", [])
+
+    def test_quiet_statement_reports_in_period_postings_as_extra(
+        self, tmp_path: Path
+    ) -> None:
+        path = _march((_HKD, []), (_CNY, [])).save(tmp_path / "x.pdf")
+        ledger = """
+2030-01-01 open Assets:Bank:WeLab
+2030-01-01 open Expenses:Misc
+
+2030-03-15 * "in period"
+  Assets:Bank:WeLab  -25.00 HKD
+  Expenses:Misc
+
+2030-04-15 * "after the period"
+  Assets:Bank:WeLab  -35.00 HKD
+  Expenses:Misc
+"""
+        result = run_full_reconcile(tmp_path, [path], _CONFIG, ledger)
+        assert result.matched == []
+        assert result.missing == []
+        assert [e.txn.date for e in result.extra] == [date(2030, 3, 15)]
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_two_copies_of_a_month_list_each_row_once(
+        self, tmp_path: Path, reverse: bool
+    ) -> None:
+        copies = [
+            _march((_HKD, [_MARCH_ROW]), (_CNY, [])).save(tmp_path / name)
+            for name in ("a.pdf", "b.pdf")
+        ]
+        paths = copies[::-1] if reverse else copies
+        selection, kept = select_coverage(WeLabProvider(), paths)
+        assert [t.order_id for t in kept] == ["FT30M1"]
+        assert kept[0].source_file == paths[0]
+        assert selection.mismatches == []
+
+        result = run_full_reconcile(
+            tmp_path, paths, _CONFIG, "2030-01-01 open Assets:Bank:WeLab\n"
+        )
+        assert [t.order_id for t in result.missing] == ["FT30M1"]

@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from ....core.coverage import Coverage
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import open_pdf
@@ -120,6 +121,7 @@ class WeLabProvider(BaseProvider):
     filename_keywords = ["welab", "汇立"]
     content_keywords = ["WeLab", "汇立"]
     refund_by_tag = True
+    coverage_priority = ("statement",)
 
     def parse(self, file_path: Path) -> list[Transaction]:
         sections: dict[str, _Section] = defaultdict(_Section)
@@ -172,7 +174,23 @@ class WeLabProvider(BaseProvider):
             rows = sorted(section.rows, key=lambda t: t.booked_date)
             self._stamp_balances(file_path, currency, section, rows)
             transactions.extend(rows)
+        self._keep_coverages(
+            file_path,
+            [Coverage(currency, *statement_period) for currency in sections]
+            if statement_period
+            else [],
+        )
         return transactions
+
+    def coverage(
+        self, file_path: Path, transactions: list[Transaction]
+    ) -> list[Coverage]:
+        """Cover the printed period for each currency section, quiet ones included.
+
+        Requires parse() of file_path on this provider: reads the sections it
+        kept.
+        """
+        return self._kept_coverages(file_path, transactions)
 
     def _page_sections(
         self, page, carried_currency: str | None
