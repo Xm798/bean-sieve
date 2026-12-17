@@ -23,3 +23,16 @@ jobs:
       - run: uv run ruff check src/ tests/ scripts/
       - run: uv run pyright src/
       - run: uv run pytest
+
+  pymupdf-floor:
+    # The lock tracks the newest PyMuPDF, which is what uv tool and pipx
+    # installs get; this job covers the oldest version pyproject allows.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --extra dev
+      - run: uv run --with 'pymupdf==1.27.*' pytest

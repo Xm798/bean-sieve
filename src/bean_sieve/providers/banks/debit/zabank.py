@@ -2,30 +2,30 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from ....core.coverage import Coverage
 from ....core.metadata_keys import IS_REFUND
 from ....core.types import ReconcileContext, Transaction
 from ... import register_provider
-from ..._pdf import open_pdf
+from ..._pdf import PdfCell, cell_lines, open_pdf, pdf_cells
 from ..._tabular import ENGLISH_MONTHS
 from ...base import BaseProvider
-
-logger = logging.getLogger(__name__)
-
-SECTION_MARKERS: dict[str, str] = {
-    "HKD Savings 港元活期储蓄": "HKD",
-    "CNY 人民币": "CNY",
-    "USD 美元": "USD",
-    "EUR 欧元": "EUR",
-    "GBP 英镑": "GBP",
-    "JPY 日元": "JPY",
-}
+from .._hk_deposit import (
+    AmountColumns,
+    Block,
+    BlockReader,
+    Column,
+    LineKind,
+    Row,
+    at,
+    block_coverages,
+    line_at,
+    split_line,
+    statement_period,
+)
 
 _TITLE = "综合月结单"
 # Printed in the header block that ends every page's text, whatever the row
@@ -47,6 +47,179 @@ _EXCLUDED_REFUND_RE = re.compile(
     re.IGNORECASE,
 )
 
+_HEADER_END = "Statement Date"
+_HISTORY_TITLE = "Transaction History 交易历史"
+# The footer starts at the page margin (x≈40), left of the date column
+# (x≈50) and of the details column (x≈116) where row text is printed.
+_FOOTER_X_MAX = 45.0
+_NOTICE_TITLE = "Important Notice 重要提示"
+_OPENING = "Opening balance"
+_HEADER = ("Date", "Transaction Details")
+_HEADER_ZH = "日期"
+_AMOUNT_LABELS = {
+    "Deposit": Column.DEPOSIT,
+    "Withdrawal": Column.WITHDRAWAL,
+    "Balance": Column.BALANCE,
+}
+_DATE_RE = re.compile(r"^\d{1,2} [A-Z][a-z]{2} \d{4}$")
+# A currency section's heading: "HKD Savings 港元活期储蓄", "CNY 人民币". A
+# savings pot ("HKD Savings Pot 港元钱罐") has an English name of its own.
+_SECTION_RE = re.compile(r"^([A-Z]{3})(?: Savings)? [^\x00-\x7f]+$")
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split())
+
+
+class _Reader:
+    """Reads the Transaction History of one statement, page by page.
+
+    Each currency section is a table under its heading; a section broken by
+    a page repeats only its column header on the next page.
+    """
+
+    def __init__(self, file_path: Path) -> None:
+        self.file_path = file_path
+        self.table = BlockReader(
+            file_path, opening_labels=[_OPENING], closing_labels=[]
+        )
+        self.in_history = False
+        self.ended = False
+        self.columns: AmountColumns | None = None
+        self.date_x = 0.0
+        self.details_x = 0.0
+        self.block: Block | None = None
+        self.page_number = 0
+
+    def error(self, message: str) -> ValueError:
+        return self.table.error(message)
+
+    def page(self, number: int, cells: list[PdfCell]) -> None:
+        if self.ended:
+            return
+        self.page_number = number
+        lines = cell_lines(cells)
+        header_end = next(
+            (
+                i
+                for i, line in enumerate(lines)
+                if any(cell.text.startswith(_HEADER_END) for cell in line)
+            ),
+            None,
+        )
+        if header_end is None:
+            raise self.error(f"page {number} has no {_HEADER_END} line")
+        footer = next(
+            (i for i, line in enumerate(lines) if self.is_footer(line)), len(lines)
+        )
+        # A table continued from the previous page resumes only after its
+        # repeated column header.
+        in_table = False
+        previous: list[PdfCell] | None = None
+        for line in lines[header_end + 1 : footer]:
+            texts = [cell.text for cell in line]
+            if not self.in_history:
+                self.in_history = texts == [_HISTORY_TITLE]
+                continue
+            if texts == [_NOTICE_TITLE]:
+                self.ended = True
+                return
+            if tuple(texts[:2]) == _HEADER:
+                self.header(line, previous)
+                in_table = True
+            elif in_table and texts[0] == _HEADER_ZH:
+                pass
+            elif not (in_table and self.table_line(line)):
+                in_table = False
+                if _DATE_RE.match(texts[0]):
+                    raise self.error(
+                        f"{line_at(number, line)}: dated line outside a table"
+                    )
+            previous = line
+
+    @staticmethod
+    def is_footer(line: list[PdfCell]) -> bool:
+        """Whether the line opens the page footer, printed left of the table.
+
+        A transaction's counterparty may read "ZA Bank Limited" too, but it
+        sits in the details column.
+        """
+        first = line[0]
+        return first.text.startswith(_BANK) and first.x0 < _FOOTER_X_MAX
+
+    def header(self, line: list[PdfCell], above: list[PdfCell] | None) -> None:
+        where = line_at(self.page_number, line)
+        self.columns = AmountColumns.from_header(line, _AMOUNT_LABELS)
+        if self.columns is None:
+            raise self.error(f"{where}: unreadable column header")
+        self.date_x = line[0].x0
+        self.details_x = line[1].x0
+        if above is None:
+            if self.block is None:
+                raise self.error(f"{where}: column header without a section heading")
+            return
+        heading = above[0].text if len(above) == 1 else None
+        match = _SECTION_RE.match(heading) if heading else None
+        if match is None:
+            raise self.error(
+                f"{line_at(self.page_number, above)}: unsupported section"
+                f" {heading!r}, only currency savings sections are read"
+                " (a savings pot is not)"
+                if heading
+                else f"{where}: column header without a section heading"
+            )
+        currency = match[1]
+        self.block = self.table.enter(currency, currency)
+
+    def table_line(self, line: list[PdfCell]) -> bool:
+        """Feed one line of the current table; False when the line is not one."""
+        if self.block is None or self.columns is None:
+            raise self.error("table line before any column header")
+        where = line_at(self.page_number, line)
+        first = line[0]
+        if at(first, self.date_x) and _DATE_RE.match(first.text):
+            parts = split_line(line, self.columns, self.file_path, where=where)
+            day = ZABankProvider._parse_date(first.text)
+            if day is None:
+                raise self.error(f"{where}: unreadable date")
+            description = _plain(" ".join(cell.text for cell in parts.text[1:]))
+            if not description:
+                raise self.error(f"{where}: row of {day} has no transaction details")
+            block = self.block
+            if (
+                self.table.kind(description) is LineKind.ROW
+                and Column.BALANCE not in parts.amounts
+            ):
+                raise self.table.block_error(
+                    block, f"row {len(block.rows) + 1} ({day}) prints no balance", where
+                )
+            self.table.add(block, day, description, parts.amounts, where=where)
+            return True
+        if not at(first, self.details_x):
+            return False
+        parts = split_line(line, self.columns, self.file_path, where=where)
+        self.table.add(
+            self.block,
+            None,
+            _plain(" ".join(cell.text for cell in parts.text)),
+            parts.amounts,
+            where=where,
+        )
+        return True
+
+
+def _read_blocks(file_path: Path) -> list[Block]:
+    reader = _Reader(file_path)
+    for number, cells in enumerate(pdf_cells(file_path, horizontal_only=True), start=1):
+        reader.page(number, cells)
+    if not reader.in_history:
+        raise reader.error(f"no {_HISTORY_TITLE} section")
+    if not reader.ended:
+        raise reader.error(f"{_HISTORY_TITLE} section never ends")
+    if not reader.table.blocks:
+        raise reader.error(f"no currency section in {_HISTORY_TITLE}")
+    return reader.table.blocks
+
 
 @register_provider
 class ZABankProvider(BaseProvider):
@@ -54,11 +227,17 @@ class ZABankProvider(BaseProvider):
     Provider for ZA Bank (众安银行) consolidated monthly PDF statements.
 
     File format:
-    - PDF with multiple currency sections (HKD, CNY, USD, etc.)
-    - Each section has: Date, Transaction Details, Deposit, Withdrawal, Balance
-    - Statement period in header: "01 Mar 2026 - 31 Mar 2026"
-    - Multi-line transaction details (currency exchange includes rate and txn number)
-    - "Opening balance 上期结余" rows are skipped
+    - Page header with the statement period ("01 Mar 2026 - 31 Mar 2026"),
+      ending at the Statement Date line, on every page
+    - Transaction History holds one table per currency section, under a
+      heading such as "HKD Savings 港元活期储蓄" or "CNY 人民币"; a section
+      broken by a page repeats only its column header
+    - Table: Date | Transaction Details | Deposit | Withdrawal | Balance,
+      amounts right-aligned, oldest first; each opens with an "Opening
+      balance 上期结余" row dated the day before the period, prints the
+      balance on every row and has no closing row
+    - Detail lines (currency exchange rate and transaction number, the
+      counterparty) sit below the dated line
     """
 
     provider_id = "zabank_debit"
@@ -81,54 +260,57 @@ class ZABankProvider(BaseProvider):
 
     def parse(self, file_path: Path) -> list[Transaction]:
         with open_pdf(file_path) as doc:
-            statement_period = self._extract_statement_period(doc)
-            transactions: list[Transaction] = []
-            row_counter = 0
-            last_currency: str | None = None
-            currencies: dict[str, None] = {}
-
-            for page_num in range(doc.page_count):
-                page = doc[page_num]
-                section_positions = self._find_section_positions(page)
-
-                # A section continued from the previous page has no marker on this page.
-                if last_currency:
-                    section_positions.insert(0, (0.0, last_currency))
-
-                table_finder = page.find_tables()
-                if table_finder is None:
-                    continue
-                for table in table_finder.tables:
-                    table_y = table.bbox[1]
-
-                    if page_num == 0 and self._is_summary_table(table):
-                        continue
-
-                    currency = self._get_currency_for_position(
-                        table_y, section_positions
-                    )
-                    if not currency:
-                        continue
-
-                    last_currency = currency
-                    currencies[currency] = None
-
-                    for row in table.extract():
-                        txn = self._parse_row(
-                            row, row_counter, currency, file_path, statement_period
-                        )
-                        if txn:
-                            transactions.append(txn)
-                            row_counter += 1
-        coverages: list[Coverage] = []
-        if statement_period:
-            self.assign_statement_periods(transactions, statement_period)
-            coverages = [
-                Coverage(currency, *statement_period, source="statement")
-                for currency in currencies
-            ]
-        self._keep_coverages(file_path, coverages)
+            printed = self._extract_statement_period(doc)
+        if printed is None:
+            raise ValueError(f"{file_path}: no statement period printed")
+        blocks = _read_blocks(file_path)
+        period = statement_period(blocks, printed[1], file_path)
+        if period[0] != printed[0]:
+            raise ValueError(
+                f"{file_path}: opening balances date the period from {period[0]},"
+                f" the statement prints {printed[0]}"
+            )
+        transactions: list[Transaction] = []
+        for block in blocks:
+            for row in block.rows:
+                transactions.append(
+                    self._transaction(file_path, block, row, len(transactions) + 1)
+                )
+        self.assign_statement_periods(transactions, period)
+        self._keep_coverages(file_path, block_coverages(blocks, period))
         return transactions
+
+    def _transaction(
+        self, file_path: Path, block: Block, row: Row, source_line: int
+    ) -> Transaction:
+        description, *detail_lines = row.descriptions
+        amount = row.amount
+        order_id = self._extract_order_id(detail_lines)
+        exchange_info = self._extract_exchange_info(detail_lines)
+        counterparty = self._extract_counterparty(detail_lines)
+
+        metadata: dict[str, object] = {}
+        if amount < 0 and self._is_refund_type(description, detail_lines, counterparty):
+            metadata[IS_REFUND] = True
+        if exchange_info:
+            metadata["exchange_info"] = exchange_info
+        if counterparty:
+            metadata["counterparty"] = counterparty
+        metadata["balance"] = str(row.balance)
+
+        return Transaction(
+            date=row.day,
+            amount=amount,
+            currency=block.currency,
+            description=description,
+            payee=counterparty,
+            order_id=order_id,
+            card_last4=block.key,  # used as account mapping key
+            provider=self.provider_id,
+            source_file=file_path,
+            source_line=source_line,
+            metadata=metadata,
+        )
 
     def coverage(
         self, file_path: Path, transactions: list[Transaction]
@@ -191,113 +373,6 @@ class ZABankProvider(BaseProvider):
         return result
 
     @staticmethod
-    def _find_section_positions(page) -> list[tuple[float, str]]:
-        positions: list[tuple[float, str]] = []
-        blocks: list = page.get_text("blocks")  # type: ignore[assignment]
-
-        for block in blocks:
-            content = str(block[4]).strip()
-            y0 = float(block[1])
-            for marker, currency in SECTION_MARKERS.items():
-                if marker in content:
-                    positions.append((y0, currency))
-                    break
-
-        positions.sort(key=lambda x: x[0])
-        return positions
-
-    @staticmethod
-    def _is_summary_table(table) -> bool:
-        """The deposit summary has no date in its first column and lists
-        "Savings" with a rate such as "(0.20%)".
-        """
-        data = table.extract()
-        if not data:
-            return False
-        first_col = str(data[0][0] or "").strip()
-        if re.match(r"\d{1,2}\s+\w{3}\s+\d{4}", first_col):
-            return False
-        first_row_text = " ".join(str(cell) for cell in data[0] if cell)
-        return bool(
-            re.search(r"Savings.*\([\d.]+%\)|储蓄.*\([\d.]+%\)", first_row_text)
-        )
-
-    @staticmethod
-    def _get_currency_for_position(
-        y_pos: float, section_positions: list[tuple[float, str]]
-    ) -> str | None:
-        currency = None
-        for marker_y, cur in section_positions:
-            if marker_y <= y_pos + 5:
-                currency = cur
-            else:
-                break
-        return currency
-
-    def _parse_row(
-        self,
-        row: list,
-        row_idx: int,
-        currency: str,
-        file_path: Path,
-        statement_period: tuple[date, date] | None,
-    ) -> Transaction | None:
-        if not row or len(row) < 5:
-            return None
-
-        date_str = (row[0] or "").strip()
-        details = (row[1] or "").strip()
-        deposit_str = (row[2] or "").strip()
-        withdrawal_str = (row[3] or "").strip()
-
-        if not date_str or not details:
-            return None
-        if "Opening balance" in details or "上期结余" in details:
-            return None
-
-        tx_date = self._parse_date(date_str)
-        if tx_date is None:
-            return None
-
-        amount = self._parse_amount(deposit_str, withdrawal_str)
-        if amount is None:
-            return None
-
-        lines = details.split("\n")
-        description = lines[0].strip()
-        detail_lines = [line.strip() for line in lines[1:] if line.strip()]
-
-        order_id = self._extract_order_id(detail_lines)
-        exchange_info = self._extract_exchange_info(detail_lines)
-        counterparty = self._extract_counterparty(detail_lines)
-
-        metadata: dict[str, object] = {}
-        if amount < 0 and self._is_refund_type(description, detail_lines, counterparty):
-            metadata[IS_REFUND] = True
-        if exchange_info:
-            metadata["exchange_info"] = exchange_info
-        if counterparty:
-            metadata["counterparty"] = counterparty
-        balance = (row[4] or "").strip()
-        if balance:
-            metadata["balance"] = balance
-
-        return Transaction(
-            date=tx_date,
-            amount=amount,
-            currency=currency,
-            description=description,
-            payee=counterparty,
-            order_id=order_id,
-            card_last4=currency,  # used as account mapping key
-            provider=self.provider_id,
-            source_file=file_path,
-            source_line=row_idx + 1,
-            statement_period=statement_period,
-            metadata=metadata,
-        )
-
-    @staticmethod
     def _parse_date(date_str: str) -> date | None:
         match = re.match(r"(\d{1,2})\s+(\w{3})\s+(\d{4})", date_str)
         if not match:
@@ -311,17 +386,6 @@ class ZABankProvider(BaseProvider):
             return date(year, month, day)
         except ValueError:
             return None
-
-    @staticmethod
-    def _parse_amount(deposit_str: str, withdrawal_str: str) -> Decimal | None:
-        try:
-            if withdrawal_str:
-                return Decimal(withdrawal_str.replace(",", ""))
-            if deposit_str:
-                return -Decimal(deposit_str.replace(",", ""))
-        except (InvalidOperation, ValueError):
-            return None
-        return None
 
     @staticmethod
     def _extract_order_id(detail_lines: list[str]) -> str | None:

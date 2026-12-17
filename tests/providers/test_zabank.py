@@ -8,9 +8,15 @@ import pytest
 
 from bean_sieve.core.types import Transaction
 from bean_sieve.providers import get_provider
-from bean_sieve.providers._pdf import first_page_text
+from bean_sieve.providers._pdf import first_page_text, pdf_page_lines
 from bean_sieve.providers.banks.debit.zabank import ZABankProvider
-from tests.helpers import reconcile_files, select_coverage, write_zabank_pdf
+from tests.helpers import (
+    ZABANK_FCY,
+    ZABANK_PAGE_BREAK,
+    reconcile_files,
+    select_coverage,
+    write_zabank_pdf,
+)
 
 
 class TestZABankProvider:
@@ -46,26 +52,6 @@ class TestZABankDateParsing:
 
     def test_parse_date_invalid_day(self):
         assert ZABankProvider._parse_date("32 Mar 2026") is None
-
-
-class TestZABankAmountParsing:
-    def test_withdrawal_positive(self):
-        assert ZABankProvider._parse_amount("", "183.06") == Decimal("183.06")
-
-    def test_deposit_negative(self):
-        assert ZABankProvider._parse_amount("10,000.00", "") == Decimal("-10000.00")
-
-    def test_no_amount(self):
-        assert ZABankProvider._parse_amount("", "") is None
-
-    def test_amount_with_comma(self):
-        assert ZABankProvider._parse_amount("", "40,000.00") == Decimal("40000.00")
-        assert ZABankProvider._parse_amount("1,766.31", "") == Decimal("-1766.31")
-
-    def test_both_deposit_and_withdrawal(self):
-        """When both are present, withdrawal takes precedence."""
-        result = ZABankProvider._parse_amount("500.00", "200.00")
-        assert result == Decimal("200.00")
 
 
 class TestZABankDetailExtraction:
@@ -118,93 +104,6 @@ class TestZABankDetailExtraction:
             "20260101000000000000001",
         ]
         assert ZABankProvider._extract_counterparty(lines) is None
-
-
-class TestZABankRowParsing:
-    def setup_method(self):
-        self.provider = ZABankProvider()
-        self.file_path = Path("/tmp/test.pdf")
-        self.period = (date(2026, 3, 1), date(2026, 3, 31))
-
-    def test_parse_simple_withdrawal(self):
-        row = ["28 Mar 2026", "WeChat Pay Hong Kong", "", "183.06", "448.45"]
-        txn = self.provider._parse_row(row, 0, "HKD", self.file_path, self.period)
-
-        assert txn is not None
-        assert txn.date == date(2026, 3, 28)
-        assert txn.amount == Decimal("183.06")
-        assert txn.currency == "HKD"
-        assert txn.description == "WeChat Pay Hong Kong"
-        assert txn.statement_period == self.period
-
-    def test_parse_deposit(self):
-        row = [
-            "27 Mar 2026",
-            "Payment Connect inward transfer\n存入\nTEST USER 622***********1234",
-            "10,000.00",
-            "",
-            "10,000.00",
-        ]
-        txn = self.provider._parse_row(row, 0, "CNY", self.file_path, self.period)
-
-        assert txn is not None
-        assert txn.amount == Decimal("-10000.00")
-        assert txn.currency == "CNY"
-        assert txn.description == "Payment Connect inward transfer"
-        assert txn.payee == "TEST USER 622***********1234"
-
-    def test_parse_currency_exchange(self):
-        row = [
-            "28 Mar 2026",
-            "Currency Exchange\n货币兑换\n"
-            "sell卖出CNY100.00/buy买入HKD112.38\n"
-            "Exchange rate汇率:1HKD=0.889792CNY\n"
-            "Transaction number交易编号:\n"
-            "20260101000000000000001",
-            "112.38",
-            "",
-            "199.30",
-        ]
-        txn = self.provider._parse_row(row, 0, "HKD", self.file_path, self.period)
-
-        assert txn is not None
-        assert txn.amount == Decimal("-112.38")
-        assert txn.order_id == "20260101000000000000001"
-        assert txn.metadata.get("exchange_info") == "sell卖出CNY100.00/buy买入HKD112.38"
-
-    def test_skip_opening_balance(self):
-        row = ["28 Feb 2026", "Opening balance 上期结余", "", "", "631.51"]
-        txn = self.provider._parse_row(row, 0, "HKD", self.file_path, self.period)
-        assert txn is None
-
-    def test_skip_invalid_row(self):
-        assert self.provider._parse_row([], 0, "HKD", self.file_path, None) is None
-        assert (
-            self.provider._parse_row(
-                ["", "", "", "", ""], 0, "HKD", self.file_path, None
-            )
-            is None
-        )
-        assert (
-            self.provider._parse_row(
-                [None, None, None, None, None], 0, "HKD", self.file_path, None
-            )
-            is None
-        )
-
-    def test_skip_short_row(self):
-        assert (
-            self.provider._parse_row(
-                ["28 Mar 2026", "desc", "100"], 0, "HKD", self.file_path, None
-            )
-            is None
-        )
-
-    def test_balance_in_metadata(self):
-        row = ["28 Mar 2026", "WeChat Pay Hong Kong", "", "183.06", "448.45"]
-        txn = self.provider._parse_row(row, 0, "HKD", self.file_path, self.period)
-        assert txn is not None
-        assert txn.metadata["balance"] == "448.45"
 
 
 class TestZABankExchangeMerge:
@@ -291,40 +190,6 @@ class TestZABankExchangeMerge:
         result = ZABankProvider._merge_exchange_pairs([lone])
         assert len(result) == 1
         assert result[0].price_amount is None
-
-
-class TestZABankSectionDetection:
-    def test_is_summary_table(self):
-        mock_table = MagicMock()
-        mock_table.extract.return_value = [
-            ["", "HKD Savings 港元活期储蓄 (0.20%)", "18.55"]
-        ]
-        assert ZABankProvider._is_summary_table(mock_table)
-
-    def test_is_not_summary_table(self):
-        mock_table = MagicMock()
-        mock_table.extract.return_value = [
-            ["28 Mar 2026", "WeChat Pay Hong Kong", "", "183.06", "448.45"]
-        ]
-        assert not ZABankProvider._is_summary_table(mock_table)
-
-    def test_is_not_summary_table_savings_in_description(self):
-        mock_table = MagicMock()
-        mock_table.extract.return_value = [
-            ["28 Mar 2026", "HKD Savings Interest", "0.01", "", "631.52"]
-        ]
-        assert not ZABankProvider._is_summary_table(mock_table)
-
-    def test_get_currency_for_position(self):
-        positions = [(100.0, "HKD"), (400.0, "CNY"), (700.0, "USD")]
-
-        assert ZABankProvider._get_currency_for_position(50.0, positions) is None
-        assert ZABankProvider._get_currency_for_position(200.0, positions) == "HKD"
-        assert ZABankProvider._get_currency_for_position(500.0, positions) == "CNY"
-        assert ZABankProvider._get_currency_for_position(800.0, positions) == "USD"
-
-    def test_get_currency_empty_positions(self):
-        assert ZABankProvider._get_currency_for_position(100.0, []) is None
 
 
 def _page_text(rows: int) -> str:
@@ -440,7 +305,7 @@ class TestZABankContentDetection:
         assert {t.statement_period for t in txns} == {MARCH}
 
 
-_OPENING = ["01 Mar 2030", "Opening balance 上期结余", "", "", "1,000.00"]
+_OPENING = ["28 Feb 2030", "Opening balance 上期结余", "", "", "1,000.00"]
 MARCH = (date(2030, 3, 1), date(2030, 3, 31))
 _LEDGER_CONFIG = (
     "providers:\n"
@@ -459,7 +324,7 @@ def _quiet_statement(path: Path) -> Path:
             ("HKD Savings 港元活期储蓄", [_OPENING]),
             (
                 "CNY 人民币",
-                [["01 Mar 2030", "Opening balance 上期结余", "", "", "0.00"]],
+                [["28 Feb 2030", "Opening balance 上期结余", "", "", "0.00"]],
             ),
         ],
     )
@@ -492,7 +357,7 @@ def _busy_statement(path: Path) -> Path:
             ),
             (
                 "CNY 人民币",
-                [["01 Mar 2030", "Opening balance 上期结余", "", "", "0.00"]],
+                [["28 Feb 2030", "Opening balance 上期结余", "", "", "0.00"]],
             ),
         ],
     )
@@ -566,7 +431,7 @@ def _write_exchange_pdf(path: Path) -> Path:
             (
                 "HKD Savings 港元活期储蓄",
                 [
-                    ["01 May 2031", "Opening balance 上期结余", "", "", "2,000.00"],
+                    ["30 Apr 2031", "Opening balance 上期结余", "", "", "2,000.00"],
                     ["12 May 2031", exchange, "", "713.00", "1,287.00"],
                     [
                         "20 May 2031",
@@ -580,7 +445,7 @@ def _write_exchange_pdf(path: Path) -> Path:
             (
                 "CNY 人民币",
                 [
-                    ["01 May 2031", "Opening balance 上期结余", "", "", "500.00"],
+                    ["30 Apr 2031", "Opening balance 上期结余", "", "", "500.00"],
                     [
                         "05 May 2031",
                         "Card spending 消费\nSHOP*B",
@@ -593,3 +458,308 @@ def _write_exchange_pdf(path: Path) -> Path:
             ),
         ],
     )
+
+
+def _opening(balance: str) -> list[str]:
+    return ["28 Feb 2030", "Opening balance 上期结余", "", "", balance]
+
+
+def _march(path: Path, *sections) -> Path:
+    return write_zabank_pdf(path, "01 Mar 2030 - 31 Mar 2030", sections)
+
+
+_HKD = "HKD Savings 港元活期储蓄"
+
+
+class TestZABankLayout:
+    def test_section_continued_on_the_next_page_then_foreign_sections(
+        self, tmp_path: Path
+    ):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (
+                _HKD,
+                [
+                    _opening("1,230.00"),
+                    [
+                        "03 Mar 2030",
+                        "Card spending 消费\nSHOP*A",
+                        "",
+                        "130.00",
+                        "1,100.00",
+                    ],
+                ],
+            ),
+            ZABANK_PAGE_BREAK,
+            (
+                None,
+                [
+                    [
+                        "07 Mar 2030",
+                        "Transfer in 转入\nPAYER*B  LTD",
+                        "1,920.00",
+                        "",
+                        "3,020.00",
+                    ]
+                ],
+            ),
+            (
+                "CNY 人民币",
+                [
+                    _opening("0.00"),
+                    [
+                        "10 Mar 2030",
+                        "Transfer in 转入\nPAYER*C",
+                        "240.00",
+                        "",
+                        "240.00",
+                    ],
+                ],
+            ),
+            (
+                "USD 美元",
+                [
+                    _opening("70.00"),
+                    ["12 Mar 2030", "Card spending 消费\nSHOP*D", "", "28.00", "42.00"],
+                ],
+            ),
+        )
+        provider = ZABankProvider()
+
+        txns = provider.parse(path)
+
+        assert [
+            (t.date, t.currency, t.card_last4, t.amount, t.metadata["balance"])
+            for t in txns
+        ] == [
+            (date(2030, 3, 3), "HKD", "HKD", Decimal("130.00"), "1100.00"),
+            (date(2030, 3, 7), "HKD", "HKD", Decimal("-1920.00"), "3020.00"),
+            (date(2030, 3, 10), "CNY", "CNY", Decimal("-240.00"), "240.00"),
+            (date(2030, 3, 12), "USD", "USD", Decimal("28.00"), "42.00"),
+        ]
+        assert txns[1].description == "Transfer in 转入"
+        assert txns[1].payee == "PAYER*B LTD"
+        assert {t.statement_period for t in txns} == {MARCH}
+        assert [
+            (c.account, c.start, c.end, len(c.rows))
+            for c in provider.coverage(path, txns)
+        ] == [("HKD", *MARCH, 2), ("CNY", *MARCH, 1), ("USD", *MARCH, 1)]
+
+    def test_group_heading_ends_a_page_its_sections_start_the_next(
+        self, tmp_path: Path
+    ):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (
+                _HKD,
+                [
+                    _opening("1,230.00"),
+                    [
+                        "03 Mar 2030",
+                        "Card spending 消费\nSHOP*A",
+                        "",
+                        "130.00",
+                        "1,100.00",
+                    ],
+                ],
+            ),
+            ZABANK_FCY,
+            ZABANK_PAGE_BREAK,
+            (
+                "CNY 人民币",
+                [
+                    _opening("0.00"),
+                    [
+                        "10 Mar 2030",
+                        "Transfer in 转入\nPAYER*C",
+                        "240.00",
+                        "",
+                        "240.00",
+                    ],
+                ],
+            ),
+        )
+        page_1, page_2 = ([line[-1] for line in page] for page in pdf_page_lines(path))
+        footer = page_1.index("ZA Bank Limited 众安银行有限公司")
+        assert page_1[footer - 1] == ZABANK_FCY
+        statement_date = next(i for i, t in enumerate(page_2) if "结单日期" in t)
+        assert page_2[statement_date + 1] == "CNY 人民币"
+        provider = ZABankProvider()
+
+        txns = provider.parse(path)
+
+        assert [(t.date, t.currency, t.amount) for t in txns] == [
+            (date(2030, 3, 3), "HKD", Decimal("130.00")),
+            (date(2030, 3, 10), "CNY", Decimal("-240.00")),
+        ]
+        assert [c.account for c in provider.coverage(path, txns)] == ["HKD", "CNY"]
+
+    @pytest.mark.parametrize("page_break", [False, True])
+    def test_counterparty_named_like_the_footer_stays_a_detail(
+        self, tmp_path: Path, page_break: bool
+    ):
+        hkd = (
+            _HKD,
+            [
+                _opening("140.00"),
+                [
+                    "02 Mar 2030",
+                    "Transfer in\n转入\nZA Bank Limited 000*00",
+                    "16.00",
+                    "",
+                    "156.00",
+                ],
+                ["03 Mar 2030", "Card spending\n消费\nSHOP*A", "", "7.00", "149.00"],
+            ],
+        )
+        cny = ("CNY 人民币", [_opening("0.00")])
+        sections = [hkd, ZABANK_PAGE_BREAK, cny] if page_break else [hkd, cny]
+        path = _march(tmp_path / "zabank_203003.pdf", *sections)
+
+        txns = ZABankProvider().parse(path)
+
+        assert [(t.date, t.amount, t.payee) for t in txns] == [
+            (date(2030, 3, 2), Decimal("-16.00"), "ZA Bank Limited 000*00"),
+            (date(2030, 3, 3), Decimal("7.00"), "SHOP*A"),
+        ]
+
+    def test_type_printed_in_english_then_chinese_flags_a_refund(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (
+                _HKD,
+                [
+                    _opening("140.00"),
+                    [
+                        "04 Mar 2030",
+                        "Card spending\n消费\nSHOP*E",
+                        "",
+                        "33.00",
+                        "107.00",
+                    ],
+                    [
+                        "06 Mar 2030",
+                        "Card spending reversal\n消费冲正\nSHOP*E",
+                        "33.00",
+                        "",
+                        "140.00",
+                    ],
+                    [
+                        "08 Mar 2030",
+                        "Local transfer\n转入\nPAYER*F",
+                        "21.00",
+                        "",
+                        "161.00",
+                    ],
+                ],
+            ),
+        )
+        provider = ZABankProvider()
+
+        txns = provider.parse(path)
+
+        assert [(t.description, t.payee, provider.is_refund(t)) for t in txns] == [
+            ("Card spending", "SHOP*E", False),
+            ("Card spending reversal", "SHOP*E", True),
+            ("Local transfer", "PAYER*F", False),
+        ]
+
+    def test_wrong_printed_balance_raises(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (
+                _HKD,
+                [
+                    _opening("1,230.00"),
+                    ["03 Mar 2030", "Card spending 消费", "", "130.00", "987.00"],
+                ],
+            ),
+        )
+
+        with pytest.raises(ValueError, match=r"HKD, page 1.*row 1 \(2030-03-03\)") as e:
+            ZABankProvider().parse(path)
+        assert "987" not in str(e.value)
+
+    def test_unlisted_currency_section_is_read(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (_HKD, [_opening("0.00")]),
+            (
+                "AUD 澳元",
+                [
+                    _opening("61.00"),
+                    ["04 Mar 2030", "Card spending 消费", "", "26.00", "35.00"],
+                ],
+            ),
+        )
+
+        txns = ZABankProvider().parse(path)
+
+        assert [(t.currency, t.card_last4, t.amount) for t in txns] == [
+            ("AUD", "AUD", Decimal("26.00"))
+        ]
+
+    def test_savings_pot_with_a_table_raises(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (_HKD, [_opening("0.00")]),
+            ("HKD Savings Pot 港元钱罐", [_opening("40.00")]),
+        )
+
+        with pytest.raises(ValueError, match="unsupported section.*Pot"):
+            ZABankProvider().parse(path)
+
+    def test_savings_pot_without_a_table_is_skipped(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (_HKD, [_opening("0.00")]),
+            "HKD Savings Pot 港元钱罐",
+            ("CNY 人民币", [_opening("0.00")]),
+        )
+        provider = ZABankProvider()
+
+        txns = provider.parse(path)
+
+        assert txns == []
+        assert [c.account for c in provider.coverage(path, txns)] == ["HKD", "CNY"]
+
+    def test_dated_row_without_a_balance_raises(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (
+                _HKD,
+                [
+                    _opening("1,230.00"),
+                    ["03 Mar 2030", "Card spending 消费", "", "130.00", ""],
+                ],
+            ),
+        )
+
+        with pytest.raises(ValueError, match=r"row 1 \(2030-03-03\) prints no balance"):
+            ZABankProvider().parse(path)
+
+    def test_row_outside_the_printed_period_raises(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (
+                _HKD,
+                [
+                    _opening("1,230.00"),
+                    ["02 Apr 2030", "Card spending 消费", "", "130.00", "1,100.00"],
+                ],
+            ),
+        )
+
+        with pytest.raises(
+            ValueError, match=r"row 1 \(2030-04-02\) outside the period"
+        ):
+            ZABankProvider().parse(path)
+
+    def test_opening_dated_off_the_printed_period_raises(self, tmp_path: Path):
+        path = _march(
+            tmp_path / "zabank_203003.pdf",
+            (_HKD, [["01 Mar 2030", "Opening balance 上期结余", "", "", "0.00"]]),
+        )
+
+        with pytest.raises(ValueError, match="from 2030-03-02.*prints 2030-03-01"):
+            ZABankProvider().parse(path)

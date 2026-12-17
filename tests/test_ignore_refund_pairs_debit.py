@@ -98,6 +98,7 @@ def _write_zabank_pdf(path: Path) -> Path:
             (
                 "HKD Savings 港元活期储蓄",
                 [
+                    ["28 Feb 2030", "Opening balance 上期结余", "", "", "1,000.00"],
                     ["05 Mar 2030", "Card spending\nSHOP*B", "", "85.00", "915.00"],
                     [
                         "08 Mar 2030",
@@ -136,6 +137,7 @@ def _write_zabank_pdf(path: Path) -> Path:
             (
                 "CNY 人民币",
                 [
+                    ["28 Feb 2030", "Opening balance 上期结余", "", "", "1,000.00"],
                     [
                         "15 Mar 2030",
                         "Card spending\n消费\nALIPAY*SHOP-A",

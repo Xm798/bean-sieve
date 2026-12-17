@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 修复
+
+- 众安银行：使用 PyMuPDF 2.x 时，交易的币种、正负号与余额读取正确
+- 众安银行：钱罐段印有交易时报错，不再混入前一个币种段
+
+### 其他
+
+- PyMuPDF 最低版本升至 1.27
+
 ## [0.9.0] - 2026-12-04
 
 ### 新增

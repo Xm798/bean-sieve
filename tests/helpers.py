@@ -370,55 +370,114 @@ def refund_pair_warnings(caplog) -> list[logging.LogRecord]:
     return [r for r in caplog.records if "ignore_refund_pairs" in r.message]
 
 
-_ZABANK_HEADER = [
-    "Date\n日期",
-    "Transaction Details\n收支详情",
-    "Deposit\n存入",
-    "Withdrawal\n支出",
-    "Balance\n结余",
-]
+ZABANK_PAGE_BREAK = "<page break>"
+ZABANK_FCY = "Foreign-Currency Savings 外币活期储蓄"
+_ZABANK_RECTS = (46, 112, 329, 404, 480, 555)
+_ZABANK_ZEBRA = ((1.0, 1.0, 1.0), (0.95, 0.95, 0.96))
+_ZABANK_SIZE = 5.0
+_ZABANK_LINE = 7.0
+# Left edges of the date and details columns, right edges of the amounts.
+_ZABANK_DATE_X = 50
+_ZABANK_DETAILS_X = 116
+_ZABANK_AMOUNT_X1 = (400, 476, 551)
 
 
 def write_zabank_pdf(
-    path: Path, period: str, sections: Sequence[tuple[str, list[list[str]]]]
+    path: Path,
+    period: str,
+    sections: Sequence[tuple[str | None, list[list[str]]] | str],
 ) -> Path:
-    """A ZA Bank consolidated statement: one table per (heading, rows) section.
+    """A ZA Bank consolidated statement, laid out as the bank prints it.
 
-    As in the bank's file, the header block drawn at the top of the page comes
+    ``sections`` lists, in order: ``(heading, rows)`` tables, heading None for
+    a section continued after a page break (the bank repeats only its column
+    header); bare strings printed alone on a line, such as a savings pot
+    heading; and ZABANK_PAGE_BREAK. A row is [date, details, deposit,
+    withdrawal, balance], its details lines split by ``\\n``. The group
+    heading ZABANK_FCY comes before the first heading of another currency
+    than HKD, unless ``sections`` places it as a bare string.
+
+    As in the bank's file, each page's header block, drawn at its top, comes
     last in the text stream, after every row.
     """
-    cols = [30, 95, 390, 450, 515, 580]
     doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
+    doc.new_page(width=595, height=842)
 
-    def put(x: float, y: float, text: str) -> None:
-        page.insert_text((x, y), text, fontsize=5.0, fontname="china-s")
+    def put(
+        x: float, y: float, text: str, *, right: bool = False, page: int = -1
+    ) -> None:
+        if right:
+            x -= fitz.get_text_length(text, fontname="china-s", fontsize=_ZABANK_SIZE)
+        doc[page].insert_text((x, y), text, fontsize=_ZABANK_SIZE, fontname="china-s")
+
+    def put_row(y: float, cells: Sequence[str]) -> None:
+        put(_ZABANK_DATE_X, y, cells[0])
+        put(_ZABANK_DETAILS_X, y, cells[1])
+        for x1, text in zip(_ZABANK_AMOUNT_X1, cells[2:], strict=True):
+            if text:
+                put(x1, y, text, right=True)
 
     def draw_table(top: float, rows: list[list[str]]) -> float:
-        y = top
-        for row in rows:
-            h = max(c.count("\n") + 1 for c in row) * 9.0 + 4
-            for (x0, x1), cell in zip(pairwise(cols), row, strict=True):
-                page.draw_rect(fitz.Rect(x0, y, x1, y + h), color=(0, 0, 0), width=0.5)
-                for j, line in enumerate(cell.split("\n")):
-                    put(x0 + 2, y + 7 + j * 9.0, line)
-            y += h
+        put_row(
+            top, ["Date", "Transaction Details", "Deposit", "Withdrawal", "Balance"]
+        )
+        put_row(top + _ZABANK_LINE, ["日期", "收支详情", "存入", "支出", "结余"])
+        y = top + 2 * _ZABANK_LINE + 4
+        for i, row in enumerate(rows):
+            details = row[1].split("\n")
+            height = len(details) * _ZABANK_LINE + 4
+            for x0, x1 in pairwise(_ZABANK_RECTS):
+                doc[-1].draw_rect(
+                    fitz.Rect(x0, y - 6, x1, y - 6 + height),
+                    color=None,
+                    fill=_ZABANK_ZEBRA[i % 2],
+                )
+            put_row(y, [row[0], details[0], *row[2:]])
+            for j, line in enumerate(details[1:], start=1):
+                put(_ZABANK_DETAILS_X, y + j * _ZABANK_LINE, line)
+            y += height
         return y
 
-    put(40, 150, "Transaction History 交易历史")
-    y = 150.0
-    for heading, rows in sections:
-        put(40, y + 20, heading)
-        y = draw_table(y + 30, [_ZABANK_HEADER, *rows])
-    put(40, 91, "CONSOLIDATED MONTHLY STATEMENT 综合月结单")
-    put(40, 103, period)
-    put(40, 115, "Account Number 账户号码: 000000000")
-    put(40, 127, f"Statement Date 结单日期: {period.split(' - ')[1]}")
-    put(40, 771, "ZA Bank Limited 众安银\u2f8f有限公司")
-    put(40, 783, "1 SAMPLE ROAD, HONG KONG")
-    put(40, 795, "香港样例道1号")
-    put(40, 807, "bank.za.group")
-    put(520, 807, "P.1 of 1")
+    put(40, 230, "Deposit Summary 存款摘要")
+    put(225, 240, "HKD Savings 港元活期储蓄 (0.10%)")
+    put(40, 260, "Transaction History 交易历史")
+    y = 265.0
+    foreign = False
+    for item in sections:
+        if item == ZABANK_PAGE_BREAK:
+            doc.new_page(width=595, height=842)
+            y = 200.0
+            continue
+        if isinstance(item, str):
+            foreign = foreign or item == ZABANK_FCY
+            y += 12
+            put(48, y, item)
+            continue
+        heading, rows = item
+        if heading is not None:
+            if not foreign and not heading.startswith("HKD"):
+                foreign = True
+                y += 12
+                put(48, y, ZABANK_FCY)
+            y += 12
+            put(48, y, heading)
+        y = draw_table(y + 10, rows)
+    put(40, y + 12, "Important Notice 重要提示")
+    put(40, y + 22, "1. Please examine this statement.")
+
+    for index in range(doc.page_count):
+        put(139, 91, "CONSOLIDATED MONTHLY STATEMENT 综合月结单", page=index)
+        put(218, 110, period, page=index)
+        put(379, 164, "Account Number 账户号码: 000000000", page=index)
+        put(398, 182, f"Statement Date 结单日期: {period.split(' - ')[1]}", page=index)
+        if index == 0:
+            put(40, 182, "TEST USER", page=index)
+            put(40, 200, "FLAT A, 1 SAMPLE ROAD", page=index)
+        put(40, 771, "ZA Bank Limited 众安银\u2f8f有限公司", page=index)
+        put(40, 782, "1 SAMPLE ROAD, HONG KONG", page=index)
+        put(498, 782, f"P.{index + 1} of {doc.page_count}", page=index)
+        put(40, 795, "香港样例道1号", page=index)
+        put(40, 805, "bank.za.group", page=index)
     doc.save(path)
     doc.close()
     return path

@@ -42,14 +42,14 @@ rules:
 | `card_last4` | 所在币种段的币种代码，即 `accounts` 的键 | `HKD` |
 | `counterparty` | 交易详情中含 `*` 的对方名字 | `EMPLOYER*A` |
 | `exchange_info` | 换汇行以 `sell` 开头的买卖明细 | `sell卖出 HKD 1,100.00 buy买入 CNY 1,000.00` |
-| `balance` | 该笔交易后的余额，保留原文的千位分隔符 | `17,000.00` |
+| `balance` | 该笔交易后的余额，不含千位分隔符 | `17000.00` |
 
 另有[通用元数据字段](../metadata.mdx#通用元数据字段)；筛选方法见[选择输出的元数据](../metadata.mdx#选择输出的元数据)。
 
 ## 已知限制
 
 - 换汇的买入币种总是记在卖出币种的账户上。各币种配置了不同账户时（如 `HKD: Assets:Bank:ZABank:HKD`、`CNY: Assets:Bank:ZABank:CNY`），买入的人民币写到港币账户上，须手动修改。
-- 只识别 HKD、CNY、USD、EUR、GBP、JPY 六个币种段。其他币种段的交易读不出，或记到前一个币种段，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
+- 不支持钱罐（如 `HKD Savings Pot 港元钱罐`）。钱罐段下印有交易表时，解析报错并指出该段，整份月结单都不读；只有段头、没有交易表的钱罐段直接跳过。
 - 退款识别（`ignore_refund_pairs`）：交易详情的类型行含「消费冲正」或 `refund`（不区分大小写）的存入行视为退款，在同币种账户内与最近的前一笔同金额 Missing 消费配对忽略。转账、退税、手续费与年费返还不视为退款。配对条件与不配对的情形见[忽略全额退款对](../configuration.mdx#忽略全额退款对-ignore_refund_pairs)。
 - 扫描件或图片转成的 PDF 读不出交易。
 

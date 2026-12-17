@@ -3,7 +3,7 @@
 import re
 from datetime import date, timedelta
 from decimal import Decimal
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from pathlib import Path
 
 import fitz
@@ -252,69 +252,87 @@ def welab_debit(out_dir: Path) -> None:
 
 @generator("zabank_debit")
 def zabank_debit(out_dir: Path) -> None:
-    cols = [30, 95, 390, 450, 515, 580]
-    line_h = 9.0
-    font = 5.0
-    pdf = PdfPage(font_size=font)
+    size = 5.0
+    line_h = 7.0
+    rects = (46, 112, 329, 404, 480, 555)
+    zebra = ((1.0, 1.0, 1.0), (0.95, 0.95, 0.96))
+    date_x, details_x, amount_x1 = 50, 116, (400, 476, 551)
+    pdf = PdfPage(font_size=size)
+
+    def put(
+        x: float, y: float, text: str, *, right: bool = False, page: int = -1
+    ) -> None:
+        if right:
+            x -= fitz.get_text_length(text, fontname="china-s", fontsize=size)
+        pdf.doc[page].insert_text((x, y), text, fontsize=size, fontname="china-s")
+
+    def put_row(y: float, cells: list[str]) -> None:
+        put(date_x, y, cells[0])
+        put(details_x, y, cells[1])
+        for x1, text in zip(amount_x1, cells[2:], strict=True):
+            if text:
+                put(x1, y, text, right=True)
 
     def table(top: float, rows: list[list[str]]) -> float:
-        """Draw a ruled table; each cell may hold several lines split by ``\\n``."""
-        y = top
-        for row in rows:
-            n_lines = max(len(c.split("\n")) for c in row)
-            h = n_lines * line_h + 4
-            for i, cell in enumerate(row):
-                rect = fitz.Rect(cols[i], y, cols[i + 1], y + h)
-                pdf.page.draw_rect(rect, color=(0, 0, 0), width=0.5)
-                for j, line in enumerate(cell.split("\n")):
-                    pdf.put(cols[i] + 2, y + 2 + font + j * line_h, line)
-            y += h
+        """Column header, then zebra rows; details lines are split by ``\\n``."""
+        put_row(
+            top, ["Date", "Transaction Details", "Deposit", "Withdrawal", "Balance"]
+        )
+        put_row(top + line_h, ["日期", "收支详情", "存入", "支出", "结余"])
+        y = top + 2 * line_h + 4
+        for i, row in enumerate(rows):
+            details = row[1].split("\n")
+            height = len(details) * line_h + 4
+            for x0, x1 in pairwise(rects):
+                pdf.page.draw_rect(
+                    fitz.Rect(x0, y - 6, x1, y - 6 + height),
+                    color=None,
+                    fill=zebra[i % 2],
+                )
+            put_row(y, [row[0], details[0], *row[2:]])
+            for j, line in enumerate(details[1:], start=1):
+                put(details_x, y + j * line_h, line)
+            y += height
         return y
 
-    header = [
-        "Date\n日期",
-        "Transaction Details\n收支详情",
-        "Deposit\n存入",
-        "Withdrawal\n支出",
-        "Balance\n结余",
-    ]
     exchange = (
         "Currency exchange 货币兑换\n"
         "sell卖出 HKD 1,100.00 buy买入 CNY 1,000.00\n"
         "Transaction number 交易编号: 300310000001"
     )
 
-    # The bank writes its header block last, so it ends the page's text even
-    # though it is drawn at the top; the body comes first here too.
-    pdf.put(40, 150, "Deposit Summary 存款摘要")
-    pdf.put(300, 150, "Closing Balance 本期结余")
-    pdf.put(450, 150, "HKD Equivalent")
-    pdf.put(450, 157, "港元等值")
-    table(160, [[" HKD Savings 港元活期储蓄 (0.10%)", "", "", "8,818.50", "8,818.50"]])
-    pdf.put(40, 190, "Transaction History 交易历史")
-    pdf.put(40, 205, "HKD Savings 港元活期储蓄")
-    pdf.put(400, 205, "TEST USER")
-    pdf.put(400, 212, "FLAT A, 1 SAMPLE ROAD")
-    pdf.put(400, 219, "HONG KONG")
-    y = table(
-        225,
+    # The bank writes each page's header block last, so it ends the page's
+    # text even though it is drawn at the top; the body comes first here too.
+    put(40, 230, "Deposit Summary 存款摘要")
+    put(225, 240, "HKD Savings 港元活期储蓄 (0.10%)")
+    put(551, 240, "8,818.50", right=True)
+    put(40, 260, "Transaction History 交易历史")
+    put(48, 277, "HKD Savings 港元活期储蓄")
+    table(
+        287,
         [
-            header,
-            ["01 Mar 2030", "Opening balance 上期结余", "", "", "5,000.00"],
+            ["28 Feb 2030", "Opening balance 上期结余", "", "", "5,000.00"],
             ["03 Mar 2030", "Transfer in 转入\nEMPLOYER*A", "12,000.00", "", "17,000.00"],
             ["06 Mar 2030", "Transfer out 转出\nLANDLORD*B", "", "7,000.00", "10,000.00"],
+        ],
+    )  # fmt: skip
+
+    # A section broken by a page repeats only its column header.
+    pdf.new_page()
+    y = table(
+        210,
+        [
             ["10 Mar 2030", exchange, "", "1,100.00", "8,900.00"],
             ["18 Mar 2030", "Card spending 消费\nSHOP*D HONG KONG", "", "85.00", "8,815.00"],
             ["31 Mar 2030", "Interest 利息", "3.50", "", "8,818.50"],
         ],
     )  # fmt: skip
-
-    pdf.put(40, y + 30, "CNY 人民币")
-    table(
-        y + 40,
+    put(48, y + 12, "Foreign-Currency Savings 外币活期储蓄")
+    put(48, y + 24, "CNY 人民币")
+    y = table(
+        y + 34,
         [
-            header,
-            ["01 Mar 2030", "Opening balance 上期结余", "", "", "0.00"],
+            ["28 Feb 2030", "Opening balance 上期结余", "", "", "0.00"],
             ["10 Mar 2030", exchange, "1,000.00", "", "1,000.00"],
             ["15 Mar 2030", "Card spending 消费\nALIPAY*STORE-C", "", "260.00", "740.00"],
             ["20 Mar 2030", "Card spending refund 消费冲正\nALIPAY*STORE-C", "60.00", "", "800.00"],
@@ -323,18 +341,25 @@ def zabank_debit(out_dir: Path) -> None:
             ["28 Mar 2030", "Card spending refund 消费冲正\nWEIXIN*SHOP-E", "120.00", "", "1,060.00"],
         ],
     )  # fmt: skip
+    put(40, y + 12, "Important Notice 重要提示")
+    put(40, y + 22, "1. Please examine this statement.")
 
-    pdf.put(40, 91, "CONSOLIDATED MONTHLY STATEMENT 综合月结单")
-    pdf.put(40, 103, "01 Mar 2030 - 31 Mar 2030")
-    pdf.put(40, 115, "Account Number 账户号码: 000000000")
-    pdf.put(40, 127, "Statement Date 结单日期: 31 Mar 2030")
-    # The bank prints U+2F8F (a Kangxi radical) for 行; the built-in font
-    # reads it back as U+884C.
-    pdf.put(40, 771, "ZA Bank Limited 众安银\u2f8f有限公司")
-    pdf.put(40, 783, "1 SAMPLE ROAD, HONG KONG")
-    pdf.put(40, 795, "香港样例道1号")
-    pdf.put(40, 807, "bank.za.group")
-    pdf.put(520, 807, "P.1 of 1")
+    pages = pdf.doc.page_count
+    for page in range(pages):
+        put(139, 91, "CONSOLIDATED MONTHLY STATEMENT 综合月结单", page=page)
+        put(218, 110, "01 Mar 2030 - 31 Mar 2030", page=page)
+        put(379, 164, "Account Number 账户号码: 000000000", page=page)
+        put(398, 182, "Statement Date 结单日期: 31 Mar 2030", page=page)
+        if page == 0:
+            put(40, 182, "TEST USER", page=page)
+            put(40, 200, "FLAT A, 1 SAMPLE ROAD", page=page)
+        # The bank prints U+2F8F (a Kangxi radical) for 行; the built-in font
+        # reads it back as U+884C.
+        put(40, 771, "ZA Bank Limited 众安银\u2f8f有限公司", page=page)
+        put(40, 782, "1 SAMPLE ROAD, HONG KONG", page=page)
+        put(498, 782, f"P.{page + 1} of {pages}", page=page)
+        put(40, 795, "香港样例道1号", page=page)
+        put(40, 805, "bank.za.group", page=page)
     pdf.save(out_dir / "zabank_203003.pdf")
 
 
