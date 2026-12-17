@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 众安银行：使用 PyMuPDF 2.x 时，交易的币种、正负号与余额读取正确
 - 众安银行：钱罐段印有交易时报错，不再混入前一个币种段
 - 中信银行（国际）信用卡：ODD DOLLARS 尾数调整行不再作为交易输出
+- Capital One 信用卡：解析印有 NO ACTIVITY FOR THIS BILLING PERIOD 的账单
 
 ### 其他
 

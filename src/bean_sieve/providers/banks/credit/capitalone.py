@@ -49,6 +49,7 @@ _SUMMARY_LABELS = (
     _INTEREST,
     _NEW,
 )
+_NO_ACTIVITY = "NO ACTIVITY FOR THIS BILLING PERIOD"
 _TOTAL_FEES = "TOTAL FEES FOR THIS PERIOD"
 _TOTAL_INTEREST = "TOTAL INTEREST FOR THIS PERIOD"
 
@@ -253,6 +254,10 @@ def _read_table(
         section: tuple[str, str] | None = None
         # Lines still expected before a section's rows: TRANS. then the column header.
         pending: list[list[str]] = []
+        # Rows read under the current section, and whether it printed the
+        # placeholder for a section without activity.
+        section_rows = 0
+        placeholder = False
         for line in cell_lines(c for c in cells if c.x0 < _TABLE_RIGHT):
             texts = [c.text for c in line]
             if fees_started:
@@ -288,6 +293,8 @@ def _read_table(
                     raise _unfinished_section(file_path, page_num)
                 section = (title, heading["card"])
                 pending = [["TRANS."], ["DATE", title, "AMOUNT"]]
+                section_rows = 0
+                placeholder = False
                 continue
 
             if section is None:
@@ -306,7 +313,23 @@ def _read_table(
                     )
                 pending.pop(0)
                 continue
+            # An empty section prints the placeholder under its own column
+            # header, or, when the other section has rows, in place of its
+            # missing heading after those rows.
+            if (
+                texts == [_NO_ACTIVITY]
+                and not placeholder
+                and (section_rows == 0 or section[0] == _PAYMENTS)
+            ):
+                placeholder = True
+                continue
+            if placeholder:
+                raise ValueError(
+                    f"{file_path}: page {page_num}: unexpected line "
+                    f"{' '.join(texts)!r} after the {section[0]} placeholder"
+                )
             rows.append(_read_row(line, section, page_num, file_path))
+            section_rows += 1
 
         if pending:
             raise _unfinished_section(file_path, page_num)

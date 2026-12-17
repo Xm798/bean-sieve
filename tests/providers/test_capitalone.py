@@ -34,6 +34,8 @@ class _Section:
     extra: list[tuple[float, str]] = field(default_factory=list)
     trans_line: bool = True
     column_header: bool = True
+    # Lines drawn after the rows, as (x, text).
+    trailer: list[tuple[float, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -135,6 +137,9 @@ class _Statement:
                     put(x, top, text)
                     top += 13.9
                 top = table_rows(top, section.rows)
+                for x, text in section.trailer:
+                    put(x, top, text)
+                    top += 13.9
             return top
 
         top = draw_sections(108.6, self.sections)
@@ -297,6 +302,103 @@ def test_payments_only(tmp_path: Path) -> None:
     assert [(t.date, t.amount) for t in txns] == [
         (date(2031, 1, 10), Decimal("-1187.46"))
     ]
+
+
+def test_empty_payments_section_placeholder(tmp_path: Path) -> None:
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$21.95")
+    statement.sections.insert(
+        0,
+        _Section(
+            "PAYMENTS AND CREDITS",
+            [],
+            extra=[(74.2, "NO ACTIVITY FOR THIS BILLING PERIOD")],
+        ),
+    )
+
+    _, _, txns = _parse(statement, tmp_path)
+
+    assert [(t.date, t.amount) for t in txns] == [(date(2031, 1, 5), Decimal("21.95"))]
+
+
+def test_empty_purchases_section_placeholder(tmp_path: Path) -> None:
+    statement = _Statement(
+        sections=[
+            _Section("PAYMENTS AND CREDITS", [("01/10", "PAYMENT-A", "- $21.95")]),
+            _Section(
+                "PURCHASES", [], extra=[(74.2, "NO ACTIVITY FOR THIS BILLING PERIOD")]
+            ),
+        ],
+        previous="$21.95",
+        payments=["$21.95"],
+    )
+
+    _, _, txns = _parse(statement, tmp_path)
+
+    assert [t.amount for t in txns] == [Decimal("-21.95")]
+
+
+def test_placeholder_still_checks_the_summary(tmp_path: Path) -> None:
+    statement = _Statement(
+        sections=[
+            _Section(
+                "PAYMENTS AND CREDITS",
+                [],
+                extra=[(74.2, "NO ACTIVITY FOR THIS BILLING PERIOD")],
+            )
+        ],
+        payments=["$5.00"],
+    )
+
+    _raises(statement, tmp_path, "PAYMENTS AND CREDITS")
+
+
+def test_placeholder_followed_by_a_row_raises(tmp_path: Path) -> None:
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$21.95")
+    statement.sections[0].extra = [(74.2, "NO ACTIVITY FOR THIS BILLING PERIOD")]
+
+    _raises(statement, tmp_path, "after the PURCHASES placeholder")
+
+
+def test_placeholder_without_heading_after_payments(tmp_path: Path) -> None:
+    statement = _Statement(
+        sections=[
+            _Section(
+                "PAYMENTS AND CREDITS",
+                [("01/10", "PAYMENT-A", "- $21.95")],
+                trailer=[(38.2, "NO ACTIVITY FOR THIS BILLING PERIOD")],
+            )
+        ],
+        previous="$21.95",
+        payments=["$21.95"],
+    )
+
+    _, _, txns = _parse(statement, tmp_path)
+
+    assert [t.amount for t in txns] == [Decimal("-21.95")]
+
+
+def test_placeholder_after_purchase_rows_raises(tmp_path: Path) -> None:
+    statement = _purchases_only([("01/05", "MERCHANT E CA", "$21.95")], "$21.95")
+    statement.sections[0].trailer = [(38.2, "NO ACTIVITY FOR THIS BILLING PERIOD")]
+
+    _raises(statement, tmp_path, "unexpected line")
+
+
+def test_repeated_placeholder_raises(tmp_path: Path) -> None:
+    statement = _Statement(
+        sections=[
+            _Section(
+                "PAYMENTS AND CREDITS",
+                [],
+                extra=[
+                    (74.2, "NO ACTIVITY FOR THIS BILLING PERIOD"),
+                    (74.2, "NO ACTIVITY FOR THIS BILLING PERIOD"),
+                ],
+            )
+        ],
+    )
+
+    _raises(statement, tmp_path, "unexpected line")
 
 
 def test_statement_without_sections_covers_its_card(tmp_path: Path) -> None:
