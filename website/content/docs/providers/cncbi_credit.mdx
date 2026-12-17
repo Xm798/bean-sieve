@@ -38,7 +38,7 @@ providers:
 rules:
   - description: "IBANKING PAYMENT"
     contra_account: Assets:Bank:CNCBI:HKD
-  - description: "(CASH REBATE|Welcome Offer|ODD DOLLARS)"
+  - description: "(CASH REBATE|Welcome Offer)"
     contra_account: Income:Rebate:CNCBI
 ```
 
@@ -59,6 +59,7 @@ rules:
 ## 已知限制
 
 - 只支持港币、人民币双币信用卡的月结单，单币卡等其他产品不识别为本数据源。港币、人民币以外的外币消费、现金透支、财务费用、退款和分期的行尚无样本，出现无法识别的行时整个文件报错，请附脱敏样例[提交 issue](https://github.com/Xm798/bean-sieve/issues)。
+- 月结单人民币账户里的 `ODD DOLLARS`（银行把结欠金额抹去零头的入账行，下期期初余额会加回）不是交易，不生成条目，但仍计入账单摘要的核对。
 - 不支持退款识别（`ignore_refund_pairs`）。
 - 不生成余额断言。
 - 扫描件或图片转成的 PDF 读不出交易。

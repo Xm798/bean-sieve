@@ -231,7 +231,6 @@ class TestParse:
             (date(2031, 3, 2), date(2031, 3, 3), "CNY", "3006", Decimal("1236.55"), "MERCHANTCWITHAVERYLONGNAMEINCITYXYZ", 5),
             (date(2031, 3, 9), date(2031, 3, 9), "HKD", "3006", Decimal("-256.64"), "Card Welcome Offer", 6),
             (date(2031, 3, 9), date(2031, 3, 9), "HKD", "3006", Decimal("-3.15"), "LAST STATEMENT MONTHLY CASH REBATE", 7),
-            (date(2031, 3, 9), date(2031, 3, 9), "CNY", "3006", Decimal("-1.26"), "ODD DOLLARS", 8),
         ]  # fmt: skip
         assert all(t.provider == "cncbi_credit" for t in rows)
         assert all(t.source_file == statement for t in rows)
@@ -255,7 +254,7 @@ class TestParse:
 
     def test_payment_due_date_is_optional(self, tmp_path: Path) -> None:
         path = write_statement(tmp_path / "s.pdf", due=None)
-        assert len(parse(path)) == 8
+        assert len(parse(path)) == 7
 
     def test_two_digit_statement_day(self, tmp_path: Path) -> None:
         path = write_statement(tmp_path / "s.pdf", closing="10 MAR 2031")
@@ -282,7 +281,7 @@ class TestParse:
         assert {t.currency for t in rows} == {"CNY"}
         coverages = provider.coverage(path, rows)
         assert [(c.account, c.start, c.end, len(c.rows)) for c in coverages] == [
-            ("3006", date(2031, 2, 10), date(2031, 3, 9), 4)
+            ("3006", date(2031, 2, 10), date(2031, 3, 9), 3)
         ]
 
     def test_rows_carry_their_section_across_a_page_break(self, tmp_path):
@@ -291,19 +290,19 @@ class TestParse:
         pages = [[*hkd, *rmb[:3], CONTINUE], rmb[3:]]
         rows = parse(write_statement(tmp_path / "s.pdf", pages))
 
-        assert [t.currency for t in rows if t.description == "ODD DOLLARS"] == ["CNY"]
-        assert len(rows) == 8
+        assert [t.currency for t in rows].count("CNY") == 3
+        assert len(rows) == 7
 
     def test_break_inside_the_rate_block(self, tmp_path: Path) -> None:
         hkd = section("HKD", HKD_ACCOUNT, HKD_ROWS)
         rmb = section("RMB", RMB_ACCOUNT, RMB_ROWS)
         pages = [[*hkd, *rmb[:-1], CONTINUE], rmb[-1:]]
-        assert len(parse(write_statement(tmp_path / "s.pdf", pages))) == 8
+        assert len(parse(write_statement(tmp_path / "s.pdf", pages))) == 7
 
     def test_terms_page_without_marker_is_ignored(self, tmp_path: Path) -> None:
         with_terms = parse(write_statement(tmp_path / "a.pdf"))
         without = parse(write_statement(tmp_path / "b.pdf", terms=False))
-        assert len(with_terms) == len(without) == 8
+        assert len(with_terms) == len(without) == 7
 
 
 class TestCoverage:
@@ -373,7 +372,7 @@ class TestCoverage:
             for c in coverages
         ] == [
             ("3006", date(2031, 2, 10), date(2031, 3, 9), {"HKD"}, 4),
-            ("9002", date(2031, 2, 10), date(2031, 3, 9), {"CNY"}, 4),
+            ("9002", date(2031, 2, 10), date(2031, 3, 9), {"CNY"}, 3),
         ]
 
     def test_redownloaded_statement_keeps_the_earlier_file(self, tmp_path) -> None:
@@ -387,7 +386,7 @@ class TestCoverage:
         assert [d.entry.path.name for d in selection.drops] == ["second.pdf"]
         assert selection.mismatches == []
         assert {t.source_file for t in kept} == {first}
-        assert len(kept) == 8
+        assert len(kept) == 7
 
 
 class TestErrors:
@@ -423,6 +422,57 @@ class TestErrors:
             tmp_path, summaries=[(HKD_ACCOUNT, summary), (RMB_ACCOUNT, RMB_SUMMARY)]
         )
         self.assert_rejected(path, "do not add up")
+
+    def test_odd_dollars_is_not_a_transaction(self, statement) -> None:
+        assert all(t.description != "ODD DOLLARS" for t in parse(statement))
+
+    def test_odd_dollars_is_required_by_the_summary(self, tmp_path: Path) -> None:
+        rmb = [r for r in RMB_ROWS if "ODD DOLLARS" not in r]
+        pages = [
+            section("HKD", HKD_ACCOUNT, HKD_ROWS),
+            section("RMB", RMB_ACCOUNT, rmb),
+        ]
+        self.assert_rejected(
+            self.write(tmp_path, pages=[[*pages[0], *pages[1]]]), "do not add up"
+        )
+
+    def test_odd_dollars_after_the_statement_date(self, tmp_path: Path) -> None:
+        rows = [
+            row("10/03/31", "10/03/31", "ODD DOLLARS", "1.26CR")
+            if "ODD DOLLARS" in r
+            else r
+            for r in RMB_ROWS
+        ]
+        pages = [
+            [*section("HKD", HKD_ACCOUNT, HKD_ROWS), *section("RMB", RMB_ACCOUNT, rows)]
+        ]
+        self.assert_rejected(
+            self.write(tmp_path, pages=pages), "after the statement date"
+        )
+
+    def test_odd_dollars_before_the_statement_date(self, tmp_path: Path) -> None:
+        rows = [
+            row("08/03/31", "08/03/31", "ODD DOLLARS", "1.26CR")
+            if "ODD DOLLARS" in r
+            else r
+            for r in RMB_ROWS
+        ]
+        pages = [
+            [*section("HKD", HKD_ACCOUNT, HKD_ROWS), *section("RMB", RMB_ACCOUNT, rows)]
+        ]
+        assert len(parse(self.write(tmp_path, pages=pages))) == 7
+
+    def test_odd_dollars_as_a_debit(self, tmp_path: Path) -> None:
+        rows = [
+            row("09/03/31", "09/03/31", "ODD DOLLARS", "1.26")
+            if "ODD DOLLARS" in r
+            else r
+            for r in RMB_ROWS
+        ]
+        pages = [
+            [*section("HKD", HKD_ACCOUNT, HKD_ROWS), *section("RMB", RMB_ACCOUNT, rows)]
+        ]
+        self.assert_rejected(self.write(tmp_path, pages=pages), "ODD DOLLARS")
 
     def test_missing_summary_row(self, tmp_path: Path) -> None:
         path = self.write(tmp_path, summaries=[(HKD_ACCOUNT, HKD_SUMMARY)])

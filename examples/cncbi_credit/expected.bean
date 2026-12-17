@@ -38,26 +38,19 @@
 2031-03-09 * "Card Welcome Offer"
     card_last4: "3006"
     source: "cncbi_credit"
-    matched_rule: "(CASH REBATE|Welcome Offer|ODD DOLLARS)"
+    matched_rule: "(CASH REBATE|Welcome Offer)"
     Liabilities:CreditCard:CNCBI  256.64 HKD
     Income:Rebate:CNCBI  -256.64 HKD
 
 2031-03-09 * "LAST STATEMENT MONTHLY CASH REBATE"
     card_last4: "3006"
     source: "cncbi_credit"
-    matched_rule: "(CASH REBATE|Welcome Offer|ODD DOLLARS)"
+    matched_rule: "(CASH REBATE|Welcome Offer)"
     Liabilities:CreditCard:CNCBI  3.15 HKD
     Income:Rebate:CNCBI  -3.15 HKD
 
-2031-03-09 * "ODD DOLLARS"
-    card_last4: "3006"
-    source: "cncbi_credit"
-    matched_rule: "(CASH REBATE|Welcome Offer|ODD DOLLARS)"
-    Liabilities:CreditCard:CNCBI  1.26 CNY
-    Income:Rebate:CNCBI  -1.26 CNY
-
 ; --- Summary ---
-; Matched: 1, Missing: 7, Extra: 1
+; Matched: 1, Missing: 6, Extra: 1
 
 ; ============================================================
 ; Extra entries in ledger (1)

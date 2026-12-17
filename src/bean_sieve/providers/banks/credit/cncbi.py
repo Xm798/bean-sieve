@@ -52,6 +52,10 @@ _REFERENCE_X = 351.2
 _AMOUNT_MIN_X = 470.0
 _TOLERANCE = 3.0
 
+# Rounds the Statement Balance down to a whole number; the next statement's
+# Previous Balance adds it back.
+_ODD_DOLLARS = "ODD DOLLARS"
+
 _FINANCE_CHARGE = ["***", "FINANCE", "CHARGE", "***"]
 _LAST_ITEM = ["*-*-*-*-*-*-*", "LAST", "ITEM", "*-*-*-*-*-*-*"]
 _CONTINUE = ["CONTINUE", "TO", "NEXT", "PAGE"]
@@ -62,6 +66,9 @@ class _Section:
     currency: str
     account: str
     rows: list[Transaction] = field(default_factory=list)
+    # The rounding credit booked on the statement date, or the last business
+    # day before it; part of the printed Payments/Credits, not a transaction.
+    odd_dollars: Transaction | None = None
     rate_lines: int = 0
     in_rates: bool = False
     closed: bool = False
@@ -117,6 +124,11 @@ class CNCBICreditProvider(BaseProvider):
             )
         for section, (_, summary) in zip(sections, summaries, strict=True):
             self._check_summary(section, summary, file_path)
+            if section.odd_dollars and section.odd_dollars.booked_date > closing:
+                raise ValueError(
+                    f"CNCBI statement {file_path}: ODD DOLLARS in the "
+                    f"{section.currency} section is posted after the statement date"
+                )
 
         transactions = sorted(
             (txn for section in sections for txn in section.rows),
@@ -293,7 +305,21 @@ class CNCBICreditProvider(BaseProvider):
         if texts == _FINANCE_CHARGE:
             current.in_rates = True
             return
-        current.rows.append(self._parse_row(line, current, file_path))
+        txn = self._parse_row(line, current, file_path)
+        if txn.description == _ODD_DOLLARS:
+            if (
+                current.odd_dollars is not None
+                or txn.amount >= 0
+                or txn.date != txn.post_date
+                or txn.metadata
+            ):
+                raise ValueError(
+                    f"CNCBI statement {file_path}: unexpected {_ODD_DOLLARS} line "
+                    f"in the {current.currency} section: {' '.join(texts)}"
+                )
+            current.odd_dollars = txn
+            return
+        current.rows.append(txn)
 
     def _parse_row(
         self, line: list[PdfWord], section: _Section, file_path: Path
@@ -351,10 +377,9 @@ class CNCBICreditProvider(BaseProvider):
     ) -> None:
         previous, payments, purchases, cash, finance, balance = summary
         charges = purchases + cash + finance
-        if (
-            previous - payments + charges != balance
-            or sum((t.amount for t in section.rows), Decimal(0)) != charges - payments
-        ):
+        rounding = section.odd_dollars.amount if section.odd_dollars else Decimal(0)
+        listed = sum((t.amount for t in section.rows), Decimal(0)) + rounding
+        if previous - payments + charges != balance or listed != charges - payments:
             raise ValueError(
                 f"CNCBI statement {file_path}: {section.currency} rows do not add "
                 "up to the printed account summary"

@@ -17,7 +17,7 @@ rules:
     contra_account: Assets:Bank:CNCBI:HKD
   - description: "FPS FUND TRANSFER"
     contra_account: Assets:Bank:Checking
-  - description: "(CASH REBATE|Welcome Offer|ODD DOLLARS)"
+  - description: "(CASH REBATE|Welcome Offer)"
     contra_account: Income:Rebate:CNCBI
   - description: "SHOP ALPHA"
     target_payee: shop-alpha
