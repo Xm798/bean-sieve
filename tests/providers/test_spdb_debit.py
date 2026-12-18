@@ -9,14 +9,15 @@ from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 
+import pytest
+
 from bean_sieve.providers import get_provider
 from bean_sieve.providers.banks.debit.spdb import SPDBDebitProvider
 from tests.helpers import run_full_reconcile
 
 # Columns of the ruled transaction table: 交易日期 | 交易时间 | 交易账号 |
-# 交易名称 | 交易金额 | 账户余额 | 对手姓名 | 对手账号 | 交易摘要. They are wider
-# than the real ones so the synthetic font fits each cell.
-_COL_X = [20 + 62 * i for i in range(10)]
+# 交易名称 | 交易金额 | 账户余额 | 对手姓名 | 对手账号 | 交易摘要.
+_COL_WIDTH = 55
 _HEADER_CELLS = [
     "交易日期\nDate",
     "交易时间\nTime",
@@ -82,8 +83,19 @@ def _build_statement(
     path: Path,
     pages: list[list[list[str]]],
     period: str = "20300101-20300131",
+    header: list[str] = _HEADER_CELLS,
+    title: bool = True,
+    border: bool = False,
+    centred: bool = False,
+    unframed_header: tuple[int, ...] = (),
 ) -> Path:
-    """Write a synthetic SPDB transaction-statement PDF, one row list per page."""
+    """Write a synthetic SPDB transaction-statement PDF, one row list per page.
+
+    Each row lists its cells in the order of ``header``. ``border`` draws a
+    frame around each page's table before its cells, ``centred`` centres a
+    cell's lines vertically in its row, and the header cells at the
+    ``unframed_header`` indexes get no rectangle of their own.
+    """
     import pymupdf
 
     doc = pymupdf.open()
@@ -95,23 +107,38 @@ def _build_statement(
 
         y = 60.0
         if page_num == 0:
-            put(138, 50, "上海浦东发展银行个人客户交易流水专用回单")
+            if title:
+                put(138, 50, "上海浦东发展银行个人客户交易流水专用回单")
             put(126, 70, "Transaction Statement of Shanghai Pudong Development Bank")
             put(90, 92, f"户名: 测试用户  账号: {_ACCOUNT}  起止日期: {period}")
             put(90, 112, "Name: TEST USER  Account No:  Start & End Date")
             put(90, 132, "币种: 人民币  钞汇标志: 钞户  交易类型: 全部")
             put(90, 152, "Currency: CNY  Cash/Exchange: Cash  Transaction Type: ALL")
             y = 161.0
-            table_rows = [_HEADER_CELLS, *rows]
+            table_rows = [header, *rows]
         else:
             table_rows = rows
 
-        for cells in table_rows:
-            height = _LINE_HEIGHT * max(c.count("\n") + 1 for c in cells) + 6
-            for (left, right), cell in zip(pairwise(_COL_X), cells, strict=True):
-                page.draw_rect(pymupdf.Rect(left, y, right, y + height), width=0.5)
-                for i, line in enumerate(cell.split("\n")):
-                    put(left + 2, y + 9 + i * _LINE_HEIGHT, line)
+        col_x = [20 + _COL_WIDTH * i for i in range(len(header) + 1)]
+        line_counts = [max(c.count("\n") + 1 for c in cells) for cells in table_rows]
+        if border:
+            height = sum(_LINE_HEIGHT * n + 6 for n in line_counts)
+            page.draw_rect(pymupdf.Rect(col_x[0], y, col_x[-1], y + height), width=1)
+        for row_index, (cells, count) in enumerate(
+            zip(table_rows, line_counts, strict=True)
+        ):
+            height = _LINE_HEIGHT * count + 6
+            is_header = page_num == 0 and row_index == 0
+            for col, ((left, right), cell) in enumerate(
+                zip(pairwise(col_x), cells, strict=True)
+            ):
+                if not (is_header and col in unframed_header):
+                    rect = pymupdf.Rect(left, y, right, y + height)
+                    page.draw_rect(rect, width=0.5)
+                lines = cell.split("\n")
+                offset = (count - len(lines)) * _LINE_HEIGHT / 2 if centred else 0
+                for i, line in enumerate(lines):
+                    put(left + 2, y + 9 + offset + i * _LINE_HEIGHT, line)
             y += height
         put(250, 800, f"第{page_num + 1}页/共{len(pages)}页，Page 1 of 1")
 
@@ -197,6 +224,110 @@ class TestParse:
         txns = SPDBDebitProvider().parse(path)
         assert [t.date.day for t in txns] == [5, 10, 12, 20]
         assert len({t.source_line for t in txns}) == 4
+
+    @pytest.mark.parametrize("centred", [False, True])
+    def test_wrapped_cell_continues_on_next_page(self, tmp_path: Path, centred):
+        continued = ["", "", "", "续行", "", "", "公司续行", "", ""]
+        path = _build_statement(
+            tmp_path / "statement.pdf",
+            [[INCOME, EXPENSE], [continued, REFUND]],
+            centred=centred,
+        )
+        _, expense, refund = SPDBDebitProvider().parse(path)
+        assert expense.description == "测试支付-渠道续行"
+        assert expense.payee == "商户甲有限公司公司续行"
+        assert refund.description == "测试支付-渠道退款"
+
+    def test_columns_follow_header_labels(self, tmp_path: Path):
+        # Swap 交易金额 and 账户余额 and add a column the parser does not read.
+        order = [0, 1, 2, 3, 5, 4, 6, 7, 8]
+        header = [_HEADER_CELLS[i] for i in order] + ["备注\nRemark"]
+        rows = [[row[i] for i in order] + ["备注甲"] for row in (INCOME, EXPENSE)]
+        path = _build_statement(tmp_path / "statement.pdf", [rows], header=header)
+        income, expense = SPDBDebitProvider().parse(path)
+        assert [income.amount, expense.amount] == [Decimal("-110.00"), Decimal("20.00")]
+        assert [income.metadata["balance"], expense.metadata["balance"]] == [
+            "110.00",
+            "90.00",
+        ]
+        assert expense.payee == "商户甲有限公司"
+
+    def test_table_border_leaves_columns_to_their_cells(self, tmp_path: Path):
+        path = _build_statement(
+            tmp_path / "statement.pdf", [[INCOME, EXPENSE], [REFUND]], border=True
+        )
+        txns = SPDBDebitProvider().parse(path)
+        assert [t.amount for t in txns] == [
+            Decimal("-110.00"),
+            Decimal("20.00"),
+            Decimal("-5.00"),
+        ]
+        assert txns[1].payee == "商户甲有限公司"
+
+    def test_overlapping_column_cells_raise(self, tmp_path: Path):
+        # Without a cell of its own, 交易金额 spans the whole table border.
+        path = _build_statement(
+            tmp_path / "statement.pdf",
+            [[INCOME]],
+            border=True,
+            unframed_header=(4,),
+        )
+        with pytest.raises(ValueError, match="column cells overlap") as excinfo:
+            SPDBDebitProvider().parse(path)
+        assert str(path) in str(excinfo.value)
+
+    def test_centred_cells_stay_in_their_row(self, tmp_path: Path):
+        # The name's first line prints above the line carrying the date.
+        expense = [*EXPENSE[:3], "测试支付-渠\n道\n二", *EXPENSE[4:]]
+        path = _build_statement(
+            tmp_path / "statement.pdf", [[INCOME, expense, REFUND]], centred=True
+        )
+        income, expense_txn, refund = SPDBDebitProvider().parse(path)
+        assert income.description == "测试汇入"
+        assert income.metadata["reference"] == "30010500000001"
+        assert expense_txn.description == "测试支付-渠道二"
+        assert expense_txn.payee == "商户甲有限公司"
+        assert refund.description == "测试支付-渠道退款"
+
+    def test_wrapped_latin_word_joins_without_space(self, tmp_path: Path):
+        expense = [*EXPENSE[:6], "paye\ne-a", *EXPENSE[7:]]
+        path = _build_statement(tmp_path / "statement.pdf", [[expense]])
+        (txn,) = SPDBDebitProvider().parse(path)
+        assert txn.payee == "payee-a"
+
+    def test_undated_row_raises(self, tmp_path: Path):
+        totals = ["", "", "", "", "90.00", "", "", "", ""]
+        path = _build_statement(tmp_path / "statement.pdf", [[INCOME, totals]])
+        with pytest.raises(ValueError, match="交易金额 cell lies outside") as excinfo:
+            SPDBDebitProvider().parse(path)
+        assert str(path) in str(excinfo.value)
+
+    def test_renamed_optional_header_raises(self, tmp_path: Path):
+        header = [*_HEADER_CELLS[:6], "交易对手\nCounter\nParty", *_HEADER_CELLS[7:]]
+        path = _build_statement(tmp_path / "statement.pdf", [[INCOME]], header=header)
+        with pytest.raises(ValueError, match="no 对手姓名 column header") as excinfo:
+            SPDBDebitProvider().parse(path)
+        assert str(path) in str(excinfo.value)
+
+    def test_missing_required_header_raises(self, tmp_path: Path):
+        header = [_HEADER_CELLS[i] for i in range(9) if i != 4]
+        rows = [[cell for i, cell in enumerate(INCOME) if i != 4]]
+        path = _build_statement(tmp_path / "statement.pdf", [rows], header=header)
+        with pytest.raises(ValueError, match="no 交易金额 column header") as excinfo:
+            SPDBDebitProvider().parse(path)
+        assert str(path) in str(excinfo.value)
+
+    def test_missing_title_raises(self, tmp_path: Path):
+        path = _build_statement(tmp_path / "statement.pdf", [[INCOME]], title=False)
+        with pytest.raises(ValueError, match="no SPDB statement title") as excinfo:
+            SPDBDebitProvider().parse(path)
+        assert str(path) in str(excinfo.value)
+
+    def test_unreadable_amount_raises(self, tmp_path: Path):
+        row = [*INCOME[:4], "amount-x", *INCOME[5:]]
+        path = _build_statement(tmp_path / "statement.pdf", [[row]])
+        with pytest.raises(ValueError, match="row 1: unreadable 交易金额"):
+            SPDBDebitProvider().parse(path)
 
     def test_statement_period_from_header(self, tmp_path: Path):
         path = _build_statement(

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 众安银行：钱罐段印有交易时报错，不再混入前一个币种段
 - 中信银行（国际）信用卡：ODD DOLLARS 尾数调整行不再作为交易输出
 - Capital One 信用卡：解析印有 NO ACTIVITY FOR THIS BILLING PERIOD 的账单
+- 浦发银行借记卡：缺少账单标题或某个列标题时报错并给出文件名；按表头文字定位各列，结果不再随 PyMuPDF 版本变化
 
 ### 其他
 
