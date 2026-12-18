@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import PROVIDERS, auto_detect_provider, get_provider
@@ -187,7 +187,7 @@ def _font(text: str) -> str:
 
 def write_pdf(path: Path, pages: list[Page], *, margin_string: bool = True) -> Path:
     """Draw each page's lines 12 pt apart; statement pages get a vertical margin string."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for lines in pages:
         page = doc.new_page(width=595.28, height=841.89)
         for i, line in enumerate(lines):
@@ -195,7 +195,7 @@ def write_pdf(path: Path, pages: list[Page], *, margin_string: bool = True) -> P
             for cell in line:
                 x = cell.x
                 if cell.right:
-                    x -= fitz.get_text_length(cell.text, fontname=_font(cell.text), fontsize=cell.size)  # fmt: skip
+                    x -= pymupdf.get_text_length(cell.text, fontname=_font(cell.text), fontsize=cell.size)  # fmt: skip
                 page.insert_text((x, top + cell.size), cell.text, fontname=_font(cell.text), fontsize=cell.size)  # fmt: skip
         if margin_string and any(line and line[0].text == "客户号码" for line in lines):
             # Rises from y 299.3 to a top level with the 15th line, the first

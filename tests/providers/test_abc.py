@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 from beancount.core import data
 from beancount.parser import parser
@@ -1209,7 +1209,7 @@ def write_abc_pdf(
     rows_per_page: int = 30,
 ) -> Path:
     """Draw a reissued ABC statement; a blank card cell prints nothing."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 
     def put(x: float, y: float, text: str) -> None:

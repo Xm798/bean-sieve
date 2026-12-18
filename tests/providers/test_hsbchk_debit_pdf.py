@@ -9,7 +9,7 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -174,10 +174,10 @@ def default_pages() -> list[list[Line]]:
     ]
 
 
-def _put(page: fitz.Page, x: float, top: float, text: str, size: float = 6.7, right: bool = False, bold: bool = False) -> None:  # fmt: skip
+def _put(page: pymupdf.Page, x: float, top: float, text: str, size: float = 6.7, right: bool = False, bold: bool = False) -> None:  # fmt: skip
     font = "hebo" if bold else "helv"
     if right:
-        x -= fitz.get_text_length(text, fontname=font, fontsize=size)
+        x -= pymupdf.get_text_length(text, fontname=font, fontsize=size)
     page.insert_text((x, top + size), text, fontname=font, fontsize=size)
 
 
@@ -189,7 +189,7 @@ def write_pdf(
     footer: bool = True,
 ) -> Path:
     """Draw each page with its header and footer, one body line every 8.4 pt."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, lines in enumerate(pages, start=1):
         page = doc.new_page(width=595.44, height=841.68)
         put = partial(_put, page)

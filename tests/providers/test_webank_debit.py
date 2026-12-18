@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -99,19 +99,19 @@ class Header:
 
 class Pdf:
     def __init__(self) -> None:
-        self.doc = fitz.open()
+        self.doc = pymupdf.open()
         self.page = self.doc.new_page(width=595, height=842)
 
     def put(self, x: float, top: float, text: str, size: float = 8.0) -> None:
         font = "helv" if text.isascii() else "china-s"
-        baseline = top + fitz.Font(font).ascender * size
+        baseline = top + pymupdf.Font(font).ascender * size
         self.page.insert_text((x, baseline), text, fontname=font, fontsize=size)
 
     def labelled(
         self, x: float, top: float, label: str, value: str, size: float = 10.0
     ) -> None:
         # A value more than 10pt right of its label stays a cell of its own.
-        width = fitz.get_text_length(label, "china-s", size)
+        width = pymupdf.get_text_length(label, "china-s", size)
         self.put(x - width - 12, top, label, size)
         self.put(x, top, value, 10.0)
 
@@ -144,7 +144,7 @@ class Pdf:
                 if col in SINGLE:
                     line_top += shift
                 if col in X1:
-                    x = X1[col] - fitz.get_text_length(text, "helv", 8.0)
+                    x = X1[col] - pymupdf.get_text_length(text, "helv", 8.0)
                 else:
                     x = X[col]
                 self.put(x, line_top, text)

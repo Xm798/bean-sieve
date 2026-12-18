@@ -799,18 +799,18 @@ def write_cmb_pdf(
     sections holds (account heading, rows); a row is (trans, post, description,
     amount, card, original), with "" for an empty cell.
     """
-    import fitz
+    import pymupdf
 
-    doc = fitz.open()
+    doc = pymupdf.open()
 
-    def new_page() -> fitz.Page:
+    def new_page() -> pymupdf.Page:
         page = doc.new_page(width=624, height=863)
         page.insert_text(
             (40, 820), f"招商银行信用卡对账单（{month}）（补）", fontname="china-s"
         )
         return page
 
-    def put(page: fitz.Page, x: float, y: float, text: str) -> None:
+    def put(page: pymupdf.Page, x: float, y: float, text: str) -> None:
         page.insert_text((x, y), text, fontname="china-s", fontsize=8)
 
     page = new_page()

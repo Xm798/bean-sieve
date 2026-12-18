@@ -7,7 +7,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TypeVar
 
-import fitz
+import pymupdf
 from openpyxl import Workbook
 
 from bean_sieve.api import full_reconcile
@@ -239,7 +239,7 @@ def write_text_pdf(
     size: float = 11,
 ) -> Path:
     """A one-page PDF printing `lines` from baseline `y` down, `step` apart."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
     for i, line in enumerate(lines):
         fontname = font(line) if callable(font) else font
@@ -251,16 +251,16 @@ def write_text_pdf(
 
 def write_image_only_pdf(path: Path) -> Path:
     """A one-page PDF holding a small image and no text, as a scan has."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
-    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 4, 4), False)
-    page.insert_image(fitz.Rect(50, 50, 250, 250), pixmap=pixmap)
+    pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 4), False)
+    page.insert_image(pymupdf.Rect(50, 50, 250, 250), pixmap=pixmap)
     doc.save(path)
     doc.close()
     return path
 
 
-def put_rotated(page: fitz.Page, x: float, y: float, text: str, size: float) -> None:
+def put_rotated(page: pymupdf.Page, x: float, y: float, text: str, size: float) -> None:
     """Write `text` up the page in china-s, centred on `y`.
 
     china-s advances every character, ASCII included, by one em.
@@ -400,14 +400,16 @@ def write_zabank_pdf(
     As in the bank's file, each page's header block, drawn at its top, comes
     last in the text stream, after every row.
     """
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page(width=595, height=842)
 
     def put(
         x: float, y: float, text: str, *, right: bool = False, page: int = -1
     ) -> None:
         if right:
-            x -= fitz.get_text_length(text, fontname="china-s", fontsize=_ZABANK_SIZE)
+            x -= pymupdf.get_text_length(
+                text, fontname="china-s", fontsize=_ZABANK_SIZE
+            )
         doc[page].insert_text((x, y), text, fontsize=_ZABANK_SIZE, fontname="china-s")
 
     def put_row(y: float, cells: Sequence[str]) -> None:
@@ -428,7 +430,7 @@ def write_zabank_pdf(
             height = len(details) * _ZABANK_LINE + 4
             for x0, x1 in pairwise(_ZABANK_RECTS):
                 doc[-1].draw_rect(
-                    fitz.Rect(x0, y - 6, x1, y - 6 + height),
+                    pymupdf.Rect(x0, y - 6, x1, y - 6 + height),
                     color=None,
                     fill=_ZABANK_ZEBRA[i % 2],
                 )

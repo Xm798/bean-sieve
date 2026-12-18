@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
@@ -89,15 +89,15 @@ class Statement:
 
 def _width(text: str, font: str) -> float:
     if font == HELV:
-        return fitz.get_text_length(text, HELV, 12)
-    return fitz.Font(CJK).text_length(text, 12)
+        return pymupdf.get_text_length(text, HELV, 12)
+    return pymupdf.Font(CJK).text_length(text, 12)
 
 
 class Writer:
     def __init__(self) -> None:
-        self.doc = fitz.open()
+        self.doc = pymupdf.open()
         self.pages: list[int] = []
-        self.page: fitz.Page
+        self.page: pymupdf.Page
 
     def new_page(self) -> None:
         self.page = self.doc.new_page(width=610, height=900)
@@ -528,7 +528,7 @@ def test_detects_the_pdf_by_content_under_any_name(tmp_path: Path, name: str) ->
 
 
 def test_ignores_a_pdf_with_only_one_marker(tmp_path: Path) -> None:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 50), "卡片账单金额明细", fontname=CJK, fontsize=12)
     path = tmp_path / "other.pdf"
     doc.save(path)
@@ -539,7 +539,7 @@ def test_ignores_a_pdf_with_only_one_marker(tmp_path: Path) -> None:
 def test_keyword_named_pdf_of_another_layout_is_not_claimed(
     tmp_path: Path, name: str
 ) -> None:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 50), "其他账单", fontname=CJK, fontsize=12)
     path = tmp_path / name
     doc.save(path)
@@ -549,7 +549,7 @@ def test_keyword_named_pdf_of_another_layout_is_not_claimed(
 
 
 def test_pdf_of_another_layout_raises_when_parsed(tmp_path: Path) -> None:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 50), "其他账单", fontname=CJK, fontsize=12)
     path = tmp_path / "other.pdf"
     doc.save(path)

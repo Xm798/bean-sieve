@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.coverage import Coverage
@@ -63,12 +63,12 @@ def _font(text: str) -> tuple[str, float, float]:
         return "helv", 7.0, 0.0
     narrow = sum(char.isascii() for char in text)
     size = 7 * (len(text) - narrow / 2) / len(text)
-    return "china-s", size, (7 - size) * fitz.Font("china-s").ascender
+    return "china-s", size, (7 - size) * pymupdf.Font("china-s").ascender
 
 
 def _cell(align: str, at: float, y: float, text: str) -> Item:
     font, size, shift = _font(text)
-    width = fitz.get_text_length(text, fontname=font, fontsize=size)
+    width = pymupdf.get_text_length(text, fontname=font, fontsize=size)
     return (y - shift, at - width if align == "right" else at - width / 2, text, size)
 
 
@@ -128,7 +128,7 @@ def mock_pages() -> list[list[Item]]:
 
 
 def write_pdf(path: Path, pages: list[list[Item]]) -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     for items in pages:
         pdf_page = doc.new_page(width=842, height=595)
         for y, x, text, size in items:

@@ -11,7 +11,7 @@ from decimal import Decimal
 from functools import partial
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.types import ReconcileResult
@@ -220,12 +220,12 @@ def default_pages(g: Geometry = VARIANT_B) -> list[list[Line]]:
     ]
 
 
-def _put(page: fitz.Page, x: float, top: float, text: str, size: float = 7.0, right: bool = False) -> None:  # fmt: skip
+def _put(page: pymupdf.Page, x: float, top: float, text: str, size: float = 7.0, right: bool = False) -> None:  # fmt: skip
     if not text:
         return
     font = "china-t" if any(ord(char) > 0xFF for char in text) else "helv"
     if right:
-        x -= fitz.get_text_length(text, fontname=font, fontsize=size)
+        x -= pymupdf.get_text_length(text, fontname=font, fontsize=size)
     page.insert_text((x, top + size), text, fontname=font, fontsize=size)
 
 
@@ -242,7 +242,7 @@ def write_pdf(
     first_page: tuple[str, ...] = ("CONSOLIDATED STATEMENT",),
 ) -> Path:
     """Draw the numbered pages, one line every 11 pt, then a notices page."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, lines in enumerate(pages, start=1):
         page = doc.new_page(width=595, height=842)
 
@@ -528,7 +528,7 @@ class TestErrors:
 
     def test_page_without_page_number(self, tmp_path: Path):
         path = write_pdf(tmp_path / "s.pdf", default_pages())
-        doc = fitz.open(path)
+        doc = pymupdf.open(path)
         doc.insert_page(1, text="placeholder page")
         doc.saveIncr()
         doc.close()

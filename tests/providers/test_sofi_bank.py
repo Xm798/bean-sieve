@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -53,7 +53,7 @@ _CELL_X = {
 
 def _write_pdf(path: Path, pages: list[Page]) -> Path:
     """Draw each line of cells on its own baseline, one page per entry."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for lines in pages:
         page = doc.new_page(width=612, height=792)
         for i, line in enumerate(lines):

@@ -11,7 +11,7 @@ from decimal import Decimal
 from functools import partial
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -119,7 +119,7 @@ def default_pages() -> list[list[Line]]:
 
 
 def _put(
-    page: fitz.Page,
+    page: pymupdf.Page,
     x: float,
     top: float,
     text: str,
@@ -127,7 +127,7 @@ def _put(
     right: bool = False,
 ) -> None:
     if right:
-        x -= fitz.get_text_length(text, fontname=FONT, fontsize=size)
+        x -= pymupdf.get_text_length(text, fontname=FONT, fontsize=size)
     page.insert_text((x, top + size), text, fontname=FONT, fontsize=size)
 
 
@@ -140,7 +140,7 @@ def write_pdf(
     site: str = "www.bochk.com",
 ) -> Path:
     """Draw each page with its header and footer, one line every 14 pt."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, lines in enumerate(pages, start=1):
         page = doc.new_page(width=595, height=842)
 
@@ -194,7 +194,7 @@ class TestDetection:
 
     def test_file_name_alone_does_not_match(self, tmp_path: Path):
         path = tmp_path / "2030-03_BOCHK_statement.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((50, 50), "other document", fontname="helv")
         doc.save(path)
         doc.close()
@@ -430,7 +430,7 @@ class TestErrors:
 
 def test_section_running_into_the_page_one_code_line_raises(tmp_path: Path):
     path = write_pdf(tmp_path / "s.pdf", [[*SECTION_START, *hkd_block()[:5]], [*heading(), *hkd_block()[5:], *SECTION_END]])  # fmt: skip
-    doc = fitz.open(path)
+    doc = pymupdf.open(path)
     _put(doc[0], 524, 792.0, "0001/0002/", 6.0)
     doc.saveIncr()
     doc.close()

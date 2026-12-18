@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY, REFERENCE
@@ -208,7 +208,7 @@ def write_pdf(
     edit: Callable[[str], str] = lambda text: text,
 ) -> Path:
     """Draw a page marker, then each line 12 pt below the previous one."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, lines in enumerate(pages, start=1):
         page = doc.new_page(width=595, height=842)
         for i, line in enumerate([[Put(517.8, marker(number, len(pages)))], *lines]):
@@ -217,7 +217,7 @@ def write_pdf(
                 font = _font(text)
                 x = cell.x
                 if cell.centre:
-                    x -= fitz.get_text_length(text, fontname=font, fontsize=cell.size) / 2  # fmt: skip
+                    x -= pymupdf.get_text_length(text, fontname=font, fontsize=cell.size) / 2  # fmt: skip
                 page.insert_text((x, 20 + 12 * i), text, fontname=font, fontsize=cell.size)  # fmt: skip
     doc.save(path)
     doc.close()
@@ -270,7 +270,7 @@ class TestDetection:
 
     def test_debit_statement_not_claimed(self, tmp_path: Path):
         path = tmp_path / "account.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page()
         for i, text in enumerate(("財務總結(港元等值)", "Financial Summary(HKD Equiv.)", "戶口結餘綜合概況", "Statement Date")):  # fmt: skip
             page.insert_text((60, 60 + 20 * i), text, fontname=_font(text), fontsize=8)

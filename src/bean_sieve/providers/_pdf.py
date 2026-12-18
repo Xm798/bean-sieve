@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 if TYPE_CHECKING:
-    import fitz
+    import pymupdf
 
 # A cell whose top lies within this many points of a line's first cell joins that line.
 _LINE_TOLERANCE = 2.0
@@ -48,15 +48,15 @@ def pdf_passwords(passwords: Iterable[str]) -> Iterator[None]:
         _PASSWORDS.reset(token)
 
 
-def open_pdf(file_path: Path) -> fitz.Document:
+def open_pdf(file_path: Path) -> pymupdf.Document:
     """Open a PDF, unlocking it with the first candidate password that fits.
 
     Raises:
         PdfPasswordError: If the PDF needs a password and no candidate opens it.
     """
-    import fitz
+    import pymupdf
 
-    doc = fitz.open(file_path)
+    doc = pymupdf.open(file_path)
     if doc.needs_pass and not any(doc.authenticate(pw) for pw in _PASSWORDS.get()):
         doc.close()
         raise PdfPasswordError(file_path)

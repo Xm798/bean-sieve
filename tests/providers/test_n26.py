@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider
@@ -19,7 +19,7 @@ from bean_sieve.providers._pdf import first_page_text
 from bean_sieve.providers.banks.debit.n26 import N26Provider
 from tests.helpers import select_coverage
 
-_FONT = fitz.Font("helv")
+_FONT = pymupdf.Font("helv")
 _OWN_IBAN = "DE00000000000000006170"
 _HOLDER = "HOLDER NAME"
 _ADDRESS = "STREET 1, 00000 CITY"
@@ -142,13 +142,13 @@ class _Statement:
         return (self.previous, _total(outgoing), _total(incoming), _total(new))
 
     def write(self, path: Path) -> Path:
-        doc = fitz.open()
+        doc = pymupdf.open()
         pages = self.pages()
         for n, page_spec in enumerate(pages, start=1):
             page = doc.new_page(width=595.275, height=841.875)
-            writer = fitz.TextWriter(page.rect)
+            writer = pymupdf.TextWriter(page.rect)
 
-            def put(cell: Cell, writer: fitz.TextWriter = writer) -> None:
+            def put(cell: Cell, writer: pymupdf.TextWriter = writer) -> None:
                 top, x0, x1, size, text = cell
                 if x0 is None:
                     assert x1 is not None

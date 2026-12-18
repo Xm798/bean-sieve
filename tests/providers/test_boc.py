@@ -3,7 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
@@ -38,7 +38,7 @@ class TestBOCCreditProvider:
 
     def test_pdf_named_with_the_bank_needs_the_title(self, tmp_path):
         path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((40, 40), "statement 2030-01-02")
         doc.save(path)
         doc.close()
@@ -57,7 +57,7 @@ class TestBOCCreditProvider:
 
         file_path = tmp_path / "2030-01_statement.pdf"
         file_path.write_bytes(b"%PDF-1.4")
-        with patch("fitz.open", return_value=mock_doc):
+        with patch("pymupdf.open", return_value=mock_doc):
             return BOCCreditProvider.can_handle(file_path)
 
     def test_can_handle_by_first_page_title(self, tmp_path):
@@ -126,9 +126,11 @@ class TestBOCStatementPeriodExtraction:
     @staticmethod
     def quiet_statement(path: Path, closing: str, card: str) -> Path:
         """A statement printing its closing date and one card without rows."""
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page()
-        page.insert_textbox(fitz.Rect(30, 80, 300, 140), f"2030-02-28\n{closing}\n0.00")
+        page.insert_textbox(
+            pymupdf.Rect(30, 80, 300, 140), f"2030-02-28\n{closing}\n0.00"
+        )
         page.insert_text(
             (30, 200), f"(卡号：000000000000{card})", fontname="china-s", fontsize=9
         )
@@ -339,7 +341,7 @@ def _parse_pages(tmp_path: Path, pages: list[list[tuple]]):
 
     file_path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.PDF"
     file_path.write_bytes(b"%PDF-1.4")
-    with patch("fitz.open", return_value=mock_doc):
+    with patch("pymupdf.open", return_value=mock_doc):
         return BOCCreditProvider().parse(file_path)
 
 

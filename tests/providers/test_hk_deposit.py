@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.coverage import with_rows
@@ -715,9 +715,9 @@ class TestCoverages:
 
 def test_pdf_cell_right_edge(tmp_path: Path):
     path = tmp_path / "cells.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
-    width = fitz.get_text_length("5,862.40", fontname="helv", fontsize=8)
+    width = pymupdf.get_text_length("5,862.40", fontname="helv", fontsize=8)
     page.insert_text((300 - width, 100), "5,862.40", fontname="helv", fontsize=8)
     page.insert_text((50, 100), "payee-a ", fontname="helv", fontsize=8)
     doc.save(path)
@@ -729,13 +729,13 @@ def test_pdf_cell_right_edge(tmp_path: Path):
     assert cells[1].x1 == pytest.approx(300, abs=0.01)
     # A trailing blank is not part of the cell.
     assert cells[0].x1 == pytest.approx(
-        50 + fitz.get_text_length("payee-a", fontname="helv", fontsize=8), abs=0.01
+        50 + pymupdf.get_text_length("payee-a", fontname="helv", fontsize=8), abs=0.01
     )
 
 
 def test_pdf_cells_horizontal_only(tmp_path: Path):
     path = tmp_path / "cells.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((50, 100), "payee-a", fontname="helv", fontsize=8)
     page.insert_text((300, 100), "margin-b", fontname="helv", fontsize=8, rotate=90)

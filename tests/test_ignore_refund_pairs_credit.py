@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
 
-import fitz
+import pymupdf
 import pytest
 from beancount import loader as beancount_loader
 
@@ -133,7 +133,7 @@ def _build_abc_eml(
 
 
 def _build_boc_pdf(tmp_path: Path, rows: list[CreditRow]) -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 
     def put(x: float, y: float, text: str, size: float = 9) -> None:
@@ -915,15 +915,15 @@ providers:
     assert errors == []
 
 
-def _cmb_pdf_put(page: fitz.Page, x: float, y: float, text: str) -> None:
+def _cmb_pdf_put(page: pymupdf.Page, x: float, y: float, text: str) -> None:
     page.insert_text((x, y), text, fontname="china-s", fontsize=8)
 
 
 def _add_cmb_pdf_table_page(
-    doc: fitz.Document,
+    doc: pymupdf.Document,
     heading: str,
     rows: list[tuple[str, ...]],
-) -> fitz.Page:
+) -> pymupdf.Page:
     page = doc.new_page(width=624, height=863)
     _cmb_pdf_put(page, 42, 133, heading)
     amount_header = "美元金额" if heading.startswith("美元") else "人民币金额"
@@ -970,7 +970,7 @@ def test_cmb_credit_pdf_refund_section_survives_footer_and_continued_page(
         closing="2030年06月22日",
     )  # fmt: skip
 
-    with fitz.open(pdf) as doc:
+    with pymupdf.open(pdf) as doc:
         _cmb_pdf_put(doc[0], 43, 500, "温馨提示")
         page2 = _add_cmb_pdf_table_page(
             doc,
@@ -1024,7 +1024,7 @@ def test_cmb_credit_pdf_trailing_section_label_carries_to_next_page_of_same_curr
         closing="2030年06月22日",
     )  # fmt: skip
 
-    with fitz.open(pdf) as doc:
+    with pymupdf.open(pdf) as doc:
         _cmb_pdf_put(doc[0], 43, 500, "温馨提示")
         _add_cmb_pdf_table_page(
             doc,

@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.config import Config
@@ -420,7 +420,7 @@ def create_spdb_pdf(
     path: Path, month: str, pages: list[list[str]], billing_day: str = "20"
 ) -> Path:
     """Write a synthetic SPDB PDF statement, one text line per cell."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, cells in enumerate(pages):
         page = doc.new_page(width=595, height=842)
         lines = cells
@@ -480,7 +480,7 @@ class TestSPDBPdf:
     def test_keyword_filename_without_title_is_rejected(self, tmp_path: Path) -> None:
         other = tmp_path / "浦发借记卡spdb.pdf"
 
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((40, 40), "other statement")
         doc.save(other)
         doc.close()

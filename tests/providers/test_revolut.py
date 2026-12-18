@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.coverage import CoverageEntry, select
@@ -20,7 +20,7 @@ from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.banks.debit.revolut import RevolutProvider
 
 _FONT = "helv"
-_ASCENDER = fitz.Font(_FONT).ascender
+_ASCENDER = pymupdf.Font(_FONT).ascender
 _ROW = 8.2
 _DETAIL = 4.5
 _HEADING = 12.4
@@ -93,7 +93,7 @@ class _Statement:
     holder: tuple[str, str] = ("TEST USER", "1 Example St")
 
     def write(self, path: Path) -> Path:
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page(width=595.28, height=841.88)
 
         def put(x: float, top: float, text: str, size: float = _ROW) -> None:
@@ -102,7 +102,7 @@ class _Statement:
             )
 
         def right(x1: float, top: float, text: str, size: float = _ROW) -> None:
-            put(x1 - fitz.get_text_length(text, _FONT, size), top, text, size)
+            put(x1 - pymupdf.get_text_length(text, _FONT, size), top, text, size)
 
         def furniture(number: int) -> None:
             right(555.6, 69.6, self.title, 20.6)
@@ -323,7 +323,7 @@ def test_detects_other_currency_to_name_it(tmp_path: Path) -> None:
 
 
 def test_other_revolut_pdf_is_not_detected(tmp_path: Path) -> None:
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
     for top, text in enumerate(
         ["USD Savings Statement", "Revolut Technologies Inc.", "Balance summary"]

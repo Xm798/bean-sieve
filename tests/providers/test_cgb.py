@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.coverage import CoverageEntry, select
@@ -381,7 +381,7 @@ def write_cgb_pdf(
     path: Path, cards: dict[str, list[Row]], cycle=CYCLE, rows_per_page: int = 30
 ) -> Path:
     """Draw a reissued CGB statement; its issuer name is only in the logo."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 
     def put(x: float, y: float, text: str, size: float = 9) -> None:

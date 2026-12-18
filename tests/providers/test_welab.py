@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import get_provider
@@ -34,7 +34,7 @@ class _Statement:
 
     def __init__(self, font: str = "china-s") -> None:
         self.font = font
-        self.doc = fitz.open()
+        self.doc = pymupdf.open()
         self.new_page()
 
     def new_page(self) -> None:
@@ -45,7 +45,7 @@ class _Statement:
         self.page.insert_text((x, y), text, fontsize=size, fontname=self.font)
 
     def _right(self, y: float, text: str) -> None:
-        width = fitz.get_text_length(text, fontname=self.font, fontsize=6)
+        width = pymupdf.get_text_length(text, fontname=self.font, fontsize=6)
         self.put(534 - width, y, text)
 
     def _border(self, y: float, edges: tuple[int, ...]) -> None:
@@ -56,7 +56,7 @@ class _Statement:
         self.put(94, self.y, marker)
         self.page.draw_line((400, self.y + 4), (545, self.y + 4), width=0.5)
         top = self.y + 16
-        self.page.draw_rect(fitz.Rect(60, top, 545, top + 30), color=None, fill=0.9)
+        self.page.draw_rect(pymupdf.Rect(60, top, 545, top + 30), color=None, fill=0.9)
         cn = header or ("日期", "种类", "交易详情", "金额")
         # The header labels do not start at the cell edges.
         for x, label_cn, label_en in zip(
@@ -79,7 +79,9 @@ class _Statement:
     ) -> None:
         top, bottom = self.y, self.y + 21
         for x0, x1 in zip(edges, edges[1:], strict=False):
-            self.page.draw_rect(fitz.Rect(x0, top, x1, bottom), color=None, fill=0.95)
+            self.page.draw_rect(
+                pymupdf.Rect(x0, top, x1, bottom), color=None, fill=0.95
+            )
         self._border(top, edges)
         self._border(bottom, edges)
         self.put(70, top + 11, day)
@@ -177,9 +179,9 @@ class TestRegistrationAndDetection:
 
     def test_can_handle_by_content_without_gosave(self, tmp_path: Path) -> None:
         # From 2026-09 the time-deposit line no longer names GoSave.
-        import fitz
+        import pymupdf
 
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page(width=595, height=842)
         for y, text in (
             (
@@ -511,7 +513,7 @@ class TestMultiPageContinuation:
 class TestEmptyStatement:
     def test_no_transactions(self, tmp_path: Path) -> None:
         path = tmp_path / "empty.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page(width=595, height=842)
         page.insert_text(
             (40, 60), "WeLab Bank 汇立银行", fontsize=6, fontname="china-s"

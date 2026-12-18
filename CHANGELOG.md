@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### 其他
 
 - PyMuPDF 最低版本升至 1.27
+- 使用 PyMuPDF 2.x 时不再提示 `fitz` 模块已弃用
 
 ## [0.9.0] - 2026-12-04
 

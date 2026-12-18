@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -121,8 +121,8 @@ def write_statement(
         if markers is None
         else markers
     )
-    ascender = {name: fitz.Font(name).ascender for name in ("cour", "helv")}
-    doc = fitz.open()
+    ascender = {name: pymupdf.Font(name).ascender for name in ("cour", "helv")}
+    doc = pymupdf.open()
 
     def put(page, x: float, top: float, text: str, font="cour", size=SIZE) -> None:
         page.insert_text(
@@ -189,7 +189,7 @@ class TestDetection:
     def test_consolidated_statement_is_not_claimed(self, tmp_path: Path) -> None:
         # Its later pages mention the credit card; the first page never does.
         path = tmp_path / "2031-02_CNCBI_statement.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((50, 60), "CONSOLIDATED STATEMENT")
         doc.new_page().insert_text(
             (50, 60),

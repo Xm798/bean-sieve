@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -146,18 +146,18 @@ def default_pages() -> list[list[Line]]:
 
 # Droid Sans Fallback prints Latin letters proportionally beside Chinese, as
 # the bank's font does, so a mixed line ends where the bank's would.
-_CJK_FONT = fitz.Font("cjk")
+_CJK_FONT = pymupdf.Font("cjk")
 
 
-def _put(page: fitz.Page, x: float, top: float, text: str, size: float = 7.0, right: bool = False) -> None:  # fmt: skip
+def _put(page: pymupdf.Page, x: float, top: float, text: str, size: float = 7.0, right: bool = False) -> None:  # fmt: skip
     if text.isascii():
         if right:
-            x -= fitz.get_text_length(text, fontname="helv", fontsize=size)
+            x -= pymupdf.get_text_length(text, fontname="helv", fontsize=size)
         page.insert_text((x, top + size), text, fontname="helv", fontsize=size)
         return
     if right:
         x -= _CJK_FONT.text_length(text, fontsize=size)
-    writer = fitz.TextWriter(page.rect)
+    writer = pymupdf.TextWriter(page.rect)
     writer.append((x, top + size), text, font=_CJK_FONT, fontsize=size)
     writer.write_text(page)
 
@@ -171,7 +171,7 @@ def write_pdf(
     blank_page: bool = True,
 ) -> Path:
     """Draw a summary page, then each page of lines (one every 12 pt), then a blank page."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     bodies: list[list[Line]] = [[[Put(72, m, 10)] for m in markers], *pages]
     for number, lines in enumerate(bodies, start=1):
         page = doc.new_page(width=595, height=842)
@@ -218,7 +218,7 @@ class TestDetection:
 
     def test_credit_card_statement_not_claimed(self, tmp_path: Path):
         path = tmp_path / "2030-03_CCB_statement.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page()
         _put(page, 60, 60, "Credit Card Statement 信用卡月結單", 10)
         _put(page, 60, 80, "Statement Date", 8)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 from click.testing import CliRunner
 
@@ -32,11 +32,11 @@ OWNER_PASSWORD = "example-owner"
 
 
 def _encrypted(path: Path, text: str = "示例文本 sample") -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 100), text, fontname="china-s", fontsize=10)
     doc.save(
         path,
-        encryption=fitz.PDF_ENCRYPT_AES_128,
+        encryption=pymupdf.PDF_ENCRYPT_AES_128,
         user_pw=PASSWORD,
         owner_pw=OWNER_PASSWORD,
     )
@@ -47,7 +47,7 @@ def _encrypted(path: Path, text: str = "示例文本 sample") -> Path:
 def _encrypted_statement(path: Path) -> Path:
     return Statement().write(
         path,
-        encryption=fitz.PDF_ENCRYPT_AES_128,
+        encryption=pymupdf.PDF_ENCRYPT_AES_128,
         user_pw=PASSWORD,
         owner_pw=OWNER_PASSWORD,
     )
@@ -101,12 +101,12 @@ class TestOpenPdf:
             assert "sample" in first_page_text(path)
 
     def test_owner_password_alone_needs_no_candidate(self, tmp_path):
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((50, 100), "owner only", fontsize=10)
         path = tmp_path / "owner.pdf"
         doc.save(
             path,
-            encryption=fitz.PDF_ENCRYPT_AES_128,
+            encryption=pymupdf.PDF_ENCRYPT_AES_128,
             user_pw="",
             owner_pw=OWNER_PASSWORD,
         )
@@ -114,7 +114,7 @@ class TestOpenPdf:
         assert "owner only" in first_page_text(path)
 
     def test_unencrypted_pdf_ignores_passwords(self, tmp_path):
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((50, 100), "plain", fontsize=10)
         path = tmp_path / "plain.pdf"
         doc.save(path)

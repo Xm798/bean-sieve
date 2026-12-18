@@ -18,7 +18,7 @@ from ..._tabular import currency_code
 from ...base import BaseProvider
 
 if TYPE_CHECKING:
-    import fitz
+    import pymupdf
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ class _PageTable(NamedTuple):
     rows: list[list[str]]
 
 
-def _page_table(page: fitz.Page) -> _PageTable | None:
+def _page_table(page: pymupdf.Page) -> _PageTable | None:
     """The transaction cells on one page, None for an unknown layout.
 
     The table has ruled header cells but no ruled body: a row starts at the

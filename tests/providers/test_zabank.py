@@ -258,18 +258,18 @@ class TestZABankStatementPeriod:
 
 class TestZABankContentDetection:
     def test_match_content_zabank(self, tmp_path):
-        with patch("fitz.open", return_value=_mock_pdf(_page_text(rows=2))):
+        with patch("pymupdf.open", return_value=_mock_pdf(_page_text(rows=2))):
             assert ZABankProvider._match_content(tmp_path / "test.pdf")
 
     def test_match_content_with_the_header_block_past_many_rows(self, tmp_path):
         text = _page_text(rows=30)
         assert text.index("综合月结单") > 500
 
-        with patch("fitz.open", return_value=_mock_pdf(text)):
+        with patch("pymupdf.open", return_value=_mock_pdf(text)):
             assert ZABankProvider._match_content(tmp_path / "test.pdf")
 
     def test_no_match_other_bank(self, tmp_path):
-        with patch("fitz.open", return_value=_mock_pdf("中国银行信用卡账单")):
+        with patch("pymupdf.open", return_value=_mock_pdf("中国银行信用卡账单")):
             assert not ZABankProvider._match_content(tmp_path / "test.pdf")
 
     def test_no_match_for_a_transfer_naming_za_bank(self, tmp_path):
@@ -278,7 +278,7 @@ class TestZABankContentDetection:
             + "padding\n" * 80
             + "Transfer to ZA Bank Limited 众安银行\n"
         )
-        with patch("fitz.open", return_value=_mock_pdf(text)):
+        with patch("pymupdf.open", return_value=_mock_pdf(text)):
             assert not ZABankProvider._match_content(tmp_path / "test.pdf")
 
     def test_neutral_file_name_detected_by_content(self, tmp_path: Path):

@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -61,7 +61,7 @@ def _font(text: str) -> str:
 
 class Pdf:
     def __init__(self) -> None:
-        self.doc = fitz.open()
+        self.doc = pymupdf.open()
         self.page = self.doc.new_page(width=595.3, height=841.9)
 
     def new_page(self) -> None:
@@ -71,17 +71,17 @@ class Pdf:
         self.page.insert_text((x, baseline), text, fontname=_font(text), fontsize=size)
 
     def at_top(self, x: float, top: float, text: str, size: float) -> None:
-        baseline = top + fitz.Font(_font(text)).ascender * size
+        baseline = top + pymupdf.Font(_font(text)).ascender * size
         self.at_baseline(x, baseline, text, size)
 
     def centred(self, centre: float, top: float, text: str, size: float = 9.0) -> None:
-        width = fitz.get_text_length(text, fontname=_font(text), fontsize=size)
+        width = pymupdf.get_text_length(text, fontname=_font(text), fontsize=size)
         self.at_top(centre - width / 2, top, text, size)
 
     def right(
         self, right: float, baseline: float, text: str, size: float = 7.2
     ) -> None:
-        width = fitz.get_text_length(text, fontname=_font(text), fontsize=size)
+        width = pymupdf.get_text_length(text, fontname=_font(text), fontsize=size)
         self.at_baseline(right - width, baseline, text, size)
 
     def save(self, path: Path, **kwargs) -> Path:
@@ -126,7 +126,9 @@ class Export:
                 pdf.at_top(x, top, label + value, 10.5)
             else:
                 pdf.at_top(x, top, label, 10.5)
-                width = fitz.get_text_length(label, fontname="china-s", fontsize=10.5)
+                width = pymupdf.get_text_length(
+                    label, fontname="china-s", fontsize=10.5
+                )
                 pdf.at_top(x + width, top, value, 10.5)
         for centre, label in zip(EXPORT_CENTRES, self.labels, strict=True):
             pdf.centred(centre, 244.4, label)
@@ -214,7 +216,7 @@ class Statement:
                 for day, summary, deposit, withdrawal, balance in self.rows:
                     put(44.4, y, self.currency, 7.2)
                     put(96.5, y, day, 7.2)
-                    width = fitz.get_text_length(summary, fontname="china-s", fontsize=7.2)  # fmt: skip
+                    width = pymupdf.get_text_length(summary, fontname="china-s", fontsize=7.2)  # fmt: skip
                     put(239.7 - width / 2, y, summary, 7.2)
                     pdf.right(411.7, y, deposit)
                     pdf.right(495.3, y, withdrawal)

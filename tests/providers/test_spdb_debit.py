@@ -84,9 +84,9 @@ def _build_statement(
     period: str = "20300101-20300131",
 ) -> Path:
     """Write a synthetic SPDB transaction-statement PDF, one row list per page."""
-    import fitz
+    import pymupdf
 
-    doc = fitz.open()
+    doc = pymupdf.open()
     for page_num, rows in enumerate(pages):
         page = doc.new_page(width=595, height=842)
 
@@ -109,7 +109,7 @@ def _build_statement(
         for cells in table_rows:
             height = _LINE_HEIGHT * max(c.count("\n") + 1 for c in cells) + 6
             for (left, right), cell in zip(pairwise(_COL_X), cells, strict=True):
-                page.draw_rect(fitz.Rect(left, y, right, y + height), width=0.5)
+                page.draw_rect(pymupdf.Rect(left, y, right, y + height), width=0.5)
                 for i, line in enumerate(cell.split("\n")):
                     put(left + 2, y + 9 + i * _LINE_HEIGHT, line)
             y += height
@@ -132,10 +132,10 @@ class TestDetection:
         assert SPDBDebitProvider.can_handle(path)
 
     def test_rejects_other_pdf(self, tmp_path: Path):
-        import fitz
+        import pymupdf
 
         path = tmp_path / "statement.pdf"
-        doc = fitz.open()
+        doc = pymupdf.open()
         doc.new_page().insert_text((50, 50), "Monthly Statement")
         doc.save(path)
         doc.close()

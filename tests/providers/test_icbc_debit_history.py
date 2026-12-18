@@ -3,7 +3,7 @@ from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider
@@ -146,7 +146,7 @@ def write_history(
     card and range lines or its footer items; ``label_x`` moves (or, with
     None, omits) a header label; ``extra`` adds (page, x, y, text) cells.
     """
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, rows in enumerate(pages, start=1):
         page = doc.new_page(width=595, height=842)
         page.set_rotation(90)
@@ -210,13 +210,13 @@ def write_history(
         for on_page, ex, ey, text in extra:
             if on_page == number:
                 put(ex, ey, text)
-        pivot = fitz.Point(300, 300)
+        pivot = pymupdf.Point(300, 300)
         page.insert_text(
             pivot,
             "中国工商银行 87654321 2030-06-01 08:00:00 0123456789AB",
             fontname="china-s",
             fontsize=20,
-            morph=(pivot, fitz.Matrix(120)),
+            morph=(pivot, pymupdf.Matrix(120)),
         )
     doc.save(path)
     doc.close()

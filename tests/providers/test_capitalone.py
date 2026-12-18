@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.metadata_keys import SECTION, STATEMENT_CYCLE
@@ -20,7 +20,7 @@ from bean_sieve.providers._pdf import pdf_lines
 from bean_sieve.providers.banks.credit.capitalone import CapitalOneCreditProvider
 
 _FONT = "helv"
-_ASCENDER = fitz.Font(_FONT).ascender
+_ASCENDER = pymupdf.Font(_FONT).ascender
 
 Row = tuple[str, str, str]
 
@@ -65,7 +65,7 @@ class _Statement:
     orphan_rows: list[Row] = field(default_factory=list)
 
     def write(self, path: Path) -> Path:
-        doc = fitz.open()
+        doc = pymupdf.open()
         page = doc.new_page(width=612, height=792)
 
         def put(x: float, top: float, text: str, size: float = 9) -> None:
@@ -74,7 +74,7 @@ class _Statement:
             )
 
         def right(x1: float, top: float, text: str, size: float = 9) -> None:
-            put(x1 - fitz.get_text_length(text, _FONT, size), top, text, size)
+            put(x1 - pymupdf.get_text_length(text, _FONT, size), top, text, size)
 
         def table_rows(top: float, rows: list[Row]) -> float:
             for day, description, amount in rows:
@@ -111,7 +111,7 @@ class _Statement:
             x1 = 274.5
             for value in reversed(values):
                 right(x1, top, value)
-                x1 -= fitz.get_text_length(value, _FONT, 9) + 2
+                x1 -= pymupdf.get_text_length(value, _FONT, 9) + 2
         put(288.0, 103.5, "$47.29")
         put(38.2, 380.0, "Pay or manage your account at discover.capitalone.com", 8)
 
@@ -255,7 +255,7 @@ def test_detects_statement(tmp_path: Path) -> None:
 
 
 def test_other_pdf_is_not_detected(tmp_path: Path) -> None:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 50), "Capital One 360 Checking", fontname=_FONT)
     path = tmp_path / "checking.pdf"
     doc.save(path)
@@ -534,7 +534,7 @@ def test_inverted_cycle_raises(tmp_path: Path) -> None:
 
 
 def test_pdf_without_anchors_raises(tmp_path: Path) -> None:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 50), "discover.capitalone.com", fontname=_FONT)
     path = tmp_path / "other.pdf"
     doc.save(path)

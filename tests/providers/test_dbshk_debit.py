@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import PROVIDERS, get_provider
@@ -44,7 +44,7 @@ def _font(text: str) -> str:
 
 
 def _width(text: str, size: float) -> float:
-    return fitz.get_text_length(text, fontname=_font(text), fontsize=size)
+    return pymupdf.get_text_length(text, fontname=_font(text), fontsize=size)
 
 
 def words(x: float, text: str, size: float = 7.0) -> Line:
@@ -216,7 +216,7 @@ def hkd_only(*lines: Line) -> list[Page]:
     return section(bf("HKD", "148.69"), *lines)
 
 
-def _put(page: fitz.Page, x: float, top: float, put: Put) -> None:
+def _put(page: pymupdf.Page, x: float, top: float, put: Put) -> None:
     if put.right:
         x -= _width(put.text, put.size)
     page.insert_text(
@@ -227,7 +227,7 @@ def _put(page: fitz.Page, x: float, top: float, put: Put) -> None:
     )
 
 
-def _line(page: fitz.Page, top: float, line: Line) -> None:
+def _line(page: pymupdf.Page, top: float, line: Line) -> None:
     for put in line:
         _put(page, put.x, top, put)
 
@@ -246,7 +246,7 @@ def write_pdf(
 ) -> Path:
     """Draw the cover, the overview, each section page (one line every 11 pt), then the wealth pages."""
     sections = default_pages() if sections is None else sections
-    doc = fitz.open()
+    doc = pymupdf.open()
     total_pages = 1 + len(sections) + (2 if trailing else 0)
     numbered = 0
 
@@ -624,7 +624,7 @@ class TestErrors:
 
     def test_overview_total_printed_twice(self, tmp_path: Path):
         path = write_pdf(tmp_path / "s.pdf")
-        doc = fitz.open(path)
+        doc = pymupdf.open(path)
         doc[1].insert_text((36.9, 300), "港幣存款", fontname="china-t", fontsize=8)
         doc[1].insert_text((74.2, 300), "HKD Deposits", fontname="helv", fontsize=8)
         doc[1].insert_text((560, 300), "2,425.28", fontname="helv", fontsize=8)

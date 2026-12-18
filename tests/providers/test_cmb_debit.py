@@ -2,7 +2,7 @@ from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.providers import auto_detect_provider, get_provider
@@ -273,7 +273,7 @@ def create_cmb_debit_pdf(
     A row is (date, currency, amount, balance, type, counterparty); a newline
     in a cell wraps it onto lines centred on the row, as the bank prints them.
     """
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, rows in enumerate(pages, start=1):
         page = doc.new_page(width=595, height=842)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.types import Transaction
@@ -65,7 +65,7 @@ class _FakeMarkedBank(BaseProvider):
 
 
 def _pdf(path: Path, text: str, **save_options: object) -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page().insert_text((50, 100), text, fontsize=10)
     doc.save(path, **save_options)
     doc.close()
@@ -87,7 +87,7 @@ def test_first_page_with_reads_an_unreadable_file_as_no_match(tmp_path: Path) ->
     locked = _pdf(
         tmp_path / "locked.pdf",
         "title-a",
-        encryption=fitz.PDF_ENCRYPT_AES_128,
+        encryption=pymupdf.PDF_ENCRYPT_AES_128,
         user_pw="example-password",
         owner_pw="example-owner",
     )

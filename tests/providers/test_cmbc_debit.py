@@ -10,7 +10,7 @@ from decimal import Decimal
 from itertools import accumulate, pairwise
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.api import full_reconcile
@@ -127,7 +127,7 @@ def _build_statement(
     ``tableless_pages`` the whole table header; ``rule``
     and ``stamp`` drop the underscore and totals lines and the 打印渠道 line.
     """
-    doc = fitz.open()
+    doc = pymupdf.open()
     rows_total = sum(len(rows) for rows in pages)
     for number, rows in enumerate(pages, start=1):
         page = doc.new_page(width=842, height=595)
@@ -148,7 +148,7 @@ def _build_statement(
             if number in tableless_pages:
                 break
             if not (number in ruled_pages and i == len(_HEADER) - 1):
-                page.draw_rect(fitz.Rect(left, 88, right, 103), width=0.5)
+                page.draw_rect(pymupdf.Rect(left, 88, right, 103), width=0.5)
             put(left + 2, 97, label)
 
         y = 112.0

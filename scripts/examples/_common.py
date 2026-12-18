@@ -10,7 +10,7 @@ from email.header import Header
 from pathlib import Path
 from typing import Any
 
-import fitz
+import pymupdf
 import xlwt
 from openpyxl import Workbook
 from openpyxl.writer.excel import ExcelWriter
@@ -111,7 +111,7 @@ class PdfPage:
         height: float = 842,
         fontname: str = "china-s",
     ) -> None:
-        self.doc = fitz.open()
+        self.doc = pymupdf.open()
         self.width = width
         self.height = height
         self.page = self.doc.new_page(width=width, height=height)
@@ -140,11 +140,14 @@ class PdfPage:
         """Draw text like put(), with the font embedded.
 
         put() writes glyphs outside the built-in font's encoding, such as
-        "€" and "•", back as "·"; an embedded ``fitz.Font`` keeps them.
+        "€" and "•", back as "·"; an embedded ``pymupdf.Font`` keeps them.
         """
-        writer = fitz.TextWriter(self.page.rect)
+        writer = pymupdf.TextWriter(self.page.rect)
         writer.append(
-            (x, y), text, font=fitz.Font(self.fontname), fontsize=size or self.font_size
+            (x, y),
+            text,
+            font=pymupdf.Font(self.fontname),
+            fontsize=size or self.font_size,
         )
         writer.write_text(self.page)
 

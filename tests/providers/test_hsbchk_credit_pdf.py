@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.core.metadata_keys import IS_REFUND, STATEMENT_CYCLE
@@ -56,7 +56,7 @@ class Block:
 
 class Pdf:
     def __init__(self) -> None:
-        self.doc = fitz.open()
+        self.doc = pymupdf.open()
         self.page = self.doc.new_page(width=595.44, height=841.68)
 
     def new_page(self) -> None:
@@ -64,7 +64,7 @@ class Pdf:
 
     def put(self, x: float, top: float, text: str, font: str = "cobo") -> None:
         size = 6.7 if font == "helv" else 8.0
-        baseline = top + fitz.Font(font).ascender * size
+        baseline = top + pymupdf.Font(font).ascender * size
         self.page.insert_text((x, baseline), text, fontname=font, fontsize=size)
 
     def words(self, x: float, top: float, text: str) -> None:
@@ -76,7 +76,7 @@ class Pdf:
             offset += len(word) + 1
 
     def right(self, x1: float, top: float, text: str) -> None:
-        self.put(x1 - fitz.get_text_length(text, "cobo", 8.0), top, text)
+        self.put(x1 - pymupdf.get_text_length(text, "cobo", 8.0), top, text)
 
 
 def _total(rows: list[Row], credit: bool) -> Decimal:
@@ -545,8 +545,8 @@ def test_statement_without_sub_account_is_rejected(tmp_path: Path) -> None:
 def test_conflicting_statement_dates_are_rejected(tmp_path: Path) -> None:
     hkd = write_statement(tmp_path / "hkd.pdf", [hkd_block()])
     rmb = write_statement(tmp_path / "rmb.pdf", [rmb_block()], "04 JAN 2031")
-    merged = fitz.open(hkd)
-    merged.insert_pdf(fitz.open(rmb))
+    merged = pymupdf.open(hkd)
+    merged.insert_pdf(pymupdf.open(rmb))
     path = tmp_path / "merged.pdf"
     merged.save(path)
     with pytest.raises(ValueError, match="Conflicting statement dates"):

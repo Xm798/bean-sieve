@@ -6,7 +6,7 @@ from decimal import Decimal
 from itertools import accumulate, pairwise
 from pathlib import Path
 
-import fitz
+import pymupdf
 from _common import PdfPage, generator
 from gen_sheets import cncb_credit_xls, spdb_credit_xls
 
@@ -163,7 +163,7 @@ class _WelabTable:
             self.pdf.page.draw_line((x0, y), (x1, y), color=(0.8, 0.8, 0.8), width=0.5)
 
     def _right(self, y: float, text: str, size: float = 6.0) -> None:
-        width = fitz.get_text_length(text, fontname="china-s", fontsize=size)
+        width = pymupdf.get_text_length(text, fontname="china-s", fontsize=size)
         self.pdf.put(534 - width, y, text, size)
 
     def section(self, marker: str, unit: tuple[str, str]) -> None:
@@ -172,7 +172,7 @@ class _WelabTable:
         self.pdf.page.draw_line((400, self.y + 4), (545, self.y + 4), width=0.5)
         top = self.y + 16
         self.pdf.page.draw_rect(
-            fitz.Rect(60, top, 545, top + 30), color=None, fill=(0.9, 0.9, 0.9)
+            pymupdf.Rect(60, top, 545, top + 30), color=None, fill=(0.9, 0.9, 0.9)
         )
         # The header labels do not start at the cell edges.
         for x, cn, en in ((70, "日期", "Date"), (145, "种类", "Type"), (265, "交易详情", "Transaction Description")):  # fmt: skip
@@ -187,7 +187,7 @@ class _WelabTable:
         edges = _WELAB_BALANCE_EDGES
         for x0, x1 in zip(edges, edges[1:]):
             self.pdf.page.draw_rect(
-                fitz.Rect(x0, top, x1, bottom), color=None, fill=(0.95, 0.95, 0.95)
+                pymupdf.Rect(x0, top, x1, bottom), color=None, fill=(0.95, 0.95, 0.95)
             )
         self._border(top, edges)
         self._border(bottom, edges)
@@ -263,7 +263,7 @@ def zabank_debit(out_dir: Path) -> None:
         x: float, y: float, text: str, *, right: bool = False, page: int = -1
     ) -> None:
         if right:
-            x -= fitz.get_text_length(text, fontname="china-s", fontsize=size)
+            x -= pymupdf.get_text_length(text, fontname="china-s", fontsize=size)
         pdf.doc[page].insert_text((x, y), text, fontsize=size, fontname="china-s")
 
     def put_row(y: float, cells: list[str]) -> None:
@@ -285,7 +285,7 @@ def zabank_debit(out_dir: Path) -> None:
             height = len(details) * line_h + 4
             for x0, x1 in pairwise(rects):
                 pdf.page.draw_rect(
-                    fitz.Rect(x0, y - 6, x1, y - 6 + height),
+                    pymupdf.Rect(x0, y - 6, x1, y - 6 + height),
                     color=None,
                     fill=zebra[i % 2],
                 )
@@ -397,7 +397,7 @@ def spdb_debit(out_dir: Path) -> None:
     for row in rows:
         h = line_h * max(c.count("\n") + 1 for c in row) + 6
         for i, cell in enumerate(row):
-            rect = fitz.Rect(cols[i], y, cols[i + 1], y + h)
+            rect = pymupdf.Rect(cols[i], y, cols[i + 1], y + h)
             pdf.page.draw_rect(rect, color=(0, 0, 0), width=0.5)
             for j, line in enumerate(cell.split("\n")):
                 put(cols[i] + 2, y + 9 + j * line_h, line)
@@ -421,7 +421,7 @@ def cmb_credit_reissue(
     """
     pdf = PdfPage(font_size=8)
     # The bank's page is wider than A4; the 交易地金额 column needs the room.
-    pdf.page.set_mediabox(fitz.Rect(0, 0, 624, 863))
+    pdf.page.set_mediabox(pymupdf.Rect(0, 0, 624, 863))
     pdf.put(45, 60, "账单日")
     pdf.put(45, 72, f"{year}年{month:02d}月{closing_day:02d}日")
     pdf.put(45, 84, "Statement Date")
@@ -657,7 +657,7 @@ def icbc_credit_export(out: Path) -> None:
     # The export is a landscape table printed on a portrait page turned a
     # quarter: every line runs up the page, rows advance along x and columns
     # along y.
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
     page.set_rotation(90)
 
@@ -801,7 +801,7 @@ def icbc_debit_history(
     渠道); "|" marks where a cell wraps. Each page's footer is computed from
     its rows.
     """
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number, rows in enumerate(pages, start=1):
         # The PDF prints a landscape table on a portrait page turned a quarter:
         # every line runs up the page, rows advance along x, columns along y.
@@ -818,8 +818,8 @@ def icbc_debit_history(
         put(33.7, 552.1, "户名：holder-a", 12)
         put(33.7, 303.5, f"起止日期：{period}", 12)
         # The QR code and the logo.
-        page.insert_image(fitz.Rect(20, 40, 60, 80), pixmap=_blank_pixmap())
-        page.insert_image(fitz.Rect(10, 760, 40, 820), pixmap=_blank_pixmap())
+        page.insert_image(pymupdf.Rect(20, 40, 60, 80), pixmap=_blank_pixmap())
+        page.insert_image(pymupdf.Rect(10, 760, 40, 820), pixmap=_blank_pixmap())
         for label, y in ICBC_DEBIT_COLUMNS.items():
             put(57.0, y, label)
         xs = [71.5 + 18 * i for i in range(len(rows))]
@@ -873,7 +873,9 @@ def icbc_debit_history(
     doc.close()
 
 
-def _put_rotated(page: fitz.Page, x: float, y: float, text: str, size: float) -> None:
+def _put_rotated(
+    page: pymupdf.Page, x: float, y: float, text: str, size: float
+) -> None:
     # Centred on y, as ICBC centres its cells; china-s advances every
     # character, ASCII included, by one em.
     page.insert_text(
@@ -885,15 +887,15 @@ def _put_rotated(page: fitz.Page, x: float, y: float, text: str, size: float) ->
     )
 
 
-def _put_slanted(page: fitz.Page, x: float, y: float, text: str) -> None:
-    pivot = fitz.Point(x, y)
+def _put_slanted(page: pymupdf.Page, x: float, y: float, text: str) -> None:
+    pivot = pymupdf.Point(x, y)
     page.insert_text(
-        pivot, text, fontname="china-s", fontsize=20, morph=(pivot, fitz.Matrix(120))
+        pivot, text, fontname="china-s", fontsize=20, morph=(pivot, pymupdf.Matrix(120))
     )
 
 
-def _blank_pixmap() -> fitz.Pixmap:
-    pixmap = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 8, 8), False)
+def _blank_pixmap() -> pymupdf.Pixmap:
+    pixmap = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 8, 8), False)
     pixmap.clear_with(0)
     return pixmap
 
@@ -940,7 +942,7 @@ def cmbc_debit(out_dir: Path) -> None:
         put(500, 75, "起止日期:2030/04/01-2030/04/30")
         put(620, 75, "筛选条件:全部")
         for i, label in enumerate(labels):
-            pdf.page.draw_rect(fitz.Rect(cols[i], 88, cols[i + 1], 103), width=0.5)
+            pdf.page.draw_rect(pymupdf.Rect(cols[i], 88, cols[i + 1], 103), width=0.5)
             put(cols[i] + 2, 97, label)
         y = 112.0
         for row in rows:
@@ -977,7 +979,7 @@ class _SoFiStatement:
         self.started = False
 
     def right(self, x_end: float, y: float, text: str) -> None:
-        width = fitz.get_text_length(
+        width = pymupdf.get_text_length(
             text, fontname=self.pdf.fontname, fontsize=self.pdf.font_size
         )
         self.pdf.put(x_end - width, y, text)
@@ -1105,13 +1107,13 @@ def capitalone_credit(out_dir: Path) -> None:
     # the labels about as narrow as the bank's font; china-s Latin glyphs are a
     # full em wide and would run the summary labels into their amounts.
     pdf = PdfPage(font_size=9, width=612, height=792, fontname="helv")
-    ascender = fitz.Font(pdf.fontname).ascender
+    ascender = pymupdf.Font(pdf.fontname).ascender
 
     def put(x: float, top: float, text: str, size: float = 9) -> None:
         pdf.put(x, top + ascender * size, text, size)
 
     def right(x1: float, top: float, text: str, size: float = 9) -> None:
-        put(x1 - fitz.get_text_length(text, pdf.fontname, size), top, text, size)
+        put(x1 - pymupdf.get_text_length(text, pdf.fontname, size), top, text, size)
 
     cycle = "12/27/2030 - 01/26/2031"
 
@@ -1143,7 +1145,7 @@ def capitalone_credit(out_dir: Path) -> None:
     # The bank prints this sign as a span of its own, left of the amount.
     put(38.2, 103.4, "Payments and Credits")
     right(274.5, 103.4, "$180.14")
-    right(274.5 - fitz.get_text_length("$180.14", pdf.fontname, 9) - 2, 103.4, "-")
+    right(274.5 - pymupdf.get_text_length("$180.14", pdf.fontname, 9) - 2, 103.4, "-")
     # Payment Information values on the summary's lines.
     put(288.0, 103.5, "$1,225.50")
     put(378.2, 103.5, "$37.99")
@@ -1221,7 +1223,7 @@ def cncbi_credit(out_dir: Path) -> None:
     size = 8.5
     pitch = 5.1
     origin = 45.5
-    ascender = {name: fitz.Font(name).ascender for name in ("cour", "helv")}
+    ascender = {name: pymupdf.Font(name).ascender for name in ("cour", "helv")}
 
     def put(x: float, top: float, text: str, font: str = "cour", sz: float = size):
         pdf.put(x, top + ascender[font] * sz, text, sz, fontname=font)
@@ -1352,7 +1354,7 @@ class _HsbcStatement:
 
     def put(self, x: float, top: float, text: str, font: str = "cobo") -> None:
         size = 6.7 if font == "helv" else 8.0
-        baseline = top + fitz.Font(font).ascender * size
+        baseline = top + pymupdf.Font(font).ascender * size
         self.pdf.put(x, baseline, text, size, fontname=font)
 
     def words(self, x: float, top: float, text: str) -> None:
@@ -1363,7 +1365,7 @@ class _HsbcStatement:
             offset += len(word) + 1
 
     def right(self, x1: float, top: float, text: str) -> None:
-        self.put(x1 - fitz.get_text_length(text, "cobo", 8.0), top, text)
+        self.put(x1 - pymupdf.get_text_length(text, "cobo", 8.0), top, text)
 
     def heading(self, title: str) -> None:
         self.put(64.3, 56.8, title, "helv")
@@ -1496,7 +1498,7 @@ def bochk_debit(out_dir: Path) -> None:
         pdf.put(x, top + size, text, size)
 
     def right(x1: float, top: float, text: str) -> None:
-        put(x1 - fitz.get_text_length(text, pdf.fontname, pdf.font_size), top, text)
+        put(x1 - pymupdf.get_text_length(text, pdf.fontname, pdf.font_size), top, text)
 
     def page(number: int, footer_top: float) -> None:
         put(57, 113.4, "CUSTOMER NAME", 11)
@@ -1587,7 +1589,7 @@ def ccbasia_debit(out_dir: Path) -> None:
         pdf.put(x, top + size, text, size, font)
 
     def right(x1: float, top: float, text: str) -> None:
-        put(x1 - fitz.get_text_length(text, "helv", 7), top, text)
+        put(x1 - pymupdf.get_text_length(text, "helv", 7), top, text)
 
     def header(number: int) -> None:
         put(63, 126.5, "CUSTOMER NAME", 8)
@@ -1684,7 +1686,7 @@ def cncbi_debit(out_dir: Path) -> None:
         pdf.put(x, top + size, text, size, font)
 
     def right(x1: float, top: float, text: str, size: float = 7.0) -> None:
-        put(x1 - fitz.get_text_length(text, "helv", size), top, text, size)
+        put(x1 - pymupdf.get_text_length(text, "helv", size), top, text, size)
 
     def page(number: int) -> None:
         put(56.7, 88.1, "綜合月結單", 11.0)
@@ -1829,7 +1831,7 @@ def ccbasia_credit(out_dir: Path) -> None:
         pdf.put(x, top + size, text, size, font)
 
     def centred(centre: float, top: float, text: str) -> None:
-        put(centre - fitz.get_text_length(text, "helv", 7) / 2, top, text)
+        put(centre - pymupdf.get_text_length(text, "helv", 7) / 2, top, text)
 
     def marker(number: int) -> None:
         put(517.8, 12.6, f"Page  {number}  of  3")
@@ -1944,7 +1946,7 @@ def icbcasia_debit(out_dir: Path) -> None:
         pdf.put(x, top + size, text, size, font)
 
     def right(x1: float, top: float, text: str) -> None:
-        put(x1 - fitz.get_text_length(text, "helv", 8.0), top, text)
+        put(x1 - pymupdf.get_text_length(text, "helv", 8.0), top, text)
 
     def page_header(number: int) -> None:
         put(368.5, 28.4, "中國工商銀行（亞洲）有限公司", 7.0)
@@ -1962,7 +1964,7 @@ def icbcasia_debit(out_dir: Path) -> None:
         x = 114.0
         for word in text.split(" "):
             put(x, top, word)
-            x += fitz.get_text_length(word + " ", "helv" if word.isascii() else "china-s", 8.0)  # fmt: skip
+            x += pymupdf.get_text_length(word + " ", "helv" if word.isascii() else "china-s", 8.0)  # fmt: skip
         put(251.1, top, currency)
         for x1, amount in [(451.7, deposit), (545.4, balance)]:
             if amount:
@@ -2034,7 +2036,7 @@ def dbshk_debit(out_dir: Path) -> None:
     def put(x: float, top: float, text: str, size: float = 7) -> float:
         font = "helv" if text.isascii() else "china-t"
         pdf.put(x, top + size, text, size, font)
-        return x + fitz.get_text_length(text, font, size)
+        return x + pymupdf.get_text_length(text, font, size)
 
     def words(x: float, top: float, text: str, size: float = 7) -> None:
         gap = False
@@ -2045,7 +2047,7 @@ def dbshk_debit(out_dir: Path) -> None:
             gap = piece.endswith(" ")
 
     def right(x1: float, top: float, text: str, size: float = 7) -> None:
-        put(x1 - fitz.get_text_length(text, "helv", size), top, text, size)
+        put(x1 - pymupdf.get_text_length(text, "helv", size), top, text, size)
 
     def furniture(number: int, *, dated: bool) -> None:
         for x, text in [(34.0, "頁"), (46.0, "Page:"), (72.5, f"{number - 1}/{pages - 1}")]:  # fmt: skip
@@ -2205,11 +2207,11 @@ class _WeBankDetails:
 
     def put(self, x: float, top: float, text: str, size: float = 8.0) -> None:
         font = "helv" if text.isascii() else "china-s"
-        self.pdf.put(x, top + fitz.Font(font).ascender * size, text, size, fontname=font)  # fmt: skip
+        self.pdf.put(x, top + pymupdf.Font(font).ascender * size, text, size, fontname=font)  # fmt: skip
 
     def labelled(self, x: float, top: float, label: str, value: str, size: float = 10.0) -> None:  # fmt: skip
         self.put(
-            x - fitz.get_text_length(label, "china-s", size) - 12, top, label, size
+            x - pymupdf.get_text_length(label, "china-s", size) - 12, top, label, size
         )
         self.put(x, top, value, 10.0)
 
@@ -2257,7 +2259,7 @@ class _WeBankDetails:
                 if column in _WEBANK_SINGLE:
                     line_top += single_shift
                 if column in _WEBANK_X1:
-                    x = _WEBANK_X1[column] - fitz.get_text_length(text, "helv", 8.0)
+                    x = _WEBANK_X1[column] - pymupdf.get_text_length(text, "helv", 8.0)
                 else:
                     x = _WEBANK_X[column]
                 self.put(x, line_top, text)
@@ -2402,8 +2404,8 @@ def boc_debit_statement(
             font = "china-s"
             narrow = sum(char.isascii() for char in text)
             size = 7 * (len(text) - narrow / 2) / len(text)
-            y -= (7 - size) * fitz.Font("china-s").ascender
-        width = fitz.get_text_length(text, fontname=font, fontsize=size)
+            y -= (7 - size) * pymupdf.Font("china-s").ascender
+        width = pymupdf.get_text_length(text, fontname=font, fontsize=size)
         kind, at = align
         x = at - width if kind == "right" else at - width / 2
         pdf.put(x, y, text, size, fontname=font)
@@ -2625,7 +2627,7 @@ def _n26_statement(
 ) -> None:
     # Helvetica stands in for the bank's font.
     pdf = PdfPage(font_size=11.4, width=595.275, height=841.875, fontname="helv")
-    font = fitz.Font(pdf.fontname)
+    font = pymupdf.Font(pdf.fontname)
 
     def put(cell: _N26Cell) -> None:
         top, x0, x1, size, text = cell
@@ -2721,13 +2723,13 @@ def revolut(out_dir: Path) -> None:
     # Tops and x positions follow the app's A4 statement. Helvetica keeps Latin
     # widths close to the app's Roboto; china-s Latin glyphs are a full em wide.
     pdf = PdfPage(font_size=8.2, fontname="helv")
-    ascender = fitz.Font(pdf.fontname).ascender
+    ascender = pymupdf.Font(pdf.fontname).ascender
 
     def put(x: float, top: float, text: str, size: float = 8.2) -> None:
         pdf.put(x, top + ascender * size, text, size)
 
     def right(x1: float, top: float, text: str, size: float = 8.2) -> None:
-        put(x1 - fitz.get_text_length(text, pdf.fontname, size), top, text, size)
+        put(x1 - pymupdf.get_text_length(text, pdf.fontname, size), top, text, size)
 
     span = "March 1, 2030 to March 31, 2030"
     legal = 6.2
@@ -2895,11 +2897,11 @@ def beacn_export(
         # china-s prints Latin text a full em wide, which would run the table's
         # numeric cells into each other.
         font = "helv" if text.isascii() else "china-s"
-        pdf.put(x, top + fitz.Font(font).ascender * size, text, size, fontname=font)
+        pdf.put(x, top + pymupdf.Font(font).ascender * size, text, size, fontname=font)
 
     def put_centred(centre: float, top: float, text: str) -> None:
         font = "helv" if text.isascii() else "china-s"
-        width = fitz.get_text_length(text, fontname=font, fontsize=9)
+        width = pymupdf.get_text_length(text, fontname=font, fontsize=9)
         put_top(centre - width / 2, top, text, 9)
 
     put_top(395.0, 63.2, "清单编号: 0000000000000040", 10.5)
@@ -2961,7 +2963,11 @@ def beacn_statement(
         pdf.put(x, y, text, size, fontname=font)
 
     def put_right(right: float, y: float, text: str) -> None:
-        put(right - fitz.get_text_length(text, fontname="helv", fontsize=7.2), y, text)
+        put(
+            right - pymupdf.get_text_length(text, fontname="helv", fontsize=7.2),
+            y,
+            text,
+        )
 
     def footer(number: int) -> None:
         # The bank prints its page number twice, one copy over the other.
@@ -3020,7 +3026,7 @@ def beacn_statement(
         for day, summary, deposit, withdrawal, balance in rows:
             put(44.4, y, "CNY")
             put(96.5, y, day)
-            width = fitz.get_text_length(summary, fontname="china-s", fontsize=7.2)
+            width = pymupdf.get_text_length(summary, fontname="china-s", fontsize=7.2)
             put(239.7 - width / 2, y, summary)
             put_right(411.7, y, deposit)
             put_right(495.3, y, withdrawal)

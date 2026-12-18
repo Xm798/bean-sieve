@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.api import _provider_account, full_reconcile
@@ -400,7 +400,7 @@ def write_ccb_pdf(
     path: Path, rows: list[PdfRow], cycle: str, rows_per_page: int = 30
 ) -> Path:
     """Draw a reissued CCB statement: summary page, then the detail table."""
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 
     def put(x: float, y: float, text: str) -> None:

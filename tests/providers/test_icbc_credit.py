@@ -3,7 +3,7 @@ from decimal import Decimal
 from email.header import Header
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from bean_sieve.api import full_reconcile
@@ -105,7 +105,7 @@ def write_reissue(
     cycle: str = CYCLE_TEXT,
     summary_cards: tuple[str, ...] = (),
 ) -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 
     def put(x: float, y: float, text: str, size: float = 6) -> None:
@@ -194,7 +194,7 @@ def write_export(
     footer: str = "",
     period: str = "起止日期：2030-05-15 — 2030-06-30",
 ) -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     for page_no, rows in enumerate(pages):
         page = doc.new_page(width=595, height=842)
         page.set_rotation(90)
