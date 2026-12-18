@@ -8,6 +8,7 @@ import pytest
 
 from bean_sieve.core.metadata_keys import STATEMENT_CYCLE
 from bean_sieve.providers import get_provider
+from bean_sieve.providers._pdf import pdf_cells
 from bean_sieve.providers.banks.credit.boc import BOCCreditProvider
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "boc_credit"
@@ -101,17 +102,22 @@ class TestBOCStatementPeriodExtraction:
             date(2025, 12, 31),
         )
 
-    def test_closing_date_read_from_the_summary_block(self):
-        """Due date then closing date in one block, as the summary prints them."""
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = [
-            (0, 0, 0, 0, "2025-12-25\n2025-12-04\n95.59\nUSD  0.00\n", 0, 0),
-        ]
-        mock_doc = MagicMock()
-        mock_doc.page_count = 1
-        mock_doc.__getitem__ = MagicMock(return_value=mock_page)
+    def test_closing_date_read_from_the_summary_line(self, tmp_path):
+        """Due date then closing date on one line, as the summary prints them."""
+        path = _write_pdf(
+            tmp_path / "s.pdf",
+            [
+                [
+                    (65, 100, "2030-12-25"),
+                    (205, 100, "2030-12-04"),
+                    (355, 100, "95.00"),
+                    (65, 120, "2030-12-31"),
+                ]
+            ],
+        )
+        [first_page] = pdf_cells(path)
 
-        assert BOCCreditProvider()._find_closing_date(mock_doc) == date(2025, 12, 4)
+        assert BOCCreditProvider()._find_closing_date(first_page) == date(2030, 12, 4)
 
     def test_cycle_starts_the_day_after_the_closing_a_month_earlier(self):
         [pdf] = EXAMPLE.glob("*.pdf")
@@ -126,17 +132,17 @@ class TestBOCStatementPeriodExtraction:
     @staticmethod
     def quiet_statement(path: Path, closing: str, card: str) -> Path:
         """A statement printing its closing date and one card without rows."""
-        doc = pymupdf.open()
-        page = doc.new_page()
-        page.insert_textbox(
-            pymupdf.Rect(30, 80, 300, 140), f"2030-02-28\n{closing}\n0.00"
+        return _write_pdf(
+            path,
+            [
+                [
+                    (30, 90, "2030-02-28"),
+                    (170, 90, closing),
+                    (310, 90, "0.00"),
+                    (30, 200, f"(卡号：000000000000{card})"),
+                ]
+            ],
         )
-        page.insert_text(
-            (30, 200), f"(卡号：000000000000{card})", fontname="china-s", fontsize=9
-        )
-        doc.save(path)
-        doc.close()
-        return path
 
     @pytest.mark.parametrize(
         ("card", "start"),
@@ -157,213 +163,132 @@ class TestBOCStatementPeriodExtraction:
         assert by_card["1234"] == (start, date(2030, 3, 4))
 
 
-class TestBOCRowGrouping:
-    def test_group_by_row_empty(self):
-        provider = BOCCreditProvider()
-        result = provider._group_by_row([])
-        assert result == []
+def _write_pdf(path: Path, pages: list[list[tuple[float, float, str]]]) -> Path:
+    """Write each page's ``(x, baseline, text)`` cells in an 8 pt Chinese font."""
+    doc = pymupdf.open()
+    for cells in pages:
+        page = doc.new_page(width=595, height=842)
+        for x, y, text in cells:
+            page.insert_text((x, y), text, fontname="china-s", fontsize=8)
+    doc.save(path)
+    doc.close()
+    return path
 
-    def test_group_by_row_single_block(self):
-        provider = BOCCreditProvider()
-        blocks = [(100.0, 500.0, 50.0, "test content")]
-        result = provider._group_by_row(blocks)
-        assert len(result) == 1
-        assert result[0] == [(500.0, 50.0, "test content")]
 
-    def test_group_by_row_same_row(self):
-        provider = BOCCreditProvider()
-        blocks = [
-            (100.0, 100.0, 50.0, "col1"),
-            (100.0, 200.0, 150.0, "col2"),
-            (100.0, 300.0, 250.0, "col3"),
+def _row(
+    y: float,
+    description: str,
+    *,
+    expense: str = "",
+    deposit: str = "",
+    card: str = "1111",
+    day: str = "2031-01-02",
+) -> list[tuple[float, float, str]]:
+    """One table row, its cells at the bank's column positions."""
+    cells = [(42, y, day), (135, y, day), (241, y, card), (300, y, description)]
+    if deposit:
+        cells.append((425, y, deposit))
+    if expense:
+        cells.append((520, y, expense))
+    return [cell for cell in cells if cell[2]]
+
+
+def _section(y: float, card: str) -> list[tuple[float, float, str]]:
+    """A card's section heading and its table header, ending above ``y + 60``."""
+    return [
+        (20, y, f"卡片(卡号：00000000{card})"),
+        (52, y + 20, "交易日"),
+        (520, y + 20, "支出"),
+        (30, y + 32, "Transaction Date"),
+        (508, y + 32, "Expenditure"),
+        (230, y + 46, "of Card"),
+    ]
+
+
+def _parse(tmp_path: Path, pages: list[list[tuple[float, float, str]]]):
+    path = _write_pdf(tmp_path / "中国银行信用卡电子合并账单2031年01月账单.pdf", pages)
+    return BOCCreditProvider().parse(path)
+
+
+_CARD_A_TABLE = [*_section(100, "1111"), *_row(200, "payee-a", expense="30.00")]
+
+
+class TestBOCRows:
+    def test_adjacent_rows_stay_apart(self, tmp_path):
+        """Two rows closer together than a wrapped description's lines."""
+        transactions = _parse(
+            tmp_path,
+            [
+                [
+                    *_section(100, "1111"),
+                    *_row(200, "payee-a", expense="10.00"),
+                    *_row(216, "payee-b", expense="20.00"),
+                ]
+            ],
+        )
+
+        assert [(t.description, t.amount) for t in transactions] == [
+            ("payee-a", Decimal("10.00")),
+            ("payee-b", Decimal("20.00")),
         ]
-        result = provider._group_by_row(blocks)
-        assert len(result) == 1
-        assert len(result[0]) == 3
 
-    def test_group_by_row_different_rows(self):
-        provider = BOCCreditProvider()
-        blocks = [
-            (100.0, 100.0, 50.0, "row1"),
-            (150.0, 100.0, 50.0, "row2"),  # 50 pixels apart, > tolerance
-            (200.0, 100.0, 50.0, "row3"),
-        ]
-        result = provider._group_by_row(blocks)
-        assert len(result) == 3
+    def test_wrapped_description_reads_in_printed_order(self, tmp_path):
+        """A description wrapped around its row's line joins top to bottom.
 
-    def test_group_by_row_adjacent_rows_not_merged(self):
-        """Tightly-spaced rows must stay separate when each is date-anchored.
-
-        Regression: two consecutive same-day rows only ~16pt apart were merged
-        by the flat tolerance (20pt), and the second amount overwrote the first,
-        dropping one transaction entirely.
+        The bank wraps at a fixed width, inside words too, so the lines join
+        without a space.
         """
-        provider = BOCCreditProvider()
-        # Synthetic blocks: (y0, x1, x0, content). The two anchors are 16pt
-        # apart (< the 20pt tolerance) to reproduce the merge.
-        blocks = [
-            (100.0, 452.7, 42.1, "2030-01-02\n2030-01-02\n1234\npayee-a\n10.00"),
-            (116.0, 452.7, 42.1, "2030-01-02\n2030-01-02\n1234\npayee-b\n20.00"),
-        ]
-        result = provider._group_by_row(blocks)
-        assert len(result) == 2
-
-    def test_group_by_row_wrapped_description_attaches(self):
-        provider = BOCCreditProvider()
-        blocks = [
-            (200.0, 260.3, 42.1, "2030-01-02\n2030-01-03\n1234"),  # anchor
-            (190.0, 390.0, 298.6, "payee-long-part-one"),  # desc line 1 (above)
-            (200.0, 539.0, 319.3, "part-two\n30.00"),  # desc line 2 + expense
-        ]
-        result = provider._group_by_row(blocks)
-        assert len(result) == 1
-        assert len(result[0]) == 3
-
-
-class TestBOCTransactionRowParsing:
-    def test_parse_transaction_row_valid(self, tmp_path):
-        provider = BOCCreditProvider()
-
-        file_path = tmp_path / "test.pdf"
-        file_path.write_bytes(b"%PDF-1.4")
-
-        # Row blocks: (x1, x0, content) sorted by x0
-        row_blocks = [
-            (100.0, 50.0, "2025-12-15"),  # Trans date
-            (180.0, 120.0, "2025-12-15"),  # Post date
-            (250.0, 200.0, "1234"),  # Card last 4
-            (400.0, 270.0, "McDonald's Beijing"),  # Description
-            (560.0, 510.0, "45.00"),  # Expense (x1 > 500)
-        ]
-
-        result = provider._parse_transaction_row(
-            row_blocks,
-            "1234",
-            file_path,
-            0,
+        transactions = _parse(
+            tmp_path,
+            [
+                [
+                    *_section(100, "1111"),
+                    (300, 190, "PAYEE *SHOP"),
+                    *_row(200, "-A /LOC", expense="10.00"),
+                    (300, 203, "[汇率1.00]"),
+                    *_row(230, "payee-b", deposit="20.00"),
+                ]
+            ],
         )
 
-        assert result is not None
-        assert result.date == date(2025, 12, 15)
-        assert result.amount == Decimal("45.00")
-        assert result.card_last4 == "1234"
-        assert "McDonald's" in result.description
-
-    def test_parse_transaction_row_deposit(self, tmp_path):
-        provider = BOCCreditProvider()
-
-        file_path = tmp_path / "test.pdf"
-        file_path.write_bytes(b"%PDF-1.4")
-
-        # Row blocks with deposit (x1 < 500)
-        row_blocks = [
-            (100.0, 50.0, "2025-12-15"),  # Trans date
-            (180.0, 120.0, "2025-12-15"),  # Post date
-            (250.0, 200.0, "1234"),  # Card last 4
-            (400.0, 270.0, "Refund"),  # Description
-            (470.0, 420.0, "100.00"),  # Deposit (x1 between 400-500)
+        assert [(t.description, t.amount) for t in transactions] == [
+            ("PAYEE *SHOP-A /LOC[汇率1.00]", Decimal("10.00")),
+            ("payee-b", Decimal("-20.00")),
         ]
 
-        result = provider._parse_transaction_row(
-            row_blocks,
-            "1234",
-            file_path,
-            0,
+    def test_amounts_and_dates(self, tmp_path):
+        [txn] = _parse(
+            tmp_path,
+            [
+                [
+                    *_section(100, "1111"),
+                    (42, 200, "2031-01-02"),
+                    (135, 200, "2031-01-03"),
+                    (241, 200, "1111"),
+                    (300, 200, "payee-a"),
+                    (515, 200, "12,000.00"),
+                ]
+            ],
         )
 
-        assert result is not None
-        assert result.amount == Decimal("-100.00")
-
-    def test_parse_transaction_row_no_date(self, tmp_path):
-        provider = BOCCreditProvider()
-
-        file_path = tmp_path / "test.pdf"
-        file_path.write_bytes(b"%PDF-1.4")
-
-        row_blocks = [
-            (250.0, 200.0, "1234"),
-            (400.0, 270.0, "Some description"),
-            (560.0, 510.0, "45.00"),
-        ]
-
-        result = provider._parse_transaction_row(
-            row_blocks,
-            "1234",
-            file_path,
-            0,
-        )
-
-        assert result is None
-
-    def test_parse_transaction_row_with_comma_amount(self, tmp_path):
-        provider = BOCCreditProvider()
-
-        file_path = tmp_path / "test.pdf"
-        file_path.write_bytes(b"%PDF-1.4")
-
-        row_blocks = [
-            (100.0, 50.0, "2025-12-15"),
-            (180.0, 120.0, "2025-12-15"),
-            (250.0, 200.0, "1234"),
-            (400.0, 270.0, "Large Purchase"),
-            (560.0, 510.0, "12,345.67"),
-        ]
-
-        result = provider._parse_transaction_row(
-            row_blocks,
-            "1234",
-            file_path,
-            0,
-        )
-
-        assert result is not None
-        assert result.amount == Decimal("12345.67")
-
-
-def _block(x0, y0, x1, text):
-    return (x0, y0, x1, y0 + 10, text, 0, 0)
-
-
-def _parse_pages(tmp_path: Path, pages: list[list[tuple]]):
-    def make_page(blocks):
-        page = MagicMock()
-        page.rect.height = 842.0
-        page.get_text.side_effect = lambda kind="text": (
-            blocks if kind == "blocks" else "".join(str(b[4]) for b in blocks)
-        )
-        return page
-
-    mock_pages = [make_page(blocks) for blocks in pages]
-    mock_doc = MagicMock()
-    mock_doc.page_count = len(mock_pages)
-    mock_doc.needs_pass = 0
-    mock_doc.__getitem__ = MagicMock(side_effect=lambda i: mock_pages[i])
-
-    file_path = tmp_path / "中国银行信用卡电子合并账单2030年01月账单.PDF"
-    file_path.write_bytes(b"%PDF-1.4")
-    with patch("pymupdf.open", return_value=mock_doc):
-        return BOCCreditProvider().parse(file_path)
-
-
-# Card 1111's section header, table header and one 30.00 row.
-_CARD_A_TABLE = [
-    _block(20, 100, 200, "卡片A(卡号：1111)\n"),
-    _block(500, 140, 550, "Expenditure\n"),
-    _block(40, 200, 450, "2030-01-02\n2030-01-03\n1111\npayee-a\n"),
-    _block(500, 200, 545, "30.00\n"),
-]
+        assert txn.date == date(2031, 1, 2)
+        assert txn.post_date == date(2031, 1, 3)
+        assert txn.amount == Decimal("12000.00")
+        assert txn.card_last4 == "1111"
 
 
 class TestBOCTableBoundaries:
     def test_next_card_header_ends_table(self, tmp_path):
-        transactions = _parse_pages(
+        transactions = _parse(
             tmp_path,
             [
                 [
                     *_CARD_A_TABLE,
-                    _block(20, 240, 200, "卡片B(卡号：2222)\n"),
-                    _block(500, 300, 560, "Available Balance\n"),
-                    _block(40, 330, 550, "外币/USD\n0.00\n0.00\n40.00\n"),
+                    (20, 240, "卡片(卡号：00002222)"),
+                    (500, 300, "Available Balance"),
+                    (40, 330, "外币/USD"),
+                    (240, 330, "0.00"),
+                    (520, 330, "40.00"),
                 ]
             ],
         )
@@ -373,13 +298,15 @@ class TestBOCTableBoundaries:
         ]
 
     def test_trailing_summary_without_loyalty_section_is_dropped(self, tmp_path):
-        transactions = _parse_pages(
+        transactions = _parse(
             tmp_path,
             [
                 [
                     *_CARD_A_TABLE,
-                    _block(500, 300, 560, "Available Balance\n"),
-                    _block(40, 330, 550, "外币/USD\n0.00\n0.00\n40.00\n"),
+                    (500, 300, "Available Balance"),
+                    (40, 330, "外币/USD"),
+                    (240, 330, "0.00"),
+                    (520, 330, "40.00"),
                 ]
             ],
         )
@@ -391,15 +318,15 @@ class TestBOCTableBoundaries:
 
 class TestBOCPageBreaks:
     def test_table_continues_on_a_page_without_header(self, tmp_path):
-        transactions = _parse_pages(
+        transactions = _parse(
             tmp_path,
             [
-                [*_CARD_A_TABLE, _block(270, 820, 340, "第 1 页/共 2 页\n")],
+                [*_CARD_A_TABLE, (270, 826, "第 1 页/共 2 页")],
                 [
-                    _block(300, 100, 390, "payee-b\n"),
-                    _block(40, 110, 260, "2030-01-05\n2030-01-06\n1111\n"),
-                    _block(300, 110, 545, "loc-b\n40.00\n"),
-                    _block(270, 820, 340, "第 2 页/共 2 页\n"),
+                    (300, 100, "payee-b"),
+                    *_row(110, "", expense="40.00", day="2031-01-05"),
+                    (300, 113, "loc-b"),
+                    (270, 826, "第 2 页/共 2 页"),
                 ],
             ],
         )
@@ -411,13 +338,11 @@ class TestBOCPageBreaks:
         assert transactions[1].description == "payee-bloc-b"
 
     def test_loyalty_section_closes_the_table_before_the_page_break(self, tmp_path):
-        transactions = _parse_pages(
+        transactions = _parse(
             tmp_path,
             [
-                [*_CARD_A_TABLE, _block(20, 400, 300, "积分奖励计划 Loyalty Plan\n")],
-                [
-                    _block(40, 110, 545, "2030-01-05\n2030-01-06\n1111\npts\n40.00\n"),
-                ],
+                [*_CARD_A_TABLE, (20, 400, "积分奖励计划 Loyalty Plan")],
+                [*_row(110, "pts", expense="40.00", day="2031-01-05")],
             ],
         )
 
@@ -426,13 +351,12 @@ class TestBOCPageBreaks:
 
 class TestBOCDeviceCardNumber:
     def test_section_card_owns_a_device_token_row(self, tmp_path):
-        transactions = _parse_pages(
+        transactions = _parse(
             tmp_path,
             [
                 [
                     *_CARD_A_TABLE,
-                    _block(40, 230, 450, "2030-01-04\n2030-01-05\n9999\npayee-b\n"),
-                    _block(500, 230, 545, "40.00\n"),
+                    *_row(230, "payee-b", expense="40.00", card="9999"),
                 ],
             ],
         )

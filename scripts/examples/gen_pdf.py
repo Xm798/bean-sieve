@@ -16,10 +16,10 @@ def boc_credit(out_dir: Path) -> None:
     pdf = PdfPage(font_size=9)
     pdf.put(30, 40, "中国银行信用卡账单", 14)
     pdf.put(30, 70, "Payment Due Date / Statement Closing Date")
-    # Due date then closing date in one block, as the real summary prints them.
+    # Due date then closing date on one line, as the real summary prints them.
     pdf.put(30, 90, "2030-03-25")
-    pdf.put(30, 102, "2030-03-04")
-    pdf.put(30, 114, "0.00")
+    pdf.put(170, 90, "2030-03-04")
+    pdf.put(310, 90, "0.00")
 
     xs = [30, 100, 170, 210, 420, 520]
     headers = ["交易日", "银行记账日", "卡号后四位", "交易描述", "存入", "支出"]
@@ -27,18 +27,14 @@ def boc_credit(out_dir: Path) -> None:
     def section(y: float, card: str, rows: list[list[str]]) -> float:
         pdf.put(30, y, f"(卡号：000000000000{card})")
         y += 25
-        # Header labels sit in their own blocks; "Expenditure" must be alone.
         for x, label in zip(xs, headers, strict=True):
             pdf.put(x, y, label)
         pdf.put(520, y + 25, "Expenditure", 7)
         y += 60
-        # Column-major writes keep each column in its own text block, which is
-        # how the bank's PDF lays out the table and what the parser's x-based
-        # column detection relies on.
-        for ci, x in enumerate(xs):
-            for ri, row in enumerate(rows):
-                if row[ci]:
-                    pdf.put(x, y + ri * 25, row[ci])
+        for ri, row in enumerate(rows):
+            for x, cell in zip(xs, row, strict=True):
+                if cell:
+                    pdf.put(x, y + ri * 25, cell)
         return y + len(rows) * 25 + 20
 
     y = section(
