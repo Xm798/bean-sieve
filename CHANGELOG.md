@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### 修复
 
+- 输出：交易的收款方、摘要和元数据含双引号或反斜杠时，生成的账本能被 Beancount 解析且文字不变
 - 众安银行：使用 PyMuPDF 2.x 时，交易的币种、正负号与余额读取正确
 - 众安银行：钱罐段印有交易时报错，不再混入前一个币种段
 - 中信银行（国际）信用卡：ODD DOLLARS 尾数调整行不再作为交易输出

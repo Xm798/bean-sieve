@@ -17,6 +17,7 @@ from beancount.core.data import Directive, TxnPosting
 
 from ....config.schema import ProviderConfig
 from ....core.coverage import Coverage
+from ....core.output import quote_string
 from ....core.types import ReconcileContext, ReconcileResult, Transaction
 from ... import register_provider
 from ..._pdf import pdf_lines
@@ -715,9 +716,10 @@ def _ledger_balance(directives: list[Directive], account: str, end: date) -> Dec
 
 
 def _format_rebate(txn: Transaction) -> str:
+    payee = f" {quote_string(txn.payee)}" if txn.payee else ""
     return "\n".join(
         [
-            f'{txn.date} * "{txn.payee}" "{txn.description}"',
+            f"{txn.date} *{payee} {quote_string(txn.description)}",
             f"  {txn.account}  {-txn.amount:.2f} {txn.currency}",
             f"  {txn.contra_account}",
         ]

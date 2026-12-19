@@ -32,6 +32,28 @@ if TYPE_CHECKING:
     from ..config import Config
 
 
+def quote_string(text: str) -> str:
+    """Render text as a Beancount string literal.
+
+    The lexer unescapes `\\\\` and `\\"` and turns sequences such as `\\b` or
+    `\\n` into control characters, so a backslash must be doubled as well as a
+    quote escaped for the text to read back unchanged.
+    """
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+_BARE_METADATA_TYPES = (bool, int, float, Decimal)
+
+
+def _metadata_line(key: str, value: object) -> str:
+    """Render a ``key: value`` line; values other than numbers and booleans are strings."""
+    if isinstance(value, bool):
+        return f"{key}: {str(value).upper()}"
+    if isinstance(value, int | float | Decimal):
+        return f"{key}: {value}"
+    return f"{key}: {quote_string(str(value))}"
+
+
 def _sort_key(t: Transaction) -> tuple:
     return (t.date, t.time or dt.time.min)
 
@@ -89,14 +111,13 @@ class BeancountWriter:
         lines = []
 
         flag = txn.flag if txn.match_source == MatchSource.RULE else self.default_flag
-        narration = txn.description.replace('"', '\\"')
 
         # A single quoted string is the narration; the payee slot is omitted
         # rather than written as "" (Beancount convention).
         header = f"{txn.date} {flag}"
         if txn.payee:
-            header += f' "{txn.payee}"'
-        header += f' "{narration}"'
+            header += f" {quote_string(txn.payee)}"
+        header += f" {quote_string(txn.description)}"
         if txn.tags:
             header += " " + " ".join(f"#{tag}" for tag in txn.tags)
         if txn.links:
@@ -134,28 +155,28 @@ class BeancountWriter:
             return stripped == "" or stripped == "/" or stripped == "-"
 
         if should_include("time") and txn.time:
-            meta.append(f'time: "{txn.time.strftime("%H:%M:%S")}"')
+            meta.append(_metadata_line("time", txn.time.strftime("%H:%M:%S")))
 
         if should_include("order_id") and txn.order_id:
-            meta.append(f'order_id: "{txn.order_id}"')
+            meta.append(_metadata_line("order_id", txn.order_id))
 
         if (
             should_include("card_last4")
             and txn.card_last4
             and not (txn.account and self.check_scope(txn.account))
         ):
-            meta.append(f'card_last4: "{txn.card_last4}"')
+            meta.append(_metadata_line("card_last4", txn.card_last4))
 
         if should_include(REFERENCE):
             ref = txn.metadata.get(REFERENCE)
             if ref and not is_empty_value(ref):
-                meta.append(f'reference: "{ref}"')
+                meta.append(_metadata_line("reference", ref))
 
         if should_include("source") and txn.provider:
-            meta.append(f'source: "{txn.provider}"')
+            meta.append(_metadata_line("source", txn.provider))
 
         if should_include(MATCHED_RULE) and txn.metadata.get(MATCHED_RULE):
-            meta.append(f'{MATCHED_RULE}: "{txn.metadata[MATCHED_RULE]}"')
+            meta.append(_metadata_line(MATCHED_RULE, txn.metadata[MATCHED_RULE]))
 
         # MATCHED_RULE and REFERENCE have their slots above; ORIGINAL_PAYEE is
         # kept in memory only, to audit a rule's payee override.
@@ -170,11 +191,9 @@ class BeancountWriter:
             if isinstance(value, str):
                 if is_empty_value(value):
                     continue
-                meta.append(f'{key}: "{value}"')
-            elif isinstance(value, bool):
-                meta.append(f"{key}: {str(value).upper()}")
-            elif isinstance(value, int | float | Decimal):
-                meta.append(f"{key}: {value}")
+            elif not isinstance(value, _BARE_METADATA_TYPES):
+                continue
+            meta.append(_metadata_line(key, value))
 
         return meta
 
@@ -214,7 +233,7 @@ class BeancountWriter:
                 continue
             value = getattr(txn, key, None) or txn.metadata.get(key)
             if value:
-                postings.append(f'    {key}: "{value}"')
+                postings.append(f"    {_metadata_line(key, value)}")
 
         rebate_str = txn.metadata.get("rebate")
         rebate = Decimal(rebate_str) if rebate_str else Decimal("0")

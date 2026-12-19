@@ -1,6 +1,9 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+from beancount.parser import parser
+
 from bean_sieve.core.output import BeancountWriter
 from bean_sieve.core.types import Transaction
 
@@ -543,3 +546,35 @@ def test_rebate_fallback_follows_defaults_rebate_account(tmp_path):
 
     assert "    Income:Cashback  -1.00 CNY" in out.read_text(encoding="utf-8")
     assert "Income:Cashback" in config.rebate_account_prefixes()
+
+
+_TRICKY_TEXTS = ['x-"a"', "x\\b", 'x\\"y', "x\\", 'x"\\', "x\\n", "x\\\\"]
+
+
+@pytest.mark.parametrize("text", _TRICKY_TEXTS)
+def test_quoted_strings_round_trip_through_beancount(text):
+    txn = Transaction(
+        date=date(2030, 1, 2),
+        amount=Decimal("10.00"),
+        currency="CNY",
+        description=text,
+        payee=text,
+        order_id=text,
+        account="Assets:Bank:Test",
+        contra_account="Expenses:Test",
+        provider=text,
+        metadata={"reference": text, "method": text, "_posting_metadata": ["method"]},
+    )
+    body = BeancountWriter(
+        output_metadata=["source", "order_id", "reference", "method"]
+    ).format_transaction(txn)
+    entries, errors, _ = parser.parse_string(
+        "2000-01-01 open Assets:Bank:Test\n2000-01-01 open Expenses:Test\n\n" + body
+    )
+    assert errors == []
+    entry = entries[-1]
+    assert entry.payee == text
+    assert entry.narration == text
+    for key in ("order_id", "source", "reference", "method"):
+        assert entry.meta[key] == text
+    assert entry.postings[0].meta["method"] == text
