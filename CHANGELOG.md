@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### 修复
 
+- 规则建议、账户映射模板：收款方或支付方式含引号、反斜杠等字符时，生成的 YAML 仍可读回
 - 输出：注释中的收款方、摘要、文件名含换行符时仍写在同一行
 - 输出：交易的收款方、摘要和元数据含双引号或反斜杠时，生成的账本能被 Beancount 解析且文字不变
 - 众安银行：使用 PyMuPDF 2.x 时，交易的币种、正负号与余额读取正确

@@ -11,6 +11,8 @@ from beancount import loader
 from beancount.core.data import Transaction as BeanTransaction
 
 from ..config.schema import Config
+from ..yaml_text import yaml_scalar
+from .output import comment_text
 
 
 @dataclass
@@ -135,12 +137,15 @@ def format_rules_yaml(suggestions: list[SuggestedRule]) -> str:
     for suggestion in suggestions:
         escaped = re.escape(suggestion.payee)
         lines.append(
-            f"  # {suggestion.payee} ({suggestion.count} transactions, "
+            f"  # {comment_text(suggestion.payee)} "
+            f"({suggestion.count} transactions, "
             f"{suggestion.ratio:.0%})"
         )
-        lines.append(f'  - description: ".*{escaped}.*"')
-        lines.append(f'    target_payee: "{suggestion.payee}"')
-        lines.append(f"    contra_account: {suggestion.contra_account}")
+        lines.append(f"  - description: {yaml_scalar(f'.*{escaped}.*')}")
+        lines.append(f"    target_payee: {yaml_scalar(suggestion.payee)}")
+        lines.append(
+            f"    contra_account: {yaml_scalar(suggestion.contra_account, quoted=False)}"
+        )
         lines.append("")
 
     return "\n".join(lines)

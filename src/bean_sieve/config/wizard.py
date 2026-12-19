@@ -9,6 +9,8 @@ from pathlib import Path
 from beancount import loader
 from beancount.core.data import Close, Open
 
+from ..yaml_text import yaml_scalar
+
 # Bank name -> keywords that identify it in a payment method or account name.
 BANK_KEYWORDS = {
     "建设银行": ["CCB", "建设", "龙卡"],
@@ -184,7 +186,7 @@ def generate_yaml_config(mappings: list[tuple[str, str]]) -> str:
     lines = ["account_mappings:"]
 
     for pattern, account in mappings:
-        lines.append(f'  - pattern: "{pattern}"')
-        lines.append(f"    account: {account}")
+        lines.append(f"  - pattern: {yaml_scalar(pattern)}")
+        lines.append(f"    account: {yaml_scalar(account, quoted=False)}")
 
     return "\n".join(lines)

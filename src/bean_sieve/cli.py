@@ -35,6 +35,7 @@ from .config.wizard import (
 from .core.types import DropReason, diagnostics_by_kind
 from .providers import list_providers
 from .providers._pdf import PdfPasswordError, pdf_locked, pdf_passwords
+from .yaml_text import yaml_scalar
 
 console = Console()
 
@@ -951,7 +952,7 @@ def _output_template(methods, output_path):
     lines = ["# 发现以下支付方式，请补充对应账户：", "account_mappings:"]
 
     for method in methods:
-        lines.append(f'  - pattern: "{method.raw}"')
+        lines.append(f"  - pattern: {yaml_scalar(method.raw)}")
         lines.append(f'    account: ""  # 出现 {method.count} 次')
 
     content = "\n".join(lines)
