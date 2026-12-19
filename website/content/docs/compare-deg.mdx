@@ -1,0 +1,64 @@
+---
+title: 与 double-entry-generator 对比
+description: DEG 只把账单转换成分录；bean-sieve 转换后还与已有账本核对，只输出账本缺少的分录
+icon: GitCompare
+---
+
+**[double-entry-generator](https://github.com/deb-sig/double-entry-generator)（下称 DEG）只做转换，没有对账。** 它把账单转换成分录，没有读取已有账本的步骤。导入一份已经记过一部分的账单时，重复的分录要手动删掉。
+
+**bean-sieve 转换后还与已有账本核对。** 只写出账本缺少的分录，并列出账本中有、账单中没有的分录（Extra）。
+
+**支付平台和银行账单的重复只记一次。** 用银行卡付款的支付宝、微信交易同时出现在两份账单上。两份一起导入时，只保留银行账单那一行；先后导入时，后导入的那一行与账本中已有的分录匹配，不再写出。
+
+## 逐项对照
+
+| | DEG | bean-sieve |
+| :--- | :--- | :--- |
+| 读取已有账本、对账 | **不读取，没有对账步骤** | **已记录的交易匹配后跳过**，账本中有、账单中没有的分录列为 Extra，见[对账结果](./reconcile.mdx#extra-与对账范围) |
+| 支付平台与银行账单的重复 | **不处理**，文档建议用 `ignore: true` 规则跳过 | 一起导入时**只保留银行一侧**；先后导入时后一份与已记的分录匹配 |
+| 账单文件格式 | CSV、XLS、XLSX（IBKR 读 XML）；PDF 和邮件账单要先用 [bill-file-converter](https://github.com/deb-sig/bill-file-converter) 转成 CSV | 直接读邮件、PDF（含[加密 PDF](./configuration.mdx#加密-pdf-的密码-pdf_password)）和 CSV、XLS、XLSX；14 个数据源能读同一账户的多种来源，如工商银行信用卡的邮件、PDF 和网银下载 |
+| 运行方式 | 一次转换一份账单，用 `-p` 指定数据源 | 一次可传入多份账单，自动识别数据源 |
+| 输出 | 账单中每笔交易的分录 | 只含账本缺少的分录 |
+| 重叠账单 | 不处理 | 同一账户日期重叠的多份账单，每段日期只采纳一份，见[重叠账单](./reconcile.mdx#重叠账单) |
+| 余额断言 | 不生成 | 可为借记卡生成 `balance` 指令，见[余额断言](./balance.mdx) |
+| 规则 | 每个数据源有自己的 `rules` 列表，按关键字匹配，后写的覆盖前面的。见 [DEG 规则配置](https://deb-sig.github.io/double-entry-generator/configuration/rules/) | 一份全局 `rules` 列表，按正则匹配，可限定数据源或卡，靠前的优先；数据源自带预设规则，`suggest-rules` 可从账本生成规则。见[配置总览](./configuration.mdx) |
+| 账本格式 | Beancount、Ledger | 只支持 Beancount |
+| 数据源数量 | 23 个，另有通用模板数据源 | 50 个 |
+| 安装与运行 | 单个可执行文件，不需要运行环境；可构建在浏览器中运行的版本 | 需要 Python 3.11 及以上；`bean-sieve serve` 提供本机网页界面 |
+
+数据源按类别统计如下。
+
+| 类别 | DEG | bean-sieve |
+| :--- | :--- | :--- |
+| 支付与消费平台 | 4 个：支付宝、微信、京东、美团 | 5 个：支付宝、微信、京东、美团、App Store |
+| 内地银行 | 11 个，涉及 10 家银行 | 28 个，涉及 18 家银行：信用卡 14 个，借记卡 14 个 |
+| 香港的银行 | 1 个：汇丰 | 11 个，涉及 8 家银行 |
+| 海外账户 | 2 个：加拿大的 BMO、TD | 6 个：Wise、N26、Revolut、Lemfi、SoFi、Capital One |
+| 券商 | 3 个：海通证券、华西证券、IBKR | 无 |
+| 加密货币 | 2 个：火币、OKLink | 无 |
+
+完整列表见 [DEG 的数据源列表](https://deb-sig.github.io/double-entry-generator/providers/)和 bean-sieve 的[数据源总览](./providers/index.mdx)。
+
+## 什么时候选 bean-sieve
+
+- 账本里已有一部分交易（手动记的，或从别的账单导入的），导入时要跳过这些交易。
+- 支付平台账单和付款银行卡的账单都要导入，一起导入或先后导入，同一笔付款都只记一次。
+- 想知道账本里有哪些分录在账单中找不到。
+- 同一账户有多份日期重叠的账单，例如邮件账单和网银导出的明细。
+- 账单是 PDF 或邮件，想直接读取原文件，不先转换格式。
+- 想用 `balance` 指令核对借记卡余额。
+- 想知道解析时丢掉了哪些行，见[丢弃行](./reconcile.mdx#丢弃行)。
+
+## 什么时候选 DEG
+
+- 用 Ledger 记账。
+- 需要导入券商或加密货币交易所的记录，或要用的账单只有 DEG 支持（例如 BMO、TD）。
+- 运行环境没有 Python，或想在浏览器里转换账单。
+
+## 只想转换
+
+`reconcile` 必须给出账本。只想转换、不核对时，传入一个空的账本文件：没有交易能匹配上，输出的就是整份账单的分录。
+
+---
+
+<p className="text-sm text-fd-muted-foreground">本页按 DEG [v2.16.0](https://github.com/deb-sig/double-entry-generator/releases/tag/v2.16.0) 和 bean-sieve v0.10.0 编写，之后的版本可能有变化。</p>
