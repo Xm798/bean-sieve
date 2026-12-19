@@ -17,7 +17,7 @@ from beancount.core.data import Directive, TxnPosting
 
 from ....config.schema import ProviderConfig
 from ....core.coverage import Coverage
-from ....core.output import quote_string
+from ....core.output import comment_text, quote_string
 from ....core.types import ReconcileContext, ReconcileResult, Transaction
 from ... import register_provider
 from ..._pdf import pdf_lines
@@ -416,7 +416,7 @@ class ABCCreditProvider(BaseProvider):
             return content
 
         rebate_entries: list[Transaction] = []
-        summary_lines = ["\n; " + "=" * 60]
+        summary_lines = ["; " + "=" * 60]
         summary_lines.append(f"; {self.provider_name} 账单核对")
         summary_lines.append("; " + "=" * 60)
 
@@ -470,7 +470,7 @@ class ABCCreditProvider(BaseProvider):
             result.match_result.missing.extend(rebate_entries)
             output_parts.append("\n; --- 刷卡金抵扣 ---\n")
             output_parts.append("\n".join(map(_format_rebate, rebate_entries)))
-        output_parts.append("\n".join(summary_lines) + "\n")
+        output_parts.append("\n" + "\n".join(map(comment_text, summary_lines)) + "\n")
 
         return "".join(output_parts)
 

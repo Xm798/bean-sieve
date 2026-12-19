@@ -578,3 +578,131 @@ def test_quoted_strings_round_trip_through_beancount(text):
     for key in ("order_id", "source", "reference", "method"):
         assert entry.meta[key] == text
     assert entry.postings[0].meta["method"] == text
+
+
+_LINE_BREAKS = ["\n", "\r\n", "\r", "\u2028", "\x0b", "\x1c", "\x85"]
+
+
+def _comment_blocks_parse(output: str) -> None:
+    """Every non-blank line of ``output`` outside the entries is a comment and
+    the whole text parses."""
+    entries, errors, _ = parser.parse_string(
+        "2000-01-01 open Assets:Bank:Test\n2000-01-01 open Expenses:Test\n\n" + output
+    )
+    assert errors == []
+    assert [type(e).__name__ for e in entries[2:]] == []
+
+
+def _comment_lines_start_with_semicolon(output: str) -> None:
+    for line in output.splitlines():
+        assert line == "" or line.startswith(";"), line
+
+
+@pytest.mark.parametrize("brk", _LINE_BREAKS)
+def test_refund_pair_comment_stays_on_one_line(brk):
+    from bean_sieve.core.types import MatchResult, ReconcileResult
+
+    purchase = Transaction(
+        date=date(2030, 1, 2),
+        amount=Decimal("10.00"),
+        currency="CNY",
+        payee=f"payee{brk}a",
+        description=f"line-a{brk}line-b{brk}{brk}line-c",
+    )
+    refund = purchase.model_copy(update={"amount": Decimal("-10.00")})
+    result = ReconcileResult(
+        match_result=MatchResult(ignored_refund_pairs=[(purchase, refund)])
+    )
+
+    output = BeancountWriter().format_result(result)
+
+    words = output.splitlines()[-1].split()
+    assert words[-5:] == ["payee", "a", "line-a", "line-b", "line-c"]
+    _comment_lines_start_with_semicolon(output)
+    _comment_blocks_parse(output)
+
+
+@pytest.mark.parametrize("brk", _LINE_BREAKS)
+def test_diagnostic_comments_stay_on_one_line(brk):
+    from bean_sieve.core.types import (
+        MatchDiagnostic,
+        MatchResult,
+        MetaDiagnostic,
+        ReconcileResult,
+    )
+
+    text = f"first{brk}second"
+    result = ReconcileResult(
+        match_result=MatchResult(
+            meta_diagnostics=[
+                MetaDiagnostic(
+                    severity="warn",
+                    file="books/a.bean",
+                    line=1,
+                    account="Assets:Bank:Test",
+                    key="card_last4",
+                    expected="1111",
+                    actual=text,
+                    message=f"books/a.bean:1  warn  ledger {text}",
+                )
+            ],
+            match_diagnostics=[
+                MatchDiagnostic(
+                    kind=kind,
+                    file="books/a.bean",
+                    line=2,
+                    chosen_account="Assets:Bank:Test",
+                    alternatives=1,
+                    message=f"matched {text}",
+                )
+                for kind in ("ambiguous", "other_account")
+            ],
+        )
+    )
+
+    output = BeancountWriter(check_scope=lambda _a: True).format_result(result)
+
+    assert "ledger first second" in output
+    assert output.count("matched first second") == 2
+    _comment_lines_start_with_semicolon(output)
+    _comment_blocks_parse(output)
+
+
+@pytest.mark.parametrize("brk", _LINE_BREAKS)
+def test_source_info_stays_on_one_line(brk):
+    header = BeancountWriter().format_transactions([], source_info=f"a{brk}b.csv")
+
+    assert "; Source: a b.csv\n" in header
+    _comment_lines_start_with_semicolon(header)
+    _comment_blocks_parse(header)
+
+
+@pytest.mark.parametrize("brk", _LINE_BREAKS)
+def test_extra_entry_source_header_stays_on_one_line(brk):
+    from types import SimpleNamespace
+
+    entries, errors, _ = parser.parse_string(
+        "2000-01-01 open Assets:Bank:Test\n"
+        "2000-01-01 open Expenses:Test\n\n"
+        '2030-01-02 * "x"\n  Assets:Bank:Test  -1.00 CNY\n  Expenses:Test\n'
+    )
+    assert errors == []
+    txn = entries[-1]._replace(meta={"filename": f"led{brk}ger.bean", "lineno": 99})
+    entry = SimpleNamespace(txn=txn)
+
+    first = BeancountWriter()._format_extra_entry(entry).splitlines()[0]
+
+    assert first == "; Source: led ger.bean:99"
+    text = BeancountWriter()._format_extra_entry(entry)
+    entries, errors, _ = parser.parse_string(
+        "2000-01-01 open Assets:Bank:Test\n2000-01-01 open Expenses:Test\n\n" + text
+    )
+    assert errors == []
+    assert [type(e).__name__ for e in entries[2:]] == ["Transaction"]
+
+
+def test_comment_text_leaves_single_line_text_unchanged():
+    from bean_sieve.core.output import comment_text
+
+    assert comment_text("plain text  with  spaces") == "plain text  with  spaces"
+    assert comment_text("") == ""
