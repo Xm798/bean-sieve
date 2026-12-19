@@ -320,6 +320,22 @@ def bocom_credit(out_dir: Path) -> None:
     <tr><td>账单周期 2030/03/01-2030/03/31</td></tr>
 </table>
 <table>
+    <tr><td>本期账务说明</td></tr>
+    <tr>
+        <td>本期应还款</td><td>=</td><td>上期应还款</td><td>-</td>
+        <td>还款、退货、费用返还</td><td>+</td><td>消费、取现</td><td>+</td>
+        <td>费用</td><td>+</td><td>利息</td>
+    </tr>
+    <tr>
+        <td>&yen;123.00</td><td></td><td>&yen;1,500.00</td><td></td><td>&yen;1,681.00</td>
+        <td></td><td>&yen;304.00</td><td></td><td>&yen;0.00</td><td></td><td>&yen;0.00</td>
+    </tr>
+    <tr>
+        <td>$0.00</td><td></td><td>$0.00</td><td></td><td>$0.00</td>
+        <td></td><td>$0.00</td><td></td><td>$0.00</td><td></td><td>$0.00</td>
+    </tr>
+</table>
+<table>
     <tr><td>还款、退货、费用返还明细</td></tr>
     <tr>
         <td>
@@ -671,6 +687,10 @@ def cmb_credit(out_dir: Path) -> None:
         ("0316", "0317", "app-store-g", "9.70", "8765", "9.70", "US"),
         ("0320", "0321", "overseas-shop-f", "17.60", "8765", "2,610.00", "JP"),
     ]
+    # New Balance, Balance B/F, Payment, New Charges, Adjustment, Interest:
+    # the refund and the cashback are adjustments.
+    rmb_summary = ("128.10", "1,502.10", "1,502.10", "305.00", "176.90", "0.00")
+    usd_summary = ("27.30", "0.00", "0.00", "27.30", "0.00", "0.00")
     labels = [
         "",
         "交易日",
@@ -682,7 +702,19 @@ def cmb_credit(out_dir: Path) -> None:
         "交易地",
     ]
 
-    def section(amount_label: str, symbol: str, section_rows) -> str:
+    # The account summary above each section names its values by element id:
+    # New Balance, Balance B/F, Payment, New Charges, Adjustment, Interest.
+    summary_ids = ["D2{}LcurrBal"] + [
+        f"D1{{}}L{name}"
+        for name in ("begBal", "paymentAmt", "debits", "creditAmt", "interest")
+    ]
+
+    def section(amount_label: str, symbol: str, section_rows, summary) -> str:
+        account = "rmb" if symbol == "¥" else "usd"
+        values = "".join(
+            f'<div id="{id_.format(account)}"><font>{symbol} {value}</font></div>'
+            for id_, value in zip(summary_ids, summary, strict=True)
+        )
         header = "".join(
             f"<td>{amount_label if label == '人民币金额' else label}</td>"
             for label in labels
@@ -694,7 +726,10 @@ def cmb_credit(out_dir: Path) -> None:
         </tr></table></td></tr>"""
             for t, p, d, a, c, o, n in section_rows
         )
-        return f"""<span id="loopBand2">
+        return f"""<span id="fixBand7"><img src="formula.jpg">
+<span id="fixBand13">{values}</span>
+</span>
+<span id="loopBand2">
 <span id="loopHeader2"><span id="fixBand14">
     <table><tr>{header}</tr></table>
 </span></span>
@@ -710,8 +745,8 @@ def cmb_credit(out_dir: Path) -> None:
 <head><meta charset="UTF-8"><title>招商银行信用卡电子账单</title></head>
 <body>
 <div>您2030年03月信用卡账单已出</div>
-{section("人民币金额", "¥", rows)}
-{section("美元金额", "$", usd_rows)}
+{section("人民币金额", "¥", rows, rmb_summary)}
+{section("美元金额", "$", usd_rows, usd_summary)}
 </body>
 </html>"""
     write_eml(
@@ -722,8 +757,8 @@ def cmb_credit(out_dir: Path) -> None:
     )
 
     # Older mails draw the column header as an image, put each row in a table
-    # of its own with 交易地 before 交易地金额, and print the billing cycle in
-    # place of the statement month.
+    # of its own with 交易地 before 交易地金额, print the billing cycle in
+    # place of the statement month and name no summary value.
     old_rows = [
         ("", "0105", "银联在线网络还款", "-864.20", "4321", "-864.20", ""),
         ("0107", "0108", "支付宝-store-a", "26.40", "4321", "26.40", "CN"),
@@ -745,6 +780,10 @@ def cmb_credit(out_dir: Path) -> None:
 <body>
 <div>以下是您的招商银行信用卡账单</div>
 <table><tr><td>2029/12/19-2030/01/18</td><td>¥ 160.90</td></tr></table>
+<span id="fixBand7"><img src="formula.jpg">
+<span id="fixBand13"><font>¥ 162.00</font><font>¥ 864.20</font><font>¥ 864.20</font>
+<font>¥ 162.00</font><font>¥ 0.00</font><font>¥ 0.00</font></span>
+</span>
 <span id="loopBand2">
 <span id="loopHeader2"><span id="fixBand14"><img src="header.jpg"></span></span>
 {old_body}
@@ -781,6 +820,7 @@ def cmb_credit(out_dir: Path) -> None:
             ("回馈", [pdf_row(*rows[5])]),
             ("还款", [pdf_row(*rows[6])]),
         ],
+        rmb_summary,
     )
     cmb_credit_reissue(
         out_dir / "reissue-2030-02.pdf",
@@ -821,6 +861,7 @@ def cmb_credit(out_dir: Path) -> None:
                 [("", "02/20", "刷卡达标返现", "-83.40", "8765", "-83.40")],
             ),
         ],
+        ("146.50", "1,357.00", "1,357.00", "287.20", "140.70", "0.00"),
     )
 
 
@@ -1170,6 +1211,13 @@ def icbc_credit(out_dir: Path) -> None:
 <tr><td>需 还 款 明 细</td></tr>
 <tr><td>卡号后四位</td><td>币种</td><td>应还款额</td><td>最低还款额</td><td>信用额度</td></tr>
 <tr><td>1111(牡丹贷记卡)</td><td>人民币(本位币)</td><td>262.20/RMB</td><td>26.22/RMB</td><td>10,000.00/RMB</td></tr>
+</table>
+<table>
+<tr><td>本 期 交 易 汇 总</td></tr>
+<tr><td>卡号后四位</td><td>上期余额</td><td>本期收入</td><td>本期支出</td><td>本期余额</td></tr>
+<tr><td>---人民币(本位币)---</td></tr>
+<tr><td>1111</td><td>-100.00/RMB</td><td>1,236.40/RMB</td><td>298.60/RMB</td><td>837.80/RMB</td></tr>
+<tr><td>合计</td><td>-100.00/RMB</td><td>1,236.40/RMB</td><td>298.60/RMB</td><td>837.80/RMB</td></tr>
 </table>
 <table>
 <tr><td>人民币(本位币) 交 易 明 细</td></tr>

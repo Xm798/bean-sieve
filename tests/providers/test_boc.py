@@ -163,13 +163,18 @@ class TestBOCStatementPeriodExtraction:
         assert by_card["1234"] == (start, date(2030, 3, 4))
 
 
-def _write_pdf(path: Path, pages: list[list[tuple[float, float, str]]]) -> Path:
-    """Write each page's ``(x, baseline, text)`` cells in an 8 pt Chinese font."""
+Cell = tuple[float, float, str] | tuple[float, float, str, float]
+
+
+def _write_pdf(path: Path, pages: list[list[Cell]]) -> Path:
+    """Write each page's ``(x, baseline, text[, size])`` cells in a Chinese font, 8 pt by default."""
     doc = pymupdf.open()
     for cells in pages:
         page = doc.new_page(width=595, height=842)
-        for x, y, text in cells:
-            page.insert_text((x, y), text, fontname="china-s", fontsize=8)
+        for x, y, text, *size in cells:
+            page.insert_text(
+                (x, y), text, fontname="china-s", fontsize=size[0] if size else 8
+            )
     doc.save(path)
     doc.close()
     return path
@@ -205,7 +210,7 @@ def _section(y: float, card: str) -> list[tuple[float, float, str]]:
     ]
 
 
-def _parse(tmp_path: Path, pages: list[list[tuple[float, float, str]]]):
+def _parse(tmp_path: Path, pages: list[list[Cell]]):
     path = _write_pdf(tmp_path / "中国银行信用卡电子合并账单2031年01月账单.pdf", pages)
     return BOCCreditProvider().parse(path)
 
@@ -364,3 +369,217 @@ class TestBOCDeviceCardNumber:
         assert [t.card_last4 for t in transactions] == ["1111", "1111"]
         assert "device_last4" not in transactions[0].metadata
         assert transactions[1].metadata["device_last4"] == "9999"
+
+
+def _summary_section(y: float, card: str, accounts: list[list[str]]) -> list[Cell]:
+    """A card's heading, its account summary and its RMB table header.
+
+    Each account lists its label, previous balance, purchases, payments, new
+    balance and installable amount; the table's first row goes at ``y + 120``.
+    """
+    cells: list[Cell] = [
+        (20, y, f"卡片(卡号：00000000{card})"),
+        (38, y + 15, "Account Type", 6),
+        (125, y + 15, "Previous Balance", 6),
+    ]
+    for i, account in enumerate(accounts):
+        xs = [42, 122, 238, 329, 404, 514]
+        cells += [(x, y + 25 + 10 * i, text, 5) for x, text in zip(xs, account)]
+    return [
+        *cells,
+        *_table_header(y + 50, "人民币交易明细/RMB Transaction Detailed List"),
+    ]
+
+
+def _table_header(y: float, heading: str) -> list[Cell]:
+    return [
+        (20, y, heading),
+        (52, y + 12, "交易日"),
+        (508, y + 22, "Expenditure"),
+    ]
+
+
+_FCY = "(USD)外币交易明细/FCY Transaction Detailed List"
+
+
+class TestBOCSummaryCheck:
+    def test_rows_matching_every_summary_pass(self, tmp_path):
+        """Two cards, one with a USD account in credit; signs follow 欠款/存款."""
+        transactions = _parse(
+            tmp_path,
+            [
+                [
+                    *_summary_section(
+                        100,
+                        "1111",
+                        [
+                            ["人民币/RMB", "欠款/DEBT 50.00", "40.00", "50.00", "欠款/DEBT 40.00", "900.00"],
+                            ["外币/USD", "存款/CRED 5.00", "10.00", "20.00", "存款/CRED 15.00", "90.00"],
+                        ],
+                    ),
+                    *_row(220, "payee-a", expense="30.00"),
+                    *_row(240, "payee-b", expense="10.00"),
+                    *_row(260, "repay-a", deposit="50.00"),
+                    *_table_header(300, _FCY),
+                    *_row(360, "payee-c", expense="10.00"),
+                    *_row(380, "refund-c", deposit="20.00"),
+                    *_summary_section(
+                        420,
+                        "2222",
+                        [["人民币/RMB", "0.00", "20.00", "0.00", "欠款/DEBT 20.00", "900.00"]],
+                    ),
+                    *_row(540, "payee-d", expense="20.00", card="2222"),
+                ]
+            ],
+        )  # fmt: skip
+
+        assert [(t.card_last4, t.currency, t.amount) for t in transactions] == [
+            ("1111", "CNY", Decimal("30.00")),
+            ("1111", "CNY", Decimal("10.00")),
+            ("1111", "CNY", Decimal("-50.00")),
+            ("1111", "USD", Decimal("10.00")),
+            ("1111", "USD", Decimal("-20.00")),
+            ("2222", "CNY", Decimal("20.00")),
+        ]
+
+    def test_a_balance_paid_into_credit_passes(self, tmp_path):
+        transactions = _parse(
+            tmp_path,
+            [
+                [
+                    *_summary_section(
+                        100,
+                        "1111",
+                        [["人民币/RMB", "欠款/DEBT 10.00", "0.00", "30.00", "存款/CRED 20.00", "900.00"]],
+                    ),
+                    *_row(220, "repay-a", deposit="30.00"),
+                ]
+            ],
+        )  # fmt: skip
+
+        assert [t.amount for t in transactions] == [Decimal("-30.00")]
+
+    @staticmethod
+    def _one_card(account: list[str], *rows: list[Cell]) -> list[list[Cell]]:
+        cells = _summary_section(100, "1111", [["人民币/RMB", *account]])
+        for row in rows:
+            cells += row
+        return [cells]
+
+    def test_a_dropped_expense_row_raises(self, tmp_path):
+        pages = self._one_card(
+            ["0.00", "50.00", "0.00", "欠款/DEBT 50.00", "900.00"],
+            _row(220, "payee-a", expense="30.00"),
+        )
+
+        with pytest.raises(ValueError, match="card 1111 CNY: expense rows") as err:
+            _parse(tmp_path, pages)
+        assert "30.00" not in str(err.value)
+        assert "payee-a" not in str(err.value)
+
+    def test_a_dropped_credit_row_raises(self, tmp_path):
+        pages = self._one_card(
+            ["欠款/DEBT 50.00", "0.00", "50.00", "0.00", "900.00"],
+            _row(220, "repay-a", deposit="20.00"),
+        )
+
+        with pytest.raises(ValueError, match="card 1111 CNY: credit rows"):
+            _parse(tmp_path, pages)
+
+    def test_a_summary_that_does_not_add_up_raises(self, tmp_path):
+        """Read with the wrong sign, a credit balance breaks the equation."""
+        pages = self._one_card(
+            ["存款/CRED 10.00", "30.00", "0.00", "欠款/DEBT 40.00", "900.00"],
+            _row(220, "payee-a", expense="30.00"),
+        )
+
+        with pytest.raises(ValueError, match="card 1111 CNY: previous balance"):
+            _parse(tmp_path, pages)
+
+    def test_an_unreadable_summary_raises(self, tmp_path):
+        pages = self._one_card(["0.00", "30.00", "0.00"])
+
+        with pytest.raises(ValueError, match="card 1111 CNY: unreadable"):
+            _parse(tmp_path, pages)
+
+    def test_a_summary_without_the_installable_amount_passes(self, tmp_path):
+        pages = self._one_card(
+            ["0.00", "30.00", "0.00", "欠款/DEBT 30.00"],
+            _row(220, "payee-a", expense="30.00"),
+        )
+
+        assert [t.amount for t in _parse(tmp_path, pages)] == [Decimal("30.00")]
+
+    def test_a_line_after_the_summary_rows_is_not_an_account(self, tmp_path):
+        """An account row prints its label in the first column, then amounts."""
+        pages = self._one_card(
+            ["0.00", "30.00", "0.00", "欠款/DEBT 30.00", "900.00"],
+            [(20, 140, "note-a"), (20, 146, "note-b/EUR")],
+            _row(220, "payee-a", expense="30.00"),
+        )
+
+        assert [t.amount for t in _parse(tmp_path, pages)] == [Decimal("30.00")]
+
+    def test_a_summary_split_by_a_page_break_is_read_whole(self, tmp_path):
+        """The page footer between two account rows is not an account."""
+        xs = [42, 122, 238, 329, 404, 514]
+        rmb = ["人民币/RMB", "0.00", "30.00", "0.00", "欠款/DEBT 30.00", "900.00"]
+        usd = ["外币/USD", "0.00", "10.00", "0.00", "欠款/DEBT 10.00", "90.00"]
+        first: list[Cell] = [
+            (20, 100, "卡片(卡号：000000001111)"),
+            (38, 115, "Account Type", 6),
+            (125, 115, "Previous Balance", 6),
+            *[(x, 125, text, 5) for x, text in zip(xs, rmb)],
+            (20, 700, "page-footer 1/2"),
+        ]
+        second: list[Cell] = [
+            *[(x, 100, text, 5) for x, text in zip(xs, usd)],
+            *_table_header(150, "人民币交易明细/RMB Transaction Detailed List"),
+            *_row(220, "payee-a", expense="30.00"),
+            *_table_header(260, _FCY),
+            *_row(320, "payee-b", expense="10.00"),
+        ]
+
+        transactions = _parse(tmp_path, [first, second])
+
+        assert [(t.currency, t.amount) for t in transactions] == [
+            ("CNY", Decimal("30.00")),
+            ("USD", Decimal("10.00")),
+        ]
+
+    def test_rows_under_an_rmb_heading_are_cny(self, tmp_path):
+        """A detail heading may name the RMB account by its code."""
+        pages = self._one_card(
+            ["0.00", "30.00", "0.00", "欠款/DEBT 30.00", "900.00"],
+            _table_header(300, "(RMB)人民币交易明细/RMB Transaction Detailed List"),
+            _row(360, "payee-a", expense="30.00"),
+        )
+
+        transactions = _parse(tmp_path, pages)
+
+        assert [(t.currency, t.amount) for t in transactions] == [
+            ("CNY", Decimal("30.00"))
+        ]
+
+    def test_rows_of_an_account_without_a_summary_raise(self, tmp_path):
+        pages = self._one_card(
+            ["0.00", "0.00", "0.00", "0.00", "900.00"],
+            _table_header(300, _FCY),
+            _row(360, "payee-c", expense="10.00"),
+        )
+
+        with pytest.raises(ValueError, match="card 1111 USD: rows without"):
+            _parse(tmp_path, pages)
+
+    def test_a_statement_without_a_summary_warns_and_is_not_checked(
+        self, tmp_path, caplog
+    ):
+        with caplog.at_level("WARNING"):
+            transactions = _parse(
+                tmp_path,
+                [[*_section(100, "1111"), *_row(200, "payee-a", expense="30.00")]],
+            )
+
+        assert [t.amount for t in transactions] == [Decimal("30.00")]
+        assert "boc_credit found no account summary" in caplog.text
+        assert "30.00" not in caplog.text

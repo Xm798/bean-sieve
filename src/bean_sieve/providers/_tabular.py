@@ -258,6 +258,15 @@ def currency_code(name: str | None) -> str | None:
     return CURRENCY_CODES.get(name or "")
 
 
+# Currency signs printed before an amount.
+CURRENCY_SYMBOLS: dict[str, str] = {"¥": "CNY", "￥": "CNY", "$": "USD", "＄": "USD"}
+
+
+def iso_currency(code: str) -> str:
+    """The ISO code of a three-letter code, reading the bank-printed "RMB" as CNY."""
+    return "CNY" if code == "RMB" else code
+
+
 def join_description(*parts: str) -> str:
     """Join the non-empty description fragments; "Unknown" when none is present."""
     present = [p for p in parts if p]

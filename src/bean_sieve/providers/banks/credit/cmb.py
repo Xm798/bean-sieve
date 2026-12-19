@@ -7,6 +7,8 @@ import email
 import logging
 import math
 import re
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -18,6 +20,7 @@ from ....core.metadata_keys import ORIGINAL_AMOUNT, SECTION
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import open_pdf
+from ..._tabular import CURRENCY_SYMBOLS, grouped_decimal
 from ...base import BaseProvider
 
 logger = logging.getLogger(__name__)
@@ -57,12 +60,32 @@ _MAIL_MONTH_RE = re.compile(r"(\d{4})年(\d{1,2})月信用卡账单")
 # Older mails print the billing cycle instead of the statement month.
 _MAIL_CYCLE_RE = re.compile(r"\d{4}/\d{2}/\d{2}\s*-\s*(\d{4})/(\d{2})/(\d{2})")
 _YEAR_MONTH_RE = re.compile(r"(\d{4})年(\d{1,2})月")
-_CURRENCY_SIGNS = "¥￥$＄"
+_CURRENCY_SIGNS = "".join(CURRENCY_SYMBOLS)
 _AMOUNT_CELL_RE = re.compile(f"^[{_CURRENCY_SIGNS}]")
 # Amounts are right-aligned, so a long one starts left of its header label.
 _PDF_COLUMN_SLACK = 12.0
 _PDF_ROW_TOLERANCE = 3.0
 _PDF_SECTION_GAP = 25.0
+
+# Each account prints New Balance = Balance B/F − Payment + New Charges −
+# Adjustment + Interest; the PDF labels the terms in this order, and older
+# reissues name the New Balance 本期还款总额.
+_PDF_SUMMARY_LABELS = (
+    "上期账单金额",
+    "上期还款金额",
+    "本期账单金额",
+    "本期调整金额",
+    "循环利息",
+)
+_PDF_NEW_BALANCE_LABELS = frozenset({"本期应还金额", "本期还款总额"})
+_SUMMARY_TERMS = len(_PDF_SUMMARY_LABELS) + 1
+_SUMMARY_AMOUNT_RE = re.compile(rf"^([{_CURRENCY_SIGNS}])\s*(-?)\s*([\d,]+\.\d{{2}})$")
+# A mail prints the summary terms in a fixBand13 band, which the current
+# template also names by element id (D1rmbLbegBal, D1usdLpaymentAmt, …).
+_MAIL_SUMMARY_BAND = "fixBand13"
+_MAIL_SUMMARY_ID_RE = re.compile(
+    r"^D\d(?:rmb|usd)L(?:begBal|paymentAmt|debits|creditAmt|interest)$"
+)
 
 
 @dataclass
@@ -92,6 +115,18 @@ _ROW_TEXT_FIELDS = (
 )
 
 
+@dataclass(frozen=True)
+class _Summary:
+    """An account summary, its terms in the order the statement prints them."""
+
+    new_balance: Decimal
+    previous: Decimal
+    payment: Decimal
+    new_charges: Decimal
+    adjustment: Decimal
+    interest: Decimal
+
+
 @dataclass
 class _Statement:
     month_span: tuple[date, date]
@@ -102,12 +137,18 @@ class _Statement:
     # whether each one is itemized.
     accounts: dict[str, bool]
     rows: list[_Row] = field(default_factory=list)
+    # The account summaries by currency; empty for a template printing none.
+    summaries: dict[str, _Summary] = field(default_factory=dict)
+    # False for a summary-only mail, which prints neither a transaction table
+    # nor an account summary.
+    has_table: bool = True
 
 
 @dataclass
 class _PdfLine:
     page: int
     x: float
+    x1: float
     y: float
     text: str
 
@@ -126,6 +167,37 @@ def _resolve_date(mmdd: str, latest: date) -> date:
     return BaseProvider.resolve_month_day(int(mmdd[:2]), int(mmdd[2:]), latest)
 
 
+def _summary_amount(text: str) -> tuple[str, Decimal] | None:
+    """Return the currency and value of a summary amount such as ``¥ -1,234.50``."""
+    match = _SUMMARY_AMOUNT_RE.match(text.strip())
+    if match is None:
+        return None
+    sign, minus, digits = match.groups()
+    return CURRENCY_SYMBOLS[sign], grouped_decimal(minus + digits)
+
+
+def _summary(file_path: Path, texts: list[str]) -> tuple[str, _Summary]:
+    amounts = [_summary_amount(text) for text in texts]
+    readable = [amount for amount in amounts if amount is not None]
+    currencies = {currency for currency, _ in readable}
+    if len(readable) != _SUMMARY_TERMS or len(currencies) != 1:
+        raise ValueError(f"{file_path.name}: unreadable CMB account summary")
+    return currencies.pop(), _Summary(*(value for _, value in readable))
+
+
+def _by_currency(
+    summaries: Iterable[tuple[str, _Summary]], file_path: Path
+) -> dict[str, _Summary]:
+    by_currency: dict[str, _Summary] = {}
+    for currency, summary in summaries:
+        if currency in by_currency:
+            raise ValueError(
+                f"{file_path.name}: more than one {currency} account summary"
+            )
+        by_currency[currency] = summary
+    return by_currency
+
+
 @register_provider
 class CMBCreditProvider(BaseProvider):
     """
@@ -139,6 +211,13 @@ class CMBCreditProvider(BaseProvider):
     Row columns: 交易日 (empty for repayments), 记账日, 交易摘要, 人民币金额
     (美元金额 in the USD account section), 卡号末四位, 交易地金额 and 交易地
     (the PDF appends it to 交易地金额 in parentheses).
+
+    Every template but the summary-only mail (no transaction table) prints an
+    account summary for each account (New Balance = Balance B/F − Payment +
+    New Charges − Adjustment + Interest). parse() checks the formula and that
+    the account's rows add up to it: the charges to New Charges + Interest and
+    the credits to Payment + Adjustment. Any other statement without a summary
+    logs a warning and is not checked.
 
     CMB uses unified account management (按户管理), all cards share one statement.
     """
@@ -170,6 +249,7 @@ class CMBCreditProvider(BaseProvider):
             for row in statement.rows
             if (txn := self._build(row, statement.closing, file_path)) is not None
         ]
+        self._check_summaries(statement, transactions, file_path)
         self.assign_statement_periods(transactions, statement.month_span)
         return transactions
 
@@ -256,7 +336,27 @@ class CMBCreditProvider(BaseProvider):
             source="statement",
             accounts=accounts,
             rows=rows,
+            summaries=self._mail_summaries(soup, file_path),
+            has_table=recognised or sections["CNY"],
         )
+
+    @staticmethod
+    def _mail_summaries(soup, file_path: Path) -> dict[str, _Summary]:
+        """Read each account's summary band, its amounts in the formula's order."""
+
+        def bands() -> Iterable[tuple[str, _Summary]]:
+            for band in soup.find_all("span", id=_MAIL_SUMMARY_BAND):
+                texts = list(band.stripped_strings)
+                # Summary-only mails give the band id to a wrapper of the payment
+                # due bands instead; older itemized mails name no term.
+                if band.find(id=_MAIL_SUMMARY_ID_RE) is None and (
+                    len(texts) != _SUMMARY_TERMS
+                    or not all(_summary_amount(text) for text in texts)
+                ):
+                    continue
+                yield _summary(file_path, texts)
+
+        return _by_currency(bands(), file_path)
 
     @staticmethod
     def _mail_month(
@@ -363,8 +463,8 @@ class CMBCreditProvider(BaseProvider):
                     for line in block.get("lines", []):
                         content = "".join(s["text"] for s in line["spans"]).strip()
                         if content:
-                            x0, y0 = line["bbox"][:2]
-                            lines.append(_PdfLine(page_no, x0, y0, content))
+                            x0, y0, x1 = line["bbox"][:3]
+                            lines.append(_PdfLine(page_no, x0, x1, y0, content))
         lines.sort(key=lambda ln: (ln.page, ln.y, ln.x))
 
         month_match = _PDF_MONTH_RE.search(text)
@@ -392,7 +492,115 @@ class CMBCreditProvider(BaseProvider):
                 True,
             ),
             rows=self._pdf_rows(lines),
+            summaries=self._pdf_summaries(lines, file_path),
         )
+
+    @staticmethod
+    def _pdf_summaries(lines: list[_PdfLine], file_path: Path) -> dict[str, _Summary]:
+        """Read the summary below each account's table.
+
+        The values follow the label row, on the next page when the labels end
+        one; each value is centred under its label.
+        """
+
+        def same_row(
+            anchor: _PdfLine, pred: Callable[[_PdfLine], object]
+        ) -> list[_PdfLine]:
+            return sorted(
+                (
+                    other
+                    for other in lines
+                    if other.page == anchor.page
+                    and abs(other.y - anchor.y) <= _PDF_ROW_TOLERANCE
+                    and pred(other)
+                ),
+                key=lambda other: other.x,
+            )
+
+        def unreadable(anchor: _PdfLine) -> ValueError:
+            return ValueError(
+                f"{file_path.name}: unreadable CMB account summary on page "
+                f"{anchor.page + 1}"
+            )
+
+        def accounts() -> Iterable[tuple[str, _Summary]]:
+            for i, ln in enumerate(lines):
+                if ln.text != _PDF_SUMMARY_LABELS[0]:
+                    continue
+                labels = same_row(
+                    ln,
+                    lambda other: (
+                        other.text in _PDF_SUMMARY_LABELS
+                        or other.text in _PDF_NEW_BALANCE_LABELS
+                    ),
+                )
+                first = next(
+                    (other for other in lines[i + 1 :] if _summary_amount(other.text)),
+                    None,
+                )
+                if first is None:
+                    raise unreadable(ln)
+                values = same_row(first, lambda other: _summary_amount(other.text))
+                if (
+                    len(labels) != _SUMMARY_TERMS
+                    or labels[0].text not in _PDF_NEW_BALANCE_LABELS
+                    or tuple(label.text for label in labels[1:]) != _PDF_SUMMARY_LABELS
+                    or len(values) != len(labels)
+                    or not all(
+                        label.x <= (value.x + value.x1) / 2 <= label.x1
+                        for label, value in zip(labels, values, strict=True)
+                    )
+                ):
+                    raise unreadable(ln)
+                yield _summary(file_path, [value.text for value in values])
+
+        return _by_currency(accounts(), file_path)
+
+    @staticmethod
+    def _check_summaries(
+        statement: _Statement, transactions: list[Transaction], file_path: Path
+    ) -> None:
+        """Check each account summary's formula and, for an itemized account, its rows."""
+        if not statement.summaries:
+            if statement.has_table:
+                logger.warning(
+                    "%s: cmb_credit found no account summary; the rows are not checked",
+                    file_path,
+                )
+            return
+        for currency, itemized in statement.accounts.items():
+            if itemized and currency not in statement.summaries:
+                raise ValueError(f"{file_path.name}: no {currency} account summary")
+        charges: defaultdict[str, Decimal] = defaultdict(Decimal)
+        credits: defaultdict[str, Decimal] = defaultdict(Decimal)
+        for txn in transactions:
+            if txn.amount > 0:
+                charges[txn.currency] += txn.amount
+            else:
+                credits[txn.currency] -= txn.amount
+        for currency, s in statement.summaries.items():
+            if (
+                s.previous - s.payment + s.new_charges - s.adjustment + s.interest
+                != s.new_balance
+            ):
+                raise ValueError(
+                    f"{file_path.name}: the {currency} account summary does not add "
+                    "up: New Balance ≠ Balance B/F − Payment + New Charges − "
+                    "Adjustment + Interest"
+                )
+            # A summary-only account has no rows to check.
+            if not statement.accounts.get(currency):
+                continue
+            if charges[currency] != s.new_charges + s.interest:
+                raise ValueError(
+                    f"{file_path.name}: the {currency} rows do not add up to the "
+                    "account summary: charges ≠ New Charges + Interest"
+                )
+            if credits[currency] != s.payment + s.adjustment:
+                raise ValueError(
+                    f"{file_path.name}: the {currency} rows do not add up to the "
+                    "account summary: credits ≠ Payment + Adjustment"
+                )
 
     def _pdf_rows(self, lines: list[_PdfLine]) -> list[_Row]:
         """Group the page lines into rows, one per 记账日 cell.

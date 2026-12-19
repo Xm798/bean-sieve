@@ -97,6 +97,13 @@ ROWS: list[StatementRow] = [
 CYCLE_TEXT = "账单周期 2030年5月1日—2030年5月31日"
 # The balance summary prints each card's suffix followed by its balances.
 BALANCES = ["0.00/RMB"] * 4
+SUMMARY_HEADER = ["卡号后四位", "上期余额", "本期收入", "本期支出", "本期余额"]
+# Booked rows of ROWS: income 11.70 + 500.00, expense 11.70 + 1,234.50 + 17.30 + 31.20.
+SUMMARY: list[list[str]] = [
+    ["---人民币(本位币)---"],
+    ["1111", "-100.00/RMB", "511.70/RMB", "1,294.70/RMB", "-883.00/RMB"],
+    ["合计", "-100.00/RMB", "511.70/RMB", "1,294.70/RMB", "-883.00/RMB"],
+]
 
 
 def write_reissue(
@@ -104,6 +111,7 @@ def write_reissue(
     rows: list[StatementRow],
     cycle: str = CYCLE_TEXT,
     summary_cards: tuple[str, ...] = (),
+    summary: list[list[str]] | None = None,
 ) -> Path:
     doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
@@ -117,9 +125,13 @@ def write_reissue(
     for i, card in enumerate(summary_cards):
         for x, text in zip([20, 120, 200, 280, 360], [card, *BALANCES], strict=True):
             put(x, 220 + i * 6, text)
-    put(40, 240, "---主卡明细---")
+    if summary is not None:
+        for j, cells in enumerate([SUMMARY_HEADER, *summary]):
+            for x, text in zip([20, 120, 200, 280, 360], cells, strict=False):
+                put(x, 214 + j * 6, text)
+    put(40, 250, "---主卡明细---")
     xs = [20, 55, 120, 185, 240, 360, 460]
-    y = 250.0
+    y = 260.0
     for card, trans, post, kind, merchant, amount, booked in rows:
         for x, text in zip(xs[:4], [card, trans, post, kind], strict=True):
             put(x, y, text)
@@ -139,6 +151,7 @@ def write_statement_eml(
     rows: list[StatementRow],
     cycle: str = CYCLE_TEXT,
     summary_cards: tuple[str, ...] = (),
+    summary: list[list[str]] | None = None,
 ) -> Path:
     label, period = cycle.split(" ", 1)
     body = "\n".join(
@@ -146,13 +159,24 @@ def write_statement_eml(
         f"<td>{'<br>'.join(m)}</td><td>{a}</td><td>{b}</td></tr>"
         for card, t, p, k, m, a, b in rows
     )
-    summary = "".join(
+    summary_rows = "".join(
         f"<tr><td>{card}</td>{''.join(f'<td>{b}</td>' for b in BALANCES)}</tr>"
         for card in summary_cards
     )
+    totals = ""
+    if summary is not None:
+        totals = (
+            "<table>"
+            + "".join(
+                "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
+                for cells in [SUMMARY_HEADER, *summary]
+            )
+            + "</table>"
+        )
     html = (
         f"<html><body><table><tr><td>{label}</td><td>{period}</td></tr></table>"
-        f"<table><tr><td>---人民币(本位币)---</td></tr>{summary}</table>"
+        f"{totals}"
+        f"<table><tr><td>---人民币(本位币)---</td></tr>{summary_rows}</table>"
         f"<table><tr><td>---主卡明细---</td></tr>{body}</table></body></html>"
     )
     subject = Header("中国工商银行客户对账单(ICBC Peony Card Bank Statement)", "utf-8")
@@ -875,3 +899,96 @@ class TestDetailReconcile:
         assert output.endswith(
             "\n2030-07-13 balance Liabilities:CreditCard:ICBC:1111  -30.00 CNY\n"
         )
+
+
+WRITERS = {"reissue": write_reissue, "eml": write_statement_eml}
+
+
+@pytest.fixture(params=sorted(WRITERS))
+def write_statement(request):
+    def write(tmp_path: Path, rows, **kwargs) -> Path:
+        suffix = "pdf" if request.param == "reissue" else "eml"
+        return WRITERS[request.param](tmp_path / f"s.{suffix}", rows, **kwargs)
+
+    return write
+
+
+class TestSummaryCheck:
+    def test_balanced_statement_parses(self, provider, tmp_path, write_statement):
+        path = write_statement(tmp_path, ROWS, summary=SUMMARY)
+        assert len(provider.parse(path)) == 6
+
+    def test_no_summary_warns_and_is_not_checked(
+        self, provider, tmp_path, write_statement, caplog
+    ):
+        path = write_statement(tmp_path, ROWS)
+        with caplog.at_level("WARNING"):
+            assert len(provider.parse(path)) == 6
+        assert "icbc_credit found no 本期交易汇总" in caplog.text
+        assert str(path) in caplog.text
+
+    def test_history_export_does_not_warn(self, provider, tmp_path, caplog):
+        path = write_export(
+            tmp_path / "e.pdf",
+            [EXPORT_PAGE_1, EXPORT_PAGE_2],
+            footer="支出合计：58.00",
+        )
+        with caplog.at_level("WARNING"):
+            assert len(provider.parse(path)) == 5
+        assert caplog.text == ""
+
+    def test_dropped_row_raises(self, provider, tmp_path, write_statement):
+        path = write_statement(tmp_path, ROWS[:2] + ROWS[3:], summary=SUMMARY)
+        with pytest.raises(ValueError, match=r"1111 CNY.*本期收入"):
+            provider.parse(path)
+
+    def test_dropped_expense_raises(self, provider, tmp_path, write_statement):
+        path = write_statement(tmp_path, ROWS[:1] + ROWS[2:], summary=SUMMARY)
+        with pytest.raises(ValueError, match=r"1111 CNY.*本期支出"):
+            provider.parse(path)
+
+    def test_unbalanced_summary_raises(self, provider, tmp_path, write_statement):
+        broken = [SUMMARY[0], [*SUMMARY[1][:4], "-882.00/RMB"], SUMMARY[2]]
+        path = write_statement(tmp_path, ROWS, summary=broken)
+        with pytest.raises(ValueError, match=r"1111 CNY.*本期余额"):
+            provider.parse(path)
+
+    def test_unreadable_summary_raises(self, provider, tmp_path, write_statement):
+        broken = [SUMMARY[0], ["1111", "-100.00/RMB", "oops", "1.00/RMB", "0.00/RMB"]]
+        path = write_statement(tmp_path, ROWS, summary=broken)
+        with pytest.raises(ValueError, match="本期交易汇总"):
+            provider.parse(path)
+
+    def test_error_names_no_amounts(self, provider, tmp_path, write_statement):
+        path = write_statement(tmp_path, ROWS[1:], summary=SUMMARY)
+        with pytest.raises(ValueError) as error:
+            provider.parse(path)
+        assert not any(ch.isdigit() for ch in str(error.value).replace("1111", ""))
+
+    def test_cards_share_a_currency_total(self, provider, tmp_path, write_statement):
+        # A linked card's rows count toward the account's summary rows.
+        other = [("2222", *row[1:]) for row in ROWS[:2]]
+        rows = [*other, *ROWS[2:]]
+        two_cards = [
+            SUMMARY[0],
+            ["1111", "-100.00/RMB", "511.70/RMB", "0.00/RMB", "411.70/RMB"],
+            ["2222", "0.00/RMB", "0.00/RMB", "1,294.70/RMB", "-1,294.70/RMB"],
+        ]
+        path = write_statement(tmp_path, rows, summary=two_cards)
+        assert len(provider.parse(path)) == 6
+
+    def test_rows_after_page_furniture_are_read(
+        self, provider, tmp_path, write_statement
+    ):
+        """A page footer and an undashed currency label sit between the rows."""
+        other = [("2222", *row[1:]) for row in ROWS[:2]]
+        rows = [*other, *ROWS[2:]]
+        split = [
+            SUMMARY[0],
+            ["1111", "-100.00/RMB", "511.70/RMB", "0.00/RMB", "411.70/RMB"],
+            ["第 1 页 / 共 2 页"],
+            ["人民币(本位币)"],
+            ["2222", "0.00/RMB", "0.00/RMB", "1,294.70/RMB", "-1,294.70/RMB"],
+        ]
+        path = write_statement(tmp_path, rows, summary=split)
+        assert len(provider.parse(path)) == 6

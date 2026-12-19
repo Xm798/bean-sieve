@@ -47,6 +47,7 @@ def create_cmb_html_with_transactions(
     *,
     template: str = "text",
     usd_transactions: list[dict] | None = None,
+    summaries: dict[str, tuple[str, ...]] | None = None,
 ) -> str:
     """Create CMB statement HTML with transaction rows.
 
@@ -64,7 +65,29 @@ def create_cmb_html_with_transactions(
     table of its own with 交易地 before 交易地金额, and the month only shows
     as the billing cycle, which statement_month places from the 1st to the
     28th. usd_transactions adds a 美元账户 section to a "text" mail.
+
+    summaries puts an account summary (New Balance, Balance B/F, Payment, New
+    Charges, Adjustment, Interest) above the section of its currency, its
+    values named by element id in a "text" mail and unnamed in an "image" one.
     """
+    summaries = summaries or {}
+
+    def summary_band(currency: str, symbol: str) -> str:
+        if currency not in summaries:
+            return ""
+        account = "rmb" if currency == "CNY" else "usd"
+        ids = ["D2{}LcurrBal"] + [
+            f"D1{{}}L{name}"
+            for name in ("begBal", "paymentAmt", "debits", "creditAmt", "interest")
+        ]
+        values = "".join(
+            f'<div id="{id_.format(account)}"><font>{symbol} {value}</font></div>'
+            if template == "text"
+            else f"<font>{symbol} {value}</font>"
+            for id_, value in zip(ids, summaries[currency], strict=False)
+        )
+        return f"""<span id="fixBand7"><img src="formula.jpg">
+<span id="fixBand13">{values}</span></span>"""
 
     def fields(txn: dict) -> tuple:
         return (
@@ -88,6 +111,7 @@ def create_cmb_html_with_transactions(
         return f"""<html><body>
 <div>以下是您的招商银行信用卡账单</div>
 <table><tr><td>{year}/{month:02d}/01-{year}/{month:02d}/28</td></tr></table>
+{summary_band("CNY", "¥")}
 <span id="loopBand2">
 <span id="loopHeader2"><span id="fixBand14"><img src="header.jpg"></span></span>
 {rows}
@@ -102,7 +126,9 @@ def create_cmb_html_with_transactions(
             </tr></table></td></tr>"""
             for t, p, d, a, c, o, n in map(fields, txns)
         )
-        return f"""<span id="loopBand2">
+        currency = "CNY" if symbol == "¥" else "USD"
+        return f"""{summary_band(currency, symbol)}
+<span id="loopBand2">
 <span id="loopHeader2"><span id="fixBand14"><table><tr>{_cells(header)}</tr></table></span></span>
 <span id="fixBand15"><table class="bgTable">{body}</table></span>
 </span>"""
@@ -787,17 +813,32 @@ _PDF_COLUMNS = {
 }
 
 
+# x of each summary label in the reissued PDF; values are centred under them.
+_PDF_SUMMARY_LABELS = [
+    (55, "本期应还金额"),
+    (146, "上期账单金额"),
+    (239, "上期还款金额"),
+    (335, "本期账单金额"),
+    (430, "本期调整金额"),
+    (531, "循环利息"),
+]
+
+
 def write_cmb_pdf(
     path: Path,
     sections: list[tuple[str, list[tuple[str, ...]]]],
     month: str = "2030年03月",
     closing: str = "2030年03月22日",
     rows_per_page: int = 40,
+    summaries: dict[str, tuple[str, ...]] | None = None,
 ) -> Path:
     """Draw a reissued CMB statement PDF.
 
     sections holds (account heading, rows); a row is (trans, post, description,
-    amount, card, original), with "" for an empty cell.
+    amount, card, original), with "" for an empty cell. summaries puts an
+    account summary (New Balance, Balance B/F, Payment, New Charges,
+    Adjustment, Interest) below the rows of the section it is keyed by; its
+    label row and value row take a row's place each.
     """
     import pymupdf
 
@@ -841,6 +882,31 @@ def write_cmb_pdf(
                     put(page, x, y, cell)
             y += 13
             count += 1
+        if heading in (summaries or {}):
+            symbol = "$" if heading.startswith("美元") else "¥"
+            values = summaries[heading]
+            cells = [
+                [(x, label) for x, label in _PDF_SUMMARY_LABELS],
+                [
+                    (
+                        x
+                        + pymupdf.get_text_length(label, "china-s", 8) / 2
+                        - pymupdf.get_text_length(f"{symbol} {value}", "china-s", 8)
+                        / 2,
+                        f"{symbol} {value}",
+                    )
+                    for (x, label), value in zip(
+                        _PDF_SUMMARY_LABELS, values, strict=False
+                    )
+                ],
+            ]
+            for line in cells:
+                if count == rows_per_page:
+                    page, y, count = new_page(), 60.0, 0
+                for x, text in line:
+                    put(page, x, y, text)
+                y += 20
+                count += 1
         y += 14
     doc.save(path)
     doc.close()
@@ -1309,3 +1375,188 @@ class TestCMBRowsWithoutCard:
         entry = output[output.index('"fee-b"') :].split("\n\n")[0]
         assert "Liabilities:CreditCard:CMB  -47.30 CNY" in entry
         assert "card_last4" not in entry
+
+
+# A month with every kind of row: a payment, an installment, two purchases,
+# a refund and interest. New Charges holds the installment and purchases,
+# Adjustment the refund.
+_SUMMARY_ROWS = [
+    ("", "03/05", "银联在线网络还款", "-500.00", "4321", "-500.00"),
+    ("11/20", "03/08", "payee-a 004-012", "60.00", "4321", "60.00"),
+    ("03/10", "03/11", "payee-b", "70.00", "8765", "70.00(CN)"),
+    ("03/12", "03/13", "payee-c", "20.00", "8765", "25.00(HK)"),
+    ("03/14", "03/15", "payee-b", "-70.00", "8765", "-70.00(CN)"),
+    ("", "03/20", "循环利息", "1.50", "", "1.50"),
+]
+_SUMMARY = ("491.50", "910.00", "500.00", "150.00", "70.00", "1.50")
+_USD_ROWS = [("03/16", "03/17", "payee-d", "9.00", "8765", "9.00(US)")]
+_USD_SUMMARY = ("9.00", "0.00", "0.00", "9.00", "0.00", "0.00")
+_USD = "美元账户 USD A/C"
+
+
+def _mail_rows(rows) -> list[dict]:
+    return [
+        {
+            "trans_date": trans.replace("/", ""),
+            "post_date": post.replace("/", ""),
+            "description": description,
+            "amount": amount,
+            "card_last4": card,
+            "original_amount": original.split("(")[0],
+        }
+        for trans, post, description, amount, card, original in rows
+    ]
+
+
+class TestCMBAccountSummary:
+    def _mail(self, tmp_path: Path, rows=_SUMMARY_ROWS, **kwargs) -> Path:
+        path = tmp_path / "statement.eml"
+        html = create_cmb_html_with_transactions(
+            _mail_rows(rows), "2030年03月", **kwargs
+        )
+        path.write_text(create_cmb_eml(html), encoding="utf-8")
+        return path
+
+    def _pdf(self, tmp_path: Path, sections, summaries, **kwargs) -> Path:
+        return write_cmb_pdf(
+            tmp_path / "reissue.pdf", sections, summaries=summaries, **kwargs
+        )
+
+    def test_mail_rows_that_add_up_pass(self, tmp_path):
+        path = self._mail(
+            tmp_path,
+            summaries={"CNY": _SUMMARY, "USD": _USD_SUMMARY},
+            usd_transactions=_mail_rows(_USD_ROWS),
+        )
+
+        txns = CMBCreditProvider().parse(path)
+
+        assert len(txns) == len(_SUMMARY_ROWS) + 1
+
+    def test_older_mail_with_unnamed_summary_values_is_checked(self, tmp_path):
+        path = self._mail(tmp_path, template="image", summaries={"CNY": _SUMMARY})
+
+        assert len(CMBCreditProvider().parse(path)) == len(_SUMMARY_ROWS)
+
+        dropped = self._mail(
+            tmp_path, _SUMMARY_ROWS[1:], template="image", summaries={"CNY": _SUMMARY}
+        )
+        with pytest.raises(ValueError, match="credits ≠ Payment"):
+            CMBCreditProvider().parse(dropped)
+
+    def test_unreadable_mail_row_raises(self, tmp_path):
+        rows = [*_SUMMARY_ROWS[:2], ("03/10", "03/11", "payee-b", "n/a", "8765", "")]
+        path = self._mail(
+            tmp_path, [*rows, *_SUMMARY_ROWS[3:]], summaries={"CNY": _SUMMARY}
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="statement.eml: the CNY rows do not add up to the account "
+            "summary: charges ≠ New Charges \\+ Interest",
+        ):
+            CMBCreditProvider().parse(path)
+
+    def test_missing_usd_row_names_the_usd_account(self, tmp_path):
+        path = self._mail(
+            tmp_path,
+            summaries={"CNY": _SUMMARY, "USD": _USD_SUMMARY},
+            usd_transactions=[],
+        )
+
+        with pytest.raises(ValueError, match="the USD rows do not add up"):
+            CMBCreditProvider().parse(path)
+
+    def test_summary_that_does_not_add_up_raises(self, tmp_path):
+        path = self._mail(tmp_path, summaries={"CNY": ("491.60", *_SUMMARY[1:])})
+
+        with pytest.raises(ValueError) as error:
+            CMBCreditProvider().parse(path)
+
+        message = str(error.value)
+        assert message == (
+            "statement.eml: the CNY account summary does not add up: New Balance "
+            "≠ Balance B/F − Payment + New Charges − Adjustment + Interest"
+        )
+
+    def test_named_summary_missing_a_value_raises(self, tmp_path):
+        path = self._mail(tmp_path, summaries={"CNY": _SUMMARY[:5]})
+
+        with pytest.raises(ValueError, match="unreadable CMB account summary"):
+            CMBCreditProvider().parse(path)
+
+    def test_itemized_account_without_its_summary_raises(self, tmp_path):
+        path = self._mail(
+            tmp_path,
+            summaries={"CNY": _SUMMARY},
+            usd_transactions=_mail_rows(_USD_ROWS),
+        )
+
+        with pytest.raises(ValueError, match="no USD account summary"):
+            CMBCreditProvider().parse(path)
+
+    def test_mail_without_a_summary_warns_and_is_not_checked(self, tmp_path, caplog):
+        path = self._mail(tmp_path, _SUMMARY_ROWS[1:])
+
+        with caplog.at_level("WARNING"):
+            txns = CMBCreditProvider().parse(path)
+
+        assert len(txns) == len(_SUMMARY_ROWS) - 1
+        assert "cmb_credit found no account summary" in caplog.text
+        assert str(path) in caplog.text
+
+    def test_summary_only_mail_does_not_warn(self, tmp_path, caplog):
+        html = """<html><body><div>您2030年03月信用卡账单已出</div>
+<table><tr><td>本期应还金额</td><td>¥ 52.10</td></tr></table></body></html>"""
+        path = tmp_path / "statement.eml"
+        path.write_text(create_cmb_eml(html), encoding="utf-8")
+
+        with caplog.at_level("WARNING"):
+            assert CMBCreditProvider().parse(path) == []
+
+        assert caplog.text == ""
+
+    def test_pdf_rows_that_add_up_pass(self, tmp_path):
+        path = self._pdf(
+            tmp_path,
+            [(_RMB, _SUMMARY_ROWS), (_USD, _USD_ROWS)],
+            {_RMB: _SUMMARY, _USD: _USD_SUMMARY},
+        )
+
+        txns = CMBCreditProvider().parse(path)
+
+        assert [t.currency for t in txns] == ["CNY"] * len(_SUMMARY_ROWS) + ["USD"]
+
+    def test_pdf_summary_values_on_the_next_page(self, tmp_path):
+        rows_per_page = len(_SUMMARY_ROWS) + 1
+        path = self._pdf(
+            tmp_path,
+            [(_RMB, _SUMMARY_ROWS)],
+            {_RMB: _SUMMARY},
+            rows_per_page=rows_per_page,
+        )
+
+        assert len(CMBCreditProvider().parse(path)) == len(_SUMMARY_ROWS)
+
+    def test_pdf_missing_row_raises(self, tmp_path):
+        path = self._pdf(tmp_path, [(_RMB, _SUMMARY_ROWS[:-1])], {_RMB: _SUMMARY})
+
+        with pytest.raises(ValueError, match="reissue.pdf: the CNY rows do not add up"):
+            CMBCreditProvider().parse(path)
+
+    def test_pdf_summary_labels_without_values_raise(self, tmp_path):
+        path = self._pdf(tmp_path, [(_RMB, _SUMMARY_ROWS)], {_RMB: ()})
+
+        with pytest.raises(
+            ValueError, match="reissue.pdf: unreadable CMB account summary on page 1"
+        ):
+            CMBCreditProvider().parse(path)
+
+    def test_pdf_without_a_summary_warns_and_is_not_checked(self, tmp_path, caplog):
+        path = self._pdf(tmp_path, [(_RMB, _SUMMARY_ROWS[1:])], None)
+
+        with caplog.at_level("WARNING"):
+            txns = CMBCreditProvider().parse(path)
+
+        assert len(txns) == len(_SUMMARY_ROWS) - 1
+        assert "cmb_credit found no account summary" in caplog.text

@@ -586,3 +586,240 @@ class TestBOCOMSlashDateLayouts:
         assert len(transactions) == 3
         assert transactions[1].date == date(2029, 12, 30)
         assert transactions[1].post_date is None
+
+
+def _summary_statement(summary: str, payments, spending) -> str:
+    """A statement in the no-card-column layout with the given 本期账务说明."""
+
+    def rows(items):
+        return "\n".join(
+            f"<tr><td>{d}</td><td>{d}</td><td>{desc}</td>"
+            f"<td>{amount}</td><td>{amount}</td></tr>"
+            for d, desc, amount in items
+        )
+
+    return f"""<html>
+<head><title>交通银行信用卡电子账单</title></head>
+<body>
+<table><tr><td>交通银行信用卡 卡号:622200******0009 账单周期 2030/01/05-2030/02/04</td></tr></table>
+{summary}
+<div>以下是您的还款、退货及费用返还明细</div>
+<table>
+    {NO_CARD_COLUMN_ROW_HEADER}
+    {rows(payments)}
+</table>
+<div>以下是您的消费、取现及其他费用明细</div>
+<table>
+    {NO_CARD_COLUMN_ROW_HEADER}
+    {rows(spending)}
+</table>
+</body>
+</html>"""
+
+
+def _label_summary(formula: str, cny: list[str], usd: list[str]) -> str:
+    """Account rows labelled 人民币账户 / 美元账户, as supplements print them."""
+
+    def cells(values):
+        return "".join(f"<td>{v}</td>" for v in values)
+
+    return f"""<table>
+    <tr><td>本期账务说明</td></tr>
+    <tr><td>本期应还款额</td><td>￥ {cny[0]}</td><td>$ {usd[0]}</td></tr>
+    <tr>{formula}</tr>
+    <tr><td>人民币账户</td>{cells(cny)}</tr>
+    <tr><td>美元账户</td>{cells(usd)}</tr>
+    <tr><td>本期账务明细</td></tr>
+</table>"""
+
+
+def _symbol_summary(formula: str, cny: list[str], usd: list[str]) -> str:
+    """Values marked ¥ / $, one row per currency, as statements print them."""
+
+    def cells(symbol, values):
+        return "<td></td>".join(f"<td>{symbol}{v}</td>" for v in values)
+
+    return f"""<table>
+    <tr><td>本期账务说明</td></tr>
+    <tr>{formula}</tr>
+    <tr>{cells("&yen;", cny)}</tr>
+    <tr>{cells("$", usd)}</tr>
+</table>"""
+
+
+FOUR_TERM_LABEL_FORMULA = (
+    "<td>本期账单应还款额  =</td><td>上期账单应还款额  -</td>"
+    "<td>还款/退货/费用返还  +</td><td>消费/取现/其他费用</td>"
+)
+SIX_TERM_LABEL_FORMULA = (
+    "<td>本期账单</td><td>应还款额</td><td>=</td><td>上期账单</td><td>应还款额</td>"
+    "<td>-</td><td>还款/退货/</td><td>费用返还</td><td>+</td><td>本期本金</td>"
+    "<td>+</td><td>本期费用</td><td>+</td><td>本期利息</td>"
+)
+FOUR_TERM_SYMBOL_FORMULA = (
+    "<td>本期应还款</td><td>=</td><td>上期应还款</td><td>-</td>"
+    "<td>还款、退货、费用返还</td><td>+</td><td>消费、取现、其他费用</td>"
+)
+SIX_TERM_SYMBOL_FORMULA = (
+    "<td>本期应还款</td><td>=</td><td>上期应还款</td><td>-</td>"
+    "<td>还款、退货、费用返还</td><td>+</td><td>消费、取现</td><td>+</td>"
+    "<td>费用</td><td>+</td><td>利息</td>"
+)
+
+SUMMARY_PAYMENTS = [
+    ("2030/01/20", "信用卡还款 转账还款", "CNY 300.00"),
+    ("2030/01/22", "退货 商户甲", "CNY 20.00"),
+]
+SUMMARY_SPENDING = [
+    ("2030/01/10", "消费 商户甲", "CNY 20.00"),
+    ("2030/01/12", "消费 商户乙", "CNY 150.00"),
+    ("2030/02/04", "利息", "CNY 1.50"),
+]
+# 本期 = 上期 - 还款 + charges: 51.50 = 200.00 - 320.00 + 171.50.
+CNY_FOUR = ["51.50", "200.00", "320.00", "171.50"]
+CNY_SIX = ["51.50", "200.00", "320.00", "170.00", "0.00", "1.50"]
+
+
+class TestBOCOMSummaryCheck:
+    """The parsed rows are checked against the printed 本期账务说明."""
+
+    @staticmethod
+    def parse(tmp_path, html):
+        file_path = tmp_path / "交通银行信用卡2030年02月电子账单.eml"
+        file_path.write_text(create_bocom_eml(html), encoding="utf-8")
+        return BOCOMCreditProvider().parse(file_path)
+
+    @pytest.mark.parametrize(
+        "summary",
+        [
+            _label_summary(FOUR_TERM_LABEL_FORMULA, CNY_FOUR, ["0.00"] * 4),
+            _label_summary(SIX_TERM_LABEL_FORMULA, CNY_SIX, ["---"] * 6),
+            _symbol_summary(FOUR_TERM_SYMBOL_FORMULA, CNY_FOUR, ["---"] * 4),
+            _symbol_summary(SIX_TERM_SYMBOL_FORMULA, CNY_SIX, ["0.00"] * 6),
+        ],
+        ids=["label-4", "label-6", "symbol-4", "symbol-6"],
+    )
+    def test_balanced_statement_parses(self, tmp_path, summary):
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, SUMMARY_SPENDING)
+        assert len(self.parse(tmp_path, html)) == 5
+
+    @pytest.mark.parametrize(
+        "summary",
+        [
+            _label_summary(FOUR_TERM_LABEL_FORMULA, CNY_FOUR, ["0.00"] * 4),
+            _symbol_summary(SIX_TERM_SYMBOL_FORMULA, CNY_SIX, ["0.00"] * 6),
+        ],
+        ids=["label", "symbol"],
+    )
+    def test_dropped_row_raises(self, tmp_path, summary):
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, SUMMARY_SPENDING[1:])
+        with pytest.raises(ValueError, match="CNY rows do not add up"):
+            self.parse(tmp_path, html)
+
+    def test_negative_charge_row_raises(self, tmp_path):
+        spending = [*SUMMARY_SPENDING[:2], ("2030/02/04", "利息", "CNY -1.50")]
+        summary = _symbol_summary(SIX_TERM_SYMBOL_FORMULA, CNY_SIX, ["0.00"] * 6)
+        with pytest.raises(ValueError, match="CNY rows do not add up"):
+            self.parse(
+                tmp_path, _summary_statement(summary, SUMMARY_PAYMENTS, spending)
+            )
+
+    def test_summary_that_does_not_add_up_raises(self, tmp_path):
+        cny = ["51.50", "200.00", "320.00", "170.00"]
+        summary = _symbol_summary(FOUR_TERM_SYMBOL_FORMULA, cny, ["0.00"] * 4)
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, SUMMARY_SPENDING)
+        with pytest.raises(ValueError, match="CNY account summary does not add up"):
+            self.parse(tmp_path, html)
+
+    def test_multi_currency_statement_checks_each_currency(self, tmp_path):
+        spending = [*SUMMARY_SPENDING, ("2030/01/15", "消费 shop-c", "USD 30.00")]
+        usd = ["40.00", "10.00", "0.00", "30.00"]
+        summary = _label_summary(FOUR_TERM_LABEL_FORMULA, CNY_FOUR, usd)
+        transactions = self.parse(
+            tmp_path, _summary_statement(summary, SUMMARY_PAYMENTS, spending)
+        )
+        assert [t.currency for t in transactions].count("USD") == 1
+
+        usd = ["30.00", "10.00", "10.00", "30.00"]
+        summary = _label_summary(FOUR_TERM_LABEL_FORMULA, CNY_FOUR, usd)
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, spending)
+        with pytest.raises(ValueError, match="USD rows do not add up"):
+            self.parse(tmp_path, html)
+
+    def test_rows_of_an_unused_account_raise(self, tmp_path):
+        spending = [*SUMMARY_SPENDING, ("2030/01/15", "消费 shop-c", "USD 30.00")]
+        summary = _symbol_summary(FOUR_TERM_SYMBOL_FORMULA, CNY_FOUR, ["---"] * 4)
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, spending)
+        with pytest.raises(ValueError, match="USD rows have no account summary"):
+            self.parse(tmp_path, html)
+
+    def test_overpaid_balance_prints_negative(self, tmp_path):
+        payments = [("2030/01/20", "信用卡还款 转账还款", "CNY 400.00")]
+        cny = ["-28.50", "200.00", "400.00", "171.50"]
+        summary = _symbol_summary(FOUR_TERM_SYMBOL_FORMULA, cny, ["---"] * 4)
+        html = _summary_statement(summary, payments, SUMMARY_SPENDING)
+        assert len(self.parse(tmp_path, html)) == 4
+
+    def test_summary_without_values_raises(self, tmp_path):
+        summary = _symbol_summary(FOUR_TERM_SYMBOL_FORMULA, [], [])
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, SUMMARY_SPENDING)
+        with pytest.raises(ValueError, match="account summary cannot be read"):
+            self.parse(tmp_path, html)
+
+    def test_short_currency_summary_raises(self, tmp_path):
+        summary = _symbol_summary(SIX_TERM_SYMBOL_FORMULA, CNY_FOUR, ["0.00"] * 6)
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, SUMMARY_SPENDING)
+        with pytest.raises(ValueError, match="CNY account summary cannot be read"):
+            self.parse(tmp_path, html)
+
+    def test_statement_without_summary_warns_and_is_not_checked(self, tmp_path, caplog):
+        html = _summary_statement("", SUMMARY_PAYMENTS, SUMMARY_SPENDING[1:])
+        with caplog.at_level("WARNING"):
+            assert len(self.parse(tmp_path, html)) == 4
+        assert "bocom_credit found no account summary" in caplog.text
+        assert "电子账单.eml" in caplog.text
+
+    def test_layout_printing_no_summary_does_not_warn(self, tmp_path, caplog):
+        with caplog.at_level("WARNING"):
+            assert len(self.parse(tmp_path, IN_TABLE_HEADING_LAYOUT_HTML)) == 3
+        assert caplog.text == ""
+
+    @pytest.mark.parametrize(
+        "description",
+        ["消费 商户分期-支付宝-shop-d-分6期", "商户分期 消费 shop-d &lt;00/12&gt;"],
+    )
+    def test_purchase_converted_at_the_till_is_not_emitted(
+        self, tmp_path, caplog, description
+    ):
+        spending = [
+            *SUMMARY_SPENDING,
+            ("2030/01/14", description, "CNY 600.00"),
+            ("2030/02/04", "分期扣款 1/6期-商户分期-支付宝-shop-d-分6期", "CNY 100.00"),
+        ]
+        cny = ["151.50", "200.00", "320.00", "271.50"]
+        summary = _symbol_summary(FOUR_TERM_SYMBOL_FORMULA, cny, ["---"] * 4)
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, spending)
+        with caplog.at_level("WARNING"):
+            transactions = self.parse(tmp_path, html)
+        assert len(transactions) == 6
+        assert all(t.amount != Decimal("600.00") for t in transactions)
+        assert any(t.description.startswith("分期扣款") for t in transactions)
+        assert "Skipping unbilled installment purchase" in caplog.text
+        assert "电子账单.eml" in caplog.text
+        assert "600" not in caplog.text
+
+    def test_instalment_conversion_under_spending_is_a_credit(self, tmp_path):
+        spending = [
+            *SUMMARY_SPENDING,
+            ("2030/01/14", "消费 shop-d", "CNY 600.00"),
+            ("2030/01/15", "天使贷转分期 12 期", "CNY 600.00"),
+            ("2030/02/04", "分期当月扣款 shop-d &lt;01/12&gt;", "CNY 50.00"),
+        ]
+        # The conversion counts as a 还款 credit beside the payment rows.
+        cny = ["101.50", "200.00", "920.00", "821.50"]
+        summary = _label_summary(FOUR_TERM_LABEL_FORMULA, cny, ["0.00"] * 4)
+        html = _summary_statement(summary, SUMMARY_PAYMENTS, spending)
+        transactions = self.parse(tmp_path, html)
+        conversion = next(t for t in transactions if "转分期" in t.description)
+        assert conversion.amount == Decimal("-600.00")
+        assert conversion.metadata["section"] == "spending"

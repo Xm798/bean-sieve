@@ -24,9 +24,19 @@ def boc_credit(out_dir: Path) -> None:
     xs = [30, 100, 170, 210, 420, 520]
     headers = ["交易日", "银行记账日", "卡号后四位", "交易描述", "存入", "支出"]
 
-    def section(y: float, card: str, rows: list[list[str]]) -> float:
+    def section(
+        y: float, card: str, summary: list[str], rows: list[list[str]]
+    ) -> float:
         pdf.put(30, y, f"(卡号：000000000000{card})")
-        y += 25
+        # Previous balance, purchases, payments, new balance, installable.
+        pdf.put(28, y + 20, "Account Type", 7)
+        pdf.put(125, y + 20, "Previous Balance", 7)
+        # Small enough that the font's wide glyphs keep every cell apart.
+        pdf.put(30, y + 40, "人民币/RMB", 5)
+        for x, cell in zip([120, 235, 330, 400, 515], summary, strict=True):
+            pdf.put(x, y + 40, cell, 5)
+        pdf.put(30, y + 60, "人民币交易明细/RMB Transaction Detailed List")
+        y += 85
         for x, label in zip(xs, headers, strict=True):
             pdf.put(x, y, label)
         pdf.put(520, y + 25, "Expenditure", 7)
@@ -40,6 +50,7 @@ def boc_credit(out_dir: Path) -> None:
     y = section(
         160,
         "1234",
+        ["欠款/DEBT 500.00", "155.00", "620.00", "欠款/DEBT 35.00", "9000.00"],
         [
             ["2030-02-06", "2030-02-07", "1234", "消费 store-a", "", "35.00"],
             ["2030-02-10", "2030-02-11", "1234", "网上消费 shop-b", "", "120.00"],
@@ -50,6 +61,7 @@ def boc_credit(out_dir: Path) -> None:
     y = section(
         y,
         "5678",
+        ["0.00", "94.00", "28.00", "欠款/DEBT 66.00", "9000.00"],
         [
             ["2030-02-12", "2030-02-13", "5678", "消费 cafe-c", "", "28.00"],
             ["2030-02-27", "2030-02-28", "5678", "消费 market-d", "", "66.00"],
@@ -408,12 +420,15 @@ def cmb_credit_reissue(
     month: int,
     closing_day: int,
     sections: list[tuple[str, list[tuple[str, ...]]]],
+    summary: tuple[str, str, str, str, str, str],
 ) -> None:
     """Draw a CMB reissued statement (补发账单) at the bank's column positions.
 
     A section is (label, rows); the label sits in the 交易日 column, on its own
     line when the first row carries a 交易日 and on that row otherwise. A row
     is (trans, post, description, amount, card, original), "" for an empty cell.
+    summary holds the account summary below the table, as printed: New
+    Balance, Balance B/F, Payment, New Charges, Adjustment, Interest.
     """
     pdf = PdfPage(font_size=8)
     # The bank's page is wider than A4; the 交易地金额 column needs the room.
@@ -436,6 +451,22 @@ def cmb_credit_reissue(
                 if cell:
                     pdf.put(x, y, cell)
             y += 13
+    # Each value is centred under its label.
+    summary_labels = [
+        (55, "本期应还金额", "New Balance"),
+        (146, "上期账单金额", "Balance B/F"),
+        (239, "上期还款金额", "Payment"),
+        (335, "本期账单金额", "New Charges"),
+        (430, "本期调整金额", "Adjustment"),
+        (531, "循环利息", "Interest"),
+    ]
+    y += 14
+    for (x, label, english), value in zip(summary_labels, summary, strict=True):
+        centre = x + pymupdf.get_text_length(label, "china-s", 8) / 2
+        pdf.put(x, y, label)
+        pdf.put(x, y + 8, english)
+        text = f"¥ {value}"
+        pdf.put(centre - pymupdf.get_text_length(text, "china-s", 8) / 2, y + 30, text)
     pdf.put(
         40, 820, f"招商银行信用卡对账单（个人消费卡账户 {year}年{month:02d}月）（补）"
     )
@@ -583,7 +614,17 @@ def icbc_credit_reissue(out: Path) -> None:
         pdf.put(60, y, "2030-03-05 10:00:00 中国工商银行", 13)
     pdf.put(40, 200, "账单周期 2030年2月1日—2030年2月28日")
     pdf.put(40, 212, "对账单生成日 2030年2月28日")
-    pdf.put(40, 240, "人 民 币 交 易 明 细", 13)
+    summary_xs = [20, 120, 200, 280, 360]
+    summary = [
+        ("卡号后四位", "上期余额", "本期收入", "本期支出", "本期余额"),
+        ("---人民币(本位币)---",),
+        ("1111", "-100.00/RMB", "300.00/RMB", "152.00/RMB", "48.00/RMB"),
+        ("合计", "-100.00/RMB", "300.00/RMB", "152.00/RMB", "48.00/RMB"),
+    ]
+    for y, cells in zip((216, 224, 232, 240), summary, strict=True):
+        for x, text in zip(summary_xs, cells, strict=False):
+            pdf.put(x, y, text)
+    pdf.put(40, 252, "人 民 币 交 易 明 细", 13)
     xs = [20, 55, 120, 185, 240, 360, 460]
     for x, label in zip(
         xs,
@@ -598,8 +639,8 @@ def icbc_credit_reissue(out: Path) -> None:
         ],
         strict=True,
     ):
-        pdf.put(x, 260, label)
-    pdf.put(37, 276, "---主卡明细---")
+        pdf.put(x, 266, label)
+    pdf.put(37, 280, "---主卡明细---")
     rows = [
         (
             "2030-02-03",
@@ -635,7 +676,7 @@ def icbc_credit_reissue(out: Path) -> None:
             "300.00/RMB(存入)",
         ),
     ]
-    y = 294.0
+    y = 296.0
     for trans, post, kind, merchant, amount, booked in rows:
         for x, text in zip(xs[:4], ["1111", trans, post, kind], strict=True):
             pdf.put(x, y, text)

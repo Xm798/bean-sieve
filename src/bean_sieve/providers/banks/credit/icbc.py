@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, time
 from decimal import Decimal, InvalidOperation
@@ -18,7 +19,12 @@ from ....core.metadata_keys import (
 from ....core.types import Transaction
 from ... import register_provider
 from ..._pdf import join_wrapped, pdf_layouts
-from ..._tabular import currency_code, first_masked_card_last4, grouped_decimal
+from ..._tabular import (
+    currency_code,
+    first_masked_card_last4,
+    grouped_decimal,
+    iso_currency,
+)
 from ...base import BaseProvider
 from .._icbc import (
     HISTORY_RANGE_RE,
@@ -55,8 +61,10 @@ _CARD_RE = re.compile(r"^\d{4}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME_RE = re.compile(r"^\d{2}:\d{2}:\d{2}$")
 _AMOUNT_RE = re.compile(r"^([\d,]+\.\d+)/([A-Z]{3})$")
-_BALANCE_RE = re.compile(r"^-?[\d,]+\.\d+/[A-Z]{3}$")
+_BALANCE_RE = re.compile(r"^(-?[\d,]+\.\d+)/([A-Z]{3})$")
 _BOOKED_RE = re.compile(r"^([\d,]+\.\d+)/([A-Z]{3})\((存入|支出)\)$")
+_SUMMARY_HEADER = ("卡号后四位", "上期余额", "本期收入", "本期支出", "本期余额")
+_DETAIL_HEADER = ("卡号后四位", "交易日")
 _CN_DATE = r"(\d{4})年(\d{1,2})月(\d{1,2})日"
 _CYCLE_RE = re.compile(rf"账单周期\s*{_CN_DATE}\s*[—–-]+\s*{_CN_DATE}")
 
@@ -183,6 +191,7 @@ class ICBCCreditProvider(BaseProvider):
         else:
             tokens = self._statement_tokens(file_path, source)
             transactions = self._statement_transactions(tokens, file_path)
+            _check_summary(tokens, transactions, file_path)
             period = _statement_cycle(tokens)
             summary_cards = _balance_cards(tokens)
         cards = dict.fromkeys(
@@ -248,9 +257,9 @@ class ICBCCreditProvider(BaseProvider):
             txn_type = tokens[i + 3]
             merchant = join_wrapped(tokens[i + 4 : end - 1])
             amount = Decimal(booked.group(1).replace(",", ""))
-            currency = _iso_currency(booked.group(2))
+            currency = iso_currency(booked.group(2))
             metadata: dict[str, Any] = {"transaction_type": txn_type}
-            if (original_currency := _iso_currency(original.group(2))) != currency:
+            if (original_currency := iso_currency(original.group(2))) != currency:
                 metadata[ORIGINAL_AMOUNT] = Decimal(original.group(1).replace(",", ""))
                 metadata[ORIGINAL_CURRENCY] = original_currency
             transactions.append(
@@ -441,10 +450,6 @@ def _net(expense: str, income: str) -> Decimal | None:
     return spent - received
 
 
-def _iso_currency(code: str) -> str:
-    return "CNY" if code == "RMB" else code
-
-
 def _statement_cycle(tokens: list[str]) -> tuple[date, date] | None:
     match = _CYCLE_RE.search(" ".join(tokens))
     if not match:
@@ -466,6 +471,118 @@ def _balance_cards(tokens: list[str]) -> list[str]:
         for card, after in zip(tokens[:head], tokens[1 : head + 1])
         if _CARD_RE.match(card) and _BALANCE_RE.match(after)
     ]
+
+
+@dataclass(frozen=True)
+class _SummaryRow:
+    card: str
+    currency: str
+    previous: Decimal
+    income: Decimal
+    expense: Decimal
+    balance: Decimal
+
+
+def _summary_rows(tokens: list[str], file_path: Path) -> list[_SummaryRow] | None:
+    """Read the 本期交易汇总 table: per currency, each card's four balances.
+
+    The table runs from its header to the detail table's header or first row;
+    currency labels, 合计 lines and page furniture between its rows are
+    skipped. Returns None when the statement prints no summary labels and
+    raises ValueError when the labels are there but the table is not readable.
+    """
+    labels = _SUMMARY_HEADER[1:]
+    if not any(label in tokens for label in labels):
+        return None
+    start = next(
+        (
+            i + len(_SUMMARY_HEADER)
+            for i in range(len(tokens))
+            if tuple(tokens[i : i + len(_SUMMARY_HEADER)]) == _SUMMARY_HEADER
+        ),
+        None,
+    )
+    if start is None:
+        raise ValueError(f"{file_path.name}: unrecognised 本期交易汇总 header")
+    rows: list[_SummaryRow] = []
+    i = start
+    while i < len(tokens) and not (
+        _starts_row(tokens, i) or tuple(tokens[i : i + 2]) == _DETAIL_HEADER
+    ):
+        token = tokens[i]
+        if token == "合计":
+            i += 1 + len(labels)
+        elif (
+            _CARD_RE.match(token)
+            and i + 1 < len(tokens)
+            and _BALANCE_RE.match(tokens[i + 1])
+        ):
+            cells = [_BALANCE_RE.match(t) for t in tokens[i + 1 : i + 5]]
+            if len(cells) < 4 or not all(cells):
+                raise ValueError(f"{file_path.name}: unreadable 本期交易汇总 row")
+            matches = [m for m in cells if m]
+            currencies = {iso_currency(m.group(2)) for m in matches}
+            if len(currencies) != 1:
+                raise ValueError(f"{file_path.name}: 本期交易汇总 row mixes currencies")
+            values = [grouped_decimal(m.group(1)) for m in matches]
+            rows.append(_SummaryRow(token, currencies.pop(), *values))
+            i += 5
+        else:
+            i += 1
+    if not rows:
+        raise ValueError(f"{file_path.name}: 本期交易汇总 has no readable rows")
+    return rows
+
+
+def _check_summary(
+    tokens: list[str], transactions: list[Transaction], file_path: Path
+) -> None:
+    """Verify the parsed rows against the printed 本期交易汇总.
+
+    Each card's balances roll forward (上期余额 + 本期收入 - 本期支出 = 本期余额),
+    and per currency the booked inflows and outflows of all detail rows sum to
+    the summary's 本期收入 and 本期支出. Detail rows may carry another card's
+    suffix than the summary's (a linked card on the same account), so the
+    row sums are compared per currency.
+    """
+    rows = _summary_rows(tokens, file_path)
+    if rows is None:
+        logger.warning(
+            "%s: icbc_credit found no 本期交易汇总; the rows are not checked",
+            file_path,
+        )
+        return
+    for row in rows:
+        if row.previous + row.income - row.expense != row.balance:
+            raise ValueError(
+                f"{file_path.name}: card {row.card} {row.currency}: "
+                "上期余额 + 本期收入 - 本期支出 differs from 本期余额"
+            )
+    currencies = dict.fromkeys(row.currency for row in rows)
+    income: defaultdict[str, Decimal] = defaultdict(Decimal)
+    expense: defaultdict[str, Decimal] = defaultdict(Decimal)
+    for txn in transactions:
+        if txn.currency not in currencies:
+            raise ValueError(
+                f"{file_path.name}: {txn.currency} rows have no 本期交易汇总 section"
+            )
+        if txn.amount < 0:
+            income[txn.currency] -= txn.amount
+        elif txn.amount > 0:
+            expense[txn.currency] += txn.amount
+    for currency in currencies:
+        cards = [row for row in rows if row.currency == currency]
+        label = ", ".join(row.card for row in cards)
+        if income[currency] != sum((row.income for row in cards), Decimal(0)):
+            raise ValueError(
+                f"{file_path.name}: card {label} {currency}: "
+                "parsed income rows differ from 本期收入"
+            )
+        if expense[currency] != sum((row.expense for row in cards), Decimal(0)):
+            raise ValueError(
+                f"{file_path.name}: card {label} {currency}: "
+                "parsed expense rows differ from 本期支出"
+            )
 
 
 def _starts_row(tokens: list[str], i: int) -> bool:

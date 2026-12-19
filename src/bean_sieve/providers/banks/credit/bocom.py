@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -12,8 +14,15 @@ from ....core.coverage import Coverage
 from ....core.metadata_keys import ORIGINAL_AMOUNT, ORIGINAL_CURRENCY
 from ....core.types import Transaction
 from ... import register_provider
-from ..._tabular import masked_card_last4
+from ..._tabular import (
+    CURRENCY_SYMBOLS,
+    grouped_decimal,
+    iso_currency,
+    masked_card_last4,
+)
 from ...base import BaseProvider
+
+logger = logging.getLogger(__name__)
 
 _FULL_DATE_RE = re.compile(r"^\d{4}[-/]\d{2}[-/]\d{2}$")
 _ROW_DATE_RE = re.compile(r"^(?:\d{4}[-/])?\d{2}[-/]\d{2}$")
@@ -23,6 +32,21 @@ _SECTION_HEADING_RE = re.compile(
     r"|消费[、／/]取现(?:[、／/]|及)其他费用明细"
     r"|消费信贷分期交易明细"
 )
+# 2018–2019 statements list the credit that converts a purchase into 天使贷
+# installments under the spending heading.
+_INSTALMENT_CONVERSION_RE = re.compile(r"^天使贷转分期")
+# A purchase converted to installments at the till: the statement lists it
+# beside the installments themselves but bills only the monthly instalments.
+_INSTALMENT_PURCHASE_RE = re.compile(
+    r"^消费 (?:商户分期|扫码分期|好享贷|好商贷)-.*-分\d+期$|^商户分期 消费 .*<00/\d+>$"
+)
+_SUMMARY_HEADING = "本期账务说明"
+_CURRENCY_SIGNS = "".join(CURRENCY_SYMBOLS)
+_SUMMARY_VALUE_RE = re.compile(rf"([{_CURRENCY_SIGNS}])?\s*(?:(-?[\d,]+\.\d\d)|---)")
+_SUMMARY_ACCOUNTS = {"人民币账户": "CNY", "美元账户": "USD"}
+# The column header of the late-2018–2019 layout, which prints no 本期账务说明;
+# the layouts before and after it write the slash half-width.
+_UNSUMMARISED_LAYOUT_HEADER = "入账币种／金额"
 
 
 @dataclass(frozen=True)
@@ -57,6 +81,13 @@ class BOCOMCreditProvider(BaseProvider):
     Statements up to 2019 put the section heading in the table's own first row,
     with "／" or "/" between the items, and list installments billed this cycle
     under a third heading, "消费信贷分期交易明细", as spending.
+
+    The rows are checked against the 本期账务说明 summary, except purchases
+    converted to installments at the till, which the statement lists without
+    totalling them. Only the net change is checked, not its split into 还款
+    and charges: a 2021 自助分期 conversion added an unlisted entry of equal
+    amount to both sides. Statements of the late-2018–2019 layout print no
+    summary; any other statement without a readable one logs a warning.
     """
 
     provider_id = "bocom_credit"
@@ -124,6 +155,16 @@ class BOCOMCreditProvider(BaseProvider):
                 if txn:
                     transactions.append(txn)
 
+        summary_text = soup.get_text("|", strip=True)
+        summary = self._read_summary(summary_text, file_path)
+        if summary is not None:
+            self._check_summary(summary, transactions, file_path)
+        elif _UNSUMMARISED_LAYOUT_HEADER not in summary_text:
+            logger.warning(
+                "%s: %s found no account summary; the rows are not checked",
+                file_path,
+                self.provider_id,
+            )
         self.stamp_cycle(transactions, statement_period)
         return transactions
 
@@ -154,6 +195,79 @@ class BOCOMCreditProvider(BaseProvider):
             return None
         return "payment" if "还款" in heading else "spending"
 
+    @staticmethod
+    def _read_summary(text: str, file_path: Path) -> dict[str, list[Decimal]] | None:
+        """Read the 本期账务说明 terms per currency, 本期应还款 first.
+
+        Returns None for a statement that prints no summary; a currency whose
+        terms all print "---" is left out.
+        """
+        start = text.find(_SUMMARY_HEADING)
+        if start < 0:
+            return None
+        formula = text.find("=", start)
+        end = text.find("明细", formula) if formula >= 0 else -1
+        values = list(_SUMMARY_VALUE_RE.finditer(text, formula, end)) if end > 0 else []
+        if not values:
+            raise ValueError(f"{file_path}: the account summary cannot be read")
+        terms = 3 + text.count("+", formula, values[0].start())
+
+        groups: dict[str, list[re.Match[str]]] = {}
+        accounts = [
+            (pos, currency)
+            for label, currency in _SUMMARY_ACCOUNTS.items()
+            if (pos := text.find(label, formula, end)) >= 0
+        ]
+        if accounts:
+            for pos, currency in accounts:
+                groups[currency] = [m for m in values if m.start() > pos][:terms]
+        else:
+            for match in values:
+                if match.group(1) is None:
+                    raise ValueError(
+                        f"{file_path}: an account summary value has no currency"
+                    )
+                groups.setdefault(CURRENCY_SYMBOLS[match.group(1)], []).append(match)
+
+        summary: dict[str, list[Decimal]] = {}
+        for currency, matches in groups.items():
+            amounts = [m.group(2) for m in matches]
+            if all(a is None for a in amounts) and len(amounts) == terms:
+                continue
+            if len(amounts) != terms or None in amounts:
+                raise ValueError(
+                    f"{file_path}: the {currency} account summary cannot be read"
+                )
+            summary[currency] = [grouped_decimal(a) for a in amounts if a is not None]
+        return summary
+
+    @staticmethod
+    def _check_summary(
+        summary: dict[str, list[Decimal]],
+        transactions: list[Transaction],
+        file_path: Path,
+    ) -> None:
+        if not summary:
+            return
+        listed: defaultdict[str, Decimal] = defaultdict(Decimal)
+        for tx in transactions:
+            listed[tx.currency] += tx.amount
+        for currency in listed.keys() - summary.keys():
+            raise ValueError(
+                f"{file_path}: {currency} rows have no account summary to check"
+            )
+        for currency, (balance, previous, credits, *charges) in summary.items():
+            if previous - credits + sum(charges) != balance:
+                raise ValueError(
+                    f"{file_path}: the {currency} account summary does not add "
+                    "up to its 本期应还款"
+                )
+            if listed[currency] != balance - previous:
+                raise ValueError(
+                    f"{file_path}: {currency} rows do not add up to the change "
+                    "from 上期应还款 to 本期应还款"
+                )
+
     def _extract_statement_period(self, text: str) -> tuple[date, date] | None:
         match = re.search(r"(\d{4})/(\d{2})/(\d{2})-(\d{4})/(\d{2})/(\d{2})", text)
         if match:
@@ -170,6 +284,13 @@ class BOCOMCreditProvider(BaseProvider):
         row_idx: int,
         statement_period: tuple[date, date] | None,
     ) -> Transaction | None:
+        if _INSTALMENT_PURCHASE_RE.search(row.description):
+            logger.warning(
+                "Skipping unbilled installment purchase, row %d of %s",
+                row_idx + 1,
+                file_path,
+            )
+            return None
         if statement_period is None and not _FULL_DATE_RE.match(row.trans_date):
             raise ValueError(
                 f"{file_path}: rows carry no year and the statement period is "
@@ -191,7 +312,10 @@ class BOCOMCreditProvider(BaseProvider):
             return None
 
         # Amounts print unsigned; the section gives the direction.
-        amount = -abs(amount) if section == "payment" else abs(amount)
+        credit = section == "payment" or bool(
+            _INSTALMENT_CONVERSION_RE.match(row.description)
+        )
+        amount = -abs(amount) if credit else abs(amount)
 
         metadata: dict = {
             "original_date": row.trans_date,
@@ -241,8 +365,7 @@ class BOCOMCreditProvider(BaseProvider):
         if not match:
             return None, "CNY"
 
-        # Older statements label renminbi amounts "RMB".
-        currency = "CNY" if match.group(1) == "RMB" else match.group(1)
+        currency = iso_currency(match.group(1))
         amount_num = match.group(2).replace(",", "")
 
         try:
