@@ -7,32 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
 ### 新增
 
-- 交通银行、工商银行、中国银行、招商银行信用卡：解析时将交易与账单印出的汇总核对，对不上时报错并给出文件名；找不到汇总时给出警告
+- `bean-sieve serve`：本地网页界面，上传账单即可对账
+- 加密 PDF：`providers.<id>.pdf_password` 配置密码，或用 `--pdf-password`、`BEAN_SIEVE_PDF_PASSWORD`，终端里也可以直接输入
+- 交通银行、工商银行、中国银行、招商银行信用卡：解析时与账单印出的汇总核对，对不上时报错
+- 网商银行借记卡（`mybank_debit`）：账户收支明细 XLSX
+- 微众银行借记卡（`webank_debit`）：客户交易明细表 PDF
+- 东亚银行（中国）借记卡（`beacn_debit`）：个人交易明细、综合月结单 PDF
+- 中银香港借记卡（`bochk_debit`）：综合月结单 PDF
+- 建银亚洲借记卡（`ccbasia_debit`）：月结单 PDF
+- 建银亚洲信用卡（`ccbasia_credit`）：月结单 PDF
+- 工银亚洲借记卡（`icbcasia_debit`）：综合理财户口月结单 PDF
+- 星展香港借记卡（`dbshk_debit`）：综合月结单 PDF
+- 中信银行（国际）信用卡（`cncbi_credit`）：月结单 PDF
+- SoFi 账户（`sofi_bank`）：Checking、Savings 月度对账单 PDF
+- Capital One 信用卡（`capitalone_credit`）：月度账单 PDF
+- N26 账户（`n26`）：月度对账单 PDF
+- Revolut 账户（`revolut`）：对账单 PDF
+- Wise（`wise`）：分币种余额账单 CSV
+- Lemfi（`lemfi`）：交易明细 CSV
+- 工商银行借记卡（`icbc_debit`）：新增借记账户历史明细 PDF
+- 中国银行借记卡（`boc_debit`）：新增交易流水明细清单 PDF
+- 中信银行信用卡（`cncb_credit`）：新增账单 PDF
+- 中信银行（国际）借记卡（`cncbi_debit`）：新增综合月结单 PDF
+- 汇丰香港借记卡（`hsbchk_debit`）：新增综合月结单 PDF
+- 汇丰香港信用卡（`hsbchk_credit`）：新增月度账单 PDF
 
 ### 修复
 
-- 规则建议、账户映射模板：收款方或支付方式含引号、反斜杠等字符时，生成的 YAML 仍可读回
-- 输出：注释中的收款方、摘要、文件名含换行符时仍写在同一行
-- 输出：交易的收款方、摘要和元数据含双引号或反斜杠时，生成的账本能被 Beancount 解析且文字不变
-- 众安银行：使用 PyMuPDF 2.x 时，交易的币种、正负号与余额读取正确
-- 众安银行：钱罐段印有交易时报错，不再混入前一个币种段
-- 中信银行（国际）信用卡：ODD DOLLARS 尾数调整行不再作为交易输出
-- Capital One 信用卡：解析印有 NO ACTIVITY FOR THIS BILLING PERIOD 的账单
-- 浦发银行借记卡：缺少账单标题或某个列标题时报错并给出文件名；按表头文字定位各列，结果不再随 PyMuPDF 版本变化
-- 中国银行信用卡：交易描述不再随 PyMuPDF 版本变化，折行的描述按印刷顺序读出
-- 京东：按「交易时间」表头定位数据行，说明行数变化不再丢行；带引号且含逗号的字段不再错位；找不到表头时报错并给出文件名
-- 美团：按「交易创建时间」表头定位数据行，说明行数变少不再丢行；找不到表头时报错并给出文件名
-- 美团：解析失败和未知收/支的行记入丢弃行统计，`--strict` 可检出
-- 交通银行信用卡：商户分期、扫码分期等转分期的消费原额行不再入账，只记每月分期扣款
-- 交通银行信用卡：2018 年账单的「天使贷转分期」行记为入账，不再按消费重复计入
-- 中国银行信用卡：外币明细段的交易按该外币入账，不再记为人民币
+- 输出：收款方、摘要、元数据含双引号或反斜杠时，生成的账本能被 Beancount 解析
+- 输出：注释里的文字含换行符时仍写在同一行
+- 规则建议、账户映射模板：值含引号或反斜杠时，生成的 YAML 能正确读回
+- 京东、美团：按表头定位数据行，说明行数变化不再丢行；京东带引号且含逗号的字段不再错位
+- 美团：解析失败和未知收/支的行计入丢弃行统计，`--strict` 可检出
+- 交通银行信用卡：转分期消费的原额不再入账，只记每月分期扣款；「天使贷转分期」不再按消费重复计入
+- 中国银行信用卡：外币明细段的交易按该外币入账
+- 带 `order_id` 的账单行不再匹配到同一笔交易里其他账户的 posting
+- 众安银行：PyMuPDF 2.x 下币种、正负号和余额读取正确；交易多的月结单也能识别；换汇后买入币种的余额断言正确
+- 众安银行、汇立银行：没有交易的币种段也按账单期间检查 Extra
+- 浦发银行借记卡：按表头文字定位各列，结果不再随 PyMuPDF 版本变化
+- 中国银行信用卡：交易描述不再随 PyMuPDF 版本变化，折行描述按印刷顺序读出
+- 使用 PyMuPDF 2.x 时不再提示 `fitz` 模块已弃用
 
 ### 其他
 
 - PyMuPDF 最低版本升至 1.27
-- 使用 PyMuPDF 2.x 时不再提示 `fitz` 模块已弃用
 
 ## [0.9.0] - 2026-12-04
 
@@ -293,6 +315,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Extra 条目附源文件链接
 - Provider 生命周期钩子（`pre_reconcile`、`post_output`）
 
+[0.10.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Xm798/bean-sieve/releases/tag/v0.7.0
