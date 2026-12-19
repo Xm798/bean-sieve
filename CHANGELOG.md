@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Capital One 信用卡：解析印有 NO ACTIVITY FOR THIS BILLING PERIOD 的账单
 - 浦发银行借记卡：缺少账单标题或某个列标题时报错并给出文件名；按表头文字定位各列，结果不再随 PyMuPDF 版本变化
 - 中国银行信用卡：交易描述不再随 PyMuPDF 版本变化，折行的描述按印刷顺序读出
+- 京东：按「交易时间」表头定位数据行，说明行数变化不再丢行；带引号且含逗号的字段不再错位；找不到表头时报错并给出文件名
+- 美团：按「交易创建时间」表头定位数据行，说明行数变少不再丢行；找不到表头时报错并给出文件名
+- 美团：解析失败和未知收/支的行记入丢弃行统计，`--strict` 可检出
 
 ### 其他
 

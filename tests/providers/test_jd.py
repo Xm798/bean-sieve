@@ -1,6 +1,8 @@
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from bean_sieve.providers.payment.jd import JDProvider
 
 
@@ -199,3 +201,61 @@ class TestJDProvider:
         wrong_ext = tmp_path / "京东交易流水.txt"
         wrong_ext.write_text("", encoding="utf-8")
         assert not JDProvider.can_handle(wrong_ext)
+
+
+JD_COLUMNS = "交易时间,商户名称,交易说明,金额,收/付款方式,交易状态,收/支,交易分类,交易订单号,商家订单号,备注"
+
+
+def _jd_row(day: str, title: str = "item-a", amount: str = "10.00") -> str:
+    return (
+        f"2030-01-{day} 10:00:00\t,payee-a,{title},{amount},京东白条,"
+        "交易成功,支出,cat-a,100\t,200\t,\n"
+    )
+
+
+def _write_jd(tmp_path: Path, preamble_lines: int, rows: str) -> Path:
+    path = tmp_path / "jd.csv"
+    preamble = "".join(f"info line {i}\n" for i in range(preamble_lines))
+    path.write_text(preamble + JD_COLUMNS + "\n" + rows, encoding="utf-8")
+    return path
+
+
+class TestJDHeaderSearch:
+    @pytest.mark.parametrize("preamble_lines", [3, 21, 25])
+    def test_any_preamble_length(self, tmp_path: Path, preamble_lines: int) -> None:
+        rows = _jd_row("02") + _jd_row("03") + _jd_row("04")
+        provider = JDProvider()
+        txns = provider.parse(_write_jd(tmp_path, preamble_lines, rows))
+
+        assert [t.date.day for t in txns] == [2, 3, 4]
+        first_data_line = preamble_lines + 2
+        assert [t.source_line for t in txns] == list(
+            range(first_data_line, first_data_line + 3)
+        )
+
+    def test_drop_source_line_follows_header(self, tmp_path: Path) -> None:
+        rows = _jd_row("02") + "2030-01-03 10:00:00\t,payee-a,item-b\n"
+        provider = JDProvider()
+        provider.parse(_write_jd(tmp_path, 5, rows))
+
+        (drop,) = provider.dropped_rows
+        assert drop.source_line == 8
+
+    def test_quoted_field_with_comma(self, tmp_path: Path) -> None:
+        rows = (
+            '2030-01-02 10:00:00\t,"payee-a, branch",item-a,10.00,京东白条,'
+            "交易成功,支出,cat-a,100\t,200\t,\n"
+        )
+        txns = JDProvider().parse(_write_jd(tmp_path, 4, rows))
+
+        assert len(txns) == 1
+        assert txns[0].payee == "payee-a, branch"
+        assert txns[0].amount == Decimal("10.00")
+        assert txns[0].order_id == "100"
+
+    def test_missing_header_raises(self, tmp_path: Path) -> None:
+        path = tmp_path / "jd.csv"
+        path.write_text("info line\nanother line\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="jd.csv"):
+            JDProvider().parse(path)

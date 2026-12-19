@@ -10,8 +10,9 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 
-from ...core.types import Transaction
+from ...core.types import DropReason, Transaction
 from .. import register_provider
+from .._tabular import find_csv_header_line, read_text_lines
 from ..base import BaseProvider
 from ._utils import extract_card_last4
 
@@ -25,8 +26,10 @@ class MeituanTxType(StrEnum):
     EMPTY = ""
 
 
-# The column header row is at index 19; data rows start at index 20.
-MEITUAN_HEADER_LINES = 20
+# The summary block above the column header varies in length.
+_HEADER_CELL = "交易创建时间"
+
+_COLUMNS_THROUGH_PAID_AMOUNT = 8
 
 # Date only, unlike Alipay and WeChat: 起始时间：[2025-01-01] 终止时间：[2025-01-31]
 STATEMENT_PERIOD_REGEX = re.compile(
@@ -41,7 +44,8 @@ class MeituanProvider(BaseProvider):
     Provider for Meituan (美团) statement CSV files.
 
     Meituan exports statements as UTF-8 (with BOM) CSV files with:
-    - 20 header lines (metadata, statistics, tips, section title, column header)
+    - A preamble (metadata, statistics, tips, section title) of varying length,
+      then the column header row, found by its first cell 交易创建时间
     - Data columns:
       0: 交易创建时间 (Creation time)
       1: 交易成功时间 (Success time)
@@ -69,42 +73,44 @@ class MeituanProvider(BaseProvider):
     filename_keywords = ["美团"]
     content_keywords = ["美团交易账单明细"]
     refund_by_tag = True
+    reports_drops = True
 
     _extract_card_last4 = staticmethod(extract_card_last4)
 
     def parse(self, file_path: Path) -> list[Transaction]:
+        self._reset_drops()
         transactions: list[Transaction] = []
 
-        with open(file_path, encoding="utf-8-sig", newline="") as f:
-            content = f.read()
+        lines = read_text_lines(file_path)
+        header_idx = find_csv_header_line(lines, _HEADER_CELL)
+        if header_idx is None:
+            raise ValueError(f"No {_HEADER_CELL} header row in {file_path}")
 
-        lines = content.splitlines()
+        statement_period = self._extract_statement_period("".join(lines[:header_idx]))
 
-        header_text = "\n".join(lines[:MEITUAN_HEADER_LINES])
-        statement_period = self._extract_statement_period(header_text)
-
-        reader = csv.reader(lines)
-
-        for line_num, row in enumerate(reader):
-            if line_num < MEITUAN_HEADER_LINES:
+        reader = csv.reader(lines[header_idx + 1 :])
+        for line_num, row in enumerate(reader, start=header_idx + 2):
+            if not row or all(not cell.strip() for cell in row):
                 continue
 
-            if not row or len(row) < 8:
-                continue
-
-            # Guards against a header block longer than MEITUAN_HEADER_LINES.
-            if row[0].strip() == "交易创建时间":
+            if len(row) < _COLUMNS_THROUGH_PAID_AMOUNT:
+                self._drop(
+                    DropReason.PARSE_ERROR,
+                    row,
+                    file_path,
+                    line_num,
+                    f"too few columns ({len(row)})",
+                )
                 continue
 
             try:
-                txn = self._parse_row(row, file_path, line_num + 1, statement_period)
-                if txn:
-                    transactions.append(txn)
+                txn = self._parse_row(row, file_path, line_num, statement_period)
             except Exception as e:
-                logging.warning(
-                    f"Failed to parse line {line_num + 1} in {file_path}: {e}"
-                )
+                logging.warning(f"Failed to parse line {line_num} in {file_path}: {e}")
+                self._drop(DropReason.PARSE_ERROR, row, file_path, line_num, str(e))
                 continue
+            if txn:
+                transactions.append(txn)
 
         return transactions
 
@@ -130,8 +136,22 @@ class MeituanProvider(BaseProvider):
         merchant_id = row[9] if len(row) > 9 else ""
         remarks = row[10] if len(row) > 10 else ""
 
-        direction = self._get_direction(direction_str)
+        try:
+            direction = MeituanTxType(direction_str)
+        except ValueError:
+            self._drop(
+                DropReason.UNKNOWN_TX_TYPE, row, file_path, line_num, direction_str
+            )
+            return None
+        # A blank 收/支 and 不计收支 are deliberate skips.
         if direction in (MeituanTxType.EMPTY, MeituanTxType.NEUTRAL):
+            self._drop(
+                DropReason.TYPE_FILTER,
+                row,
+                file_path,
+                line_num,
+                direction_str or "empty 收/支",
+            )
             return None
 
         time_str = success_time_str or create_time_str
@@ -140,6 +160,13 @@ class MeituanProvider(BaseProvider):
         # 实付金额 is what left the account; 订单金额 is before discounts.
         amount = self._parse_amount(paid_amount_str)
         if amount is None:
+            self._drop(
+                DropReason.PARSE_ERROR,
+                row,
+                file_path,
+                line_num,
+                f"unreadable 实付金额 {paid_amount_str!r}",
+            )
             return None
 
         # Expenses are positive, income negative.
@@ -195,12 +222,21 @@ class MeituanProvider(BaseProvider):
         except (InvalidOperation, ValueError):
             return None
 
-    def _get_direction(self, direction_str: str) -> MeituanTxType:
-        direction_str = direction_str.strip()
-        try:
-            return MeituanTxType(direction_str)
-        except ValueError:
-            return MeituanTxType.EMPTY
+    def _drop(
+        self,
+        reason: DropReason,
+        row: list[str],
+        file_path: Path,
+        line_num: int,
+        detail: str,
+    ) -> None:
+        self._record_drop(
+            reason,
+            raw=",".join(row),
+            source_file=file_path,
+            source_line=line_num,
+            detail=detail,
+        )
 
     def _extract_statement_period(self, header_text: str) -> tuple[date, date] | None:
         match = STATEMENT_PERIOD_REGEX.search(header_text)

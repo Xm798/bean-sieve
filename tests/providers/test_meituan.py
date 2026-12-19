@@ -2,6 +2,9 @@ from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
+from bean_sieve.core.types import DropReason
 from bean_sieve.providers.payment.meituan import MeituanProvider
 
 # 20 header lines (indices 0-18 metadata/tips/section, index 19 column header),
@@ -167,3 +170,81 @@ class TestMeituanProvider:
         )
         sample = _write(tmp_path, rows)
         assert MeituanProvider.can_handle(sample)
+
+
+COLUMNS = HEADER.splitlines()[-1]
+
+
+def _row(day: str, direction: str = "支出", paid: str = "¥10.00") -> str:
+    return (
+        f"2030-01-{day} 10:00:00,2030-01-{day} 10:00:05,支付,payee-a-item,"
+        f"{direction},美团月付,¥10.00,{paid},TX{day}\t,MC{day}\t,/\n"
+    )
+
+
+def _write_with_preamble(tmp_path: Path, preamble_lines: int, rows: str) -> Path:
+    path = tmp_path / "美团账单.csv"
+    preamble = "起始时间：[2030-01-01] 终止时间：[2030-01-31]\n" + "".join(
+        f"info line {i}\n" for i in range(preamble_lines - 1)
+    )
+    path.write_text(preamble + COLUMNS + "\n" + rows, encoding="utf-8-sig")
+    return path
+
+
+class TestMeituanHeaderSearch:
+    @pytest.mark.parametrize("preamble_lines", [5, 19, 22])
+    def test_any_preamble_length(self, tmp_path: Path, preamble_lines: int) -> None:
+        rows = _row("02") + _row("03") + _row("04")
+        txns = MeituanProvider().parse(
+            _write_with_preamble(tmp_path, preamble_lines, rows)
+        )
+
+        assert [t.date.day for t in txns] == [2, 3, 4]
+        first_data_line = preamble_lines + 2
+        assert [t.source_line for t in txns] == list(
+            range(first_data_line, first_data_line + 3)
+        )
+        assert txns[0].statement_period == (date(2030, 1, 1), date(2030, 1, 31))
+
+    def test_missing_header_raises(self, tmp_path: Path) -> None:
+        path = tmp_path / "美团账单.csv"
+        path.write_text("info line\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="美团账单.csv"):
+            MeituanProvider().parse(path)
+
+
+class TestMeituanDroppedRows:
+    def test_drops_recorded_with_reasons(self, tmp_path: Path) -> None:
+        rows = (
+            _row("02")
+            + _row("03", direction="不计收支")
+            + _row("04", direction="")
+            + _row("05", direction="其他")
+            + _row("06", paid="n/a")
+            + "\n"
+            + "short,row\n"
+            + "bad-time,bad-time,支付,payee-a-item,支出,美团月付,¥10.00,¥10.00,TX\t,MC\t,/\n"
+        )
+        provider = MeituanProvider()
+        txns = provider.parse(_write_with_preamble(tmp_path, 6, rows))
+
+        assert len(txns) == 1
+        drops = provider.dropped_rows
+        assert [(d.reason, d.source_line) for d in drops] == [
+            (DropReason.TYPE_FILTER, 9),
+            (DropReason.TYPE_FILTER, 10),
+            (DropReason.UNKNOWN_TX_TYPE, 11),
+            (DropReason.PARSE_ERROR, 12),
+            (DropReason.PARSE_ERROR, 14),
+            (DropReason.PARSE_ERROR, 15),
+        ]
+        assert all(d.provider == "meituan" for d in drops)
+
+    def test_drops_reset_between_parses(self, tmp_path: Path) -> None:
+        provider = MeituanProvider()
+        path = _write_with_preamble(tmp_path, 6, _row("03", direction="不计收支"))
+        provider.parse(path)
+        provider.parse(path)
+
+        assert len(provider.dropped_rows) == 1

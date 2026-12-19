@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import logging
 import re
 from datetime import datetime
@@ -10,8 +11,19 @@ from pathlib import Path
 
 from ...core.types import DropReason, Transaction
 from .. import register_provider
-from .._tabular import looks_like_date
+from .._tabular import find_csv_header_line, looks_like_date, read_text_lines
 from ..base import BaseProvider
+
+_HEADER_CELL = "交易时间"
+
+
+def _normalize(line: str) -> str:
+    # "datetime\t,field,...,field\t,field\t,field,": the TABs sit inside cells.
+    return line.strip().replace("\t", "")
+
+
+def _split_csv(line: str) -> list[str]:
+    return [cell.strip() for cell in next(csv.reader([line]))]
 
 
 @register_provider
@@ -21,8 +33,9 @@ class JDProvider(BaseProvider):
 
     File format:
     - Encoding: UTF-8 with BOM
-    - 20 lines of export info and tips, a blank line, then the column header on
-      line 22
+    - Export info and tips, then the column header row, found by its first cell
+      交易时间 so the preamble may grow or shrink; a file without one raises
+    - Rows are read with the ``csv`` module, so a quoted field may hold commas
     - 交易时间 and the two order-ID cells end with a TAB before their comma
     - Columns: 交易时间, 商户名称, 交易说明, 金额, 收/付款方式, 交易状态, 收/支, 交易分类, 交易订单号, 商家订单号, 备注
     """
@@ -39,63 +52,55 @@ class JDProvider(BaseProvider):
         self._reset_drops()
         transactions = []
 
-        with open(file_path, encoding="utf-8-sig") as f:
-            for _ in range(20):
-                next(f, None)
+        lines = read_text_lines(file_path)
+        header_idx = find_csv_header_line(lines, _HEADER_CELL)
+        if header_idx is None:
+            raise ValueError(f"No {_HEADER_CELL} header row in {file_path}")
+        columns = _split_csv(_normalize(lines[header_idx]))
 
-            next(f, None)
-
-            header_line = next(f, None)
-            if not header_line:
-                return transactions
-
-            columns = [col.strip() for col in header_line.strip().split(",")]
-
-            for line_num, line in enumerate(f, start=23):
-                # "datetime\t,field,...,field\t,field\t,field,"
-                normalized = line.strip().replace("\t", "")
-                if not normalized:
+        for line_num, line in enumerate(lines[header_idx + 1 :], start=header_idx + 2):
+            normalized = _normalize(line)
+            if not normalized:
+                continue
+            try:
+                row_data = _split_csv(normalized)
+                if not looks_like_date(row_data[0]):
                     continue
-                try:
-                    row_data = [field.strip() for field in normalized.split(",")]
-                    if not looks_like_date(row_data[0]):
-                        continue
 
-                    while row_data and row_data[-1] == "":
-                        row_data.pop()
+                while row_data and row_data[-1] == "":
+                    row_data.pop()
 
-                    # An empty 备注 is dropped with the trailing fields above.
-                    if len(row_data) < len(columns) - 1:
-                        logging.warning(
-                            f"Line {line_num}: too few columns "
-                            f"(expected at least {len(columns) - 1}, got {len(row_data)})"
-                        )
-                        self._record_drop(
-                            DropReason.PARSE_ERROR,
-                            raw=normalized,
-                            source_file=file_path,
-                            source_line=line_num,
-                            detail=f"too few columns ({len(row_data)})",
-                        )
-                        continue
-
-                    while len(row_data) < len(columns):
-                        row_data.append("")
-
-                    row = dict(zip(columns, row_data))
-                    tx = self._parse_row(row, file_path, line_num, normalized)
-                    if tx:
-                        transactions.append(tx)
-                except Exception as e:
-                    logging.warning(f"Failed to parse line {line_num}: {e}")
+                # An empty 备注 is dropped with the trailing fields above.
+                if len(row_data) < len(columns) - 1:
+                    logging.warning(
+                        f"Line {line_num}: too few columns "
+                        f"(expected at least {len(columns) - 1}, got {len(row_data)})"
+                    )
                     self._record_drop(
                         DropReason.PARSE_ERROR,
                         raw=normalized,
                         source_file=file_path,
                         source_line=line_num,
-                        detail=str(e),
+                        detail=f"too few columns ({len(row_data)})",
                     )
                     continue
+
+                while len(row_data) < len(columns):
+                    row_data.append("")
+
+                row = dict(zip(columns, row_data))
+                tx = self._parse_row(row, file_path, line_num, normalized)
+                if tx:
+                    transactions.append(tx)
+            except Exception as e:
+                logging.warning(f"Failed to parse line {line_num}: {e}")
+                self._record_drop(
+                    DropReason.PARSE_ERROR,
+                    raw=normalized,
+                    source_file=file_path,
+                    source_line=line_num,
+                    detail=str(e),
+                )
 
         return transactions
 
