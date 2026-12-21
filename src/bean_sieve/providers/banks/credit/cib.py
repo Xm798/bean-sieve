@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -10,6 +11,8 @@ from pathlib import Path
 from ....core.types import Transaction
 from ... import register_provider
 from ...base import BaseProvider
+
+logger = logging.getLogger(__name__)
 
 
 @register_provider
@@ -47,6 +50,13 @@ class CIBCreditProvider(BaseProvider):
                 txn = self._parse_row(row, card_last4, file_path, idx + 1)
                 if txn:
                     transactions.append(txn)
+
+        if any(txn.card_last4 is None for txn in transactions):
+            logger.warning(
+                "%s: cib_credit found no card number (卡号末四位); "
+                "the rows carry no card",
+                file_path,
+            )
 
         self.assign_statement_periods(transactions, statement_period)
         return transactions

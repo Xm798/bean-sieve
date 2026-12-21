@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -326,3 +327,46 @@ class TestCIBStatementPeriod:
         assert len(transactions) == 2
         for txn in transactions:
             assert txn.statement_period == (date(2030, 1, 8), date(2030, 2, 7))
+
+
+class TestCIBMissingCardNumber:
+    def test_warns_once_when_no_card_number(self, tmp_path, caplog):
+        html = """<html><body>
+<table id="detail_table_1">
+    <tr id="detail_tr_1">
+        <td><span id="detail_tdate_1">2030-01-02</span></td>
+        <td><span id="detail_adate_1">2030-01-02</span></td>
+        <td><span id="detail_desc1_1">desc-a</span></td>
+        <td></td>
+        <td><span id="detail_tamt_1">10.00</span></td>
+    </tr>
+    <tr id="detail_tr_1">
+        <td><span id="detail_tdate_1">2030-01-03</span></td>
+        <td><span id="detail_adate_1">2030-01-03</span></td>
+        <td><span id="detail_desc1_1">desc-b</span></td>
+        <td></td>
+        <td><span id="detail_tamt_1">20.00</span></td>
+    </tr>
+</table>
+</body></html>"""
+        path = tmp_path / "兴业银行信用卡-damaged.eml"
+        path.write_text(create_cib_eml(html), encoding="utf-8")
+
+        with caplog.at_level(logging.WARNING):
+            txns = CIBCreditProvider().parse(path)
+
+        assert len(txns) == 2
+        assert all(t.card_last4 is None for t in txns)
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert path.name in message
+        assert "cib_credit" in message
+        assert "卡号末四位" in message
+        assert "10.00" not in message
+
+    def test_no_warning_with_card_number(self, cib_eml_file, caplog):
+        with caplog.at_level(logging.WARNING):
+            CIBCreditProvider().parse(cib_eml_file)
+
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
