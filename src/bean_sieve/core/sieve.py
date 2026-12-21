@@ -12,6 +12,7 @@ from beancount.core.convert import get_weight
 from beancount.core.data import Directive, Posting, TxnPosting
 from beancount.core.data import Transaction as BeanTransaction
 
+from .match_groups import eligible_groups, group_sum
 from .metadata_keys import REBATE_TOPUP_MATCH
 from .types import MatchDiagnostic, MatchResult, MetaDiagnostic, Transaction
 
@@ -176,6 +177,10 @@ class Sieve:
         With ``ambiguous_check``, a row without a target account whose match
         had viable candidates in other ledger transactions yields a
         MatchDiagnostic.
+
+        The rows of an eligible group (``core/match_groups.py``) match one
+        posting each when every one finds its own, else together one posting
+        at their sum, which they then share in ``matched``.
         """
         transactions = list(transactions)
         matched: list[tuple[Transaction, TxnPosting]] = []
@@ -184,6 +189,34 @@ class Sieve:
         match_diagnostics: list[MatchDiagnostic] = []
         used_ledger_entries: set[int] = set()
 
+        found: list[tuple[TxnPosting | None, int]] = [(None, 0)] * len(transactions)
+        groups = eligible_groups(transactions, lambda t: t.account)
+        grouped = {i for group in groups for i in group}
+
+        def find(i: int, by_cost: bool) -> None:
+            match, n_others = self._find_match(
+                transactions[i],
+                used_ledger_entries,
+                meta_check=meta_check,
+                ambiguous_check=ambiguous_check,
+                by_cost=by_cost,
+            )
+            found[i] = (match, n_others)
+            if match:
+                used_ledger_entries.add(id(match))
+
+        # An order id is the strongest evidence, so group members claim their
+        # order postings before any row competes on amount.
+        hit_by_order_id = [
+            self._match_group_order_ids(
+                [transactions[i] for i in group],
+                group,
+                found,
+                used_ledger_entries,
+            )
+            for group in groups
+        ]
+
         # A rebate top-up row can also fall back to the rebate sums, so it
         # picks after every exact-only row has taken its posting; the results
         # are reported in statement order regardless.
@@ -191,46 +224,78 @@ class Sieve:
             range(len(transactions)),
             key=lambda i: _has_gross_fallback(transactions[i]),
         )
-        found: list[tuple[TxnPosting | None, int]] = [(None, 0)] * len(transactions)
+        for i in order:
+            if i not in grouped and not _has_gross_fallback(transactions[i]):
+                find(i, by_cost=False)
+
+        # A group goes after the ordinary rows: a posting at one member's
+        # amount may belong to an unrelated row, while a posting at the
+        # group's sum belongs to nobody else.
+        for group, order_id_hit in zip(groups, hit_by_order_id, strict=True):
+            remaining = [i for i in group if found[i][0] is None]
+            if not remaining:
+                continue
+            if self._match_group_per_row(
+                transactions,
+                remaining,
+                found,
+                used_ledger_entries,
+                meta_check=meta_check,
+                ambiguous_check=ambiguous_check,
+            ):
+                continue
+            if not order_id_hit:
+                members = [transactions[i] for i in group]
+                match, n_others = self._find_match(
+                    group_sum(members),
+                    used_ledger_entries,
+                    meta_check=meta_check,
+                    ambiguous_check=ambiguous_check,
+                )
+                if match:
+                    used_ledger_entries.add(id(match))
+                    for k, i in enumerate(group):
+                        found[i] = (match, n_others if k == 0 else 0)
+                    continue
+            for i in remaining:
+                find(i, by_cost=False)
+
+        for i in order:
+            if i not in grouped and _has_gross_fallback(transactions[i]):
+                find(i, by_cost=False)
+
         # Matching a priced posting by its cost is a fallback for statements
         # that cannot show the units currency. It runs once every row had its
         # chance at a units match, so an exchange posting's cost never takes the
         # posting a same-sized payment in the price currency was booked to.
-        for by_cost in (False, True):
-            for i in order:
-                if found[i][0] is not None:
-                    continue
-                match, n_others = self._find_match(
-                    transactions[i],
-                    used_ledger_entries,
-                    meta_check=meta_check,
-                    ambiguous_check=ambiguous_check,
-                    by_cost=by_cost,
-                )
-                found[i] = (match, n_others)
-                if match:
-                    used_ledger_entries.add(id(match))
+        for i in order:
+            if found[i][0] is None:
+                find(i, by_cost=True)
 
+        # Members of a group matched at its sum share one posting, which is
+        # diagnosed and settles its siblings once.
+        reported: set[int] = set()
         for txn, (match, n_others) in zip(transactions, found, strict=True):
-            if match:
-                matched.append((txn, match))
-                if meta_check:
-                    diag = self._diagnose_meta(txn, match)
-                    if diag is not None:
-                        diagnostics.append(diag)
-                if n_others:
-                    match_diagnostics.append(
-                        self._diagnose_ambiguous(txn, match, n_others)
-                    )
-                # Only an order_id match leaves the row's account: _is_match
-                # rejects postings on any other.
-                if txn.account and match.posting.account != txn.account:
-                    match_diagnostics.append(self._diagnose_other_account(txn, match))
-            else:
+            if not match:
                 missing.append(txn)
+                continue
+            matched.append((txn, match))
+            if id(match) in reported:
+                continue
+            reported.add(id(match))
+            if meta_check:
+                diag = self._diagnose_meta(txn, match)
+                if diag is not None:
+                    diagnostics.append(diag)
+            if n_others:
+                match_diagnostics.append(self._diagnose_ambiguous(txn, match, n_others))
+            # Only an order_id match leaves the row's account: _is_match
+            # rejects postings on any other.
+            if txn.account and match.posting.account != txn.account:
+                match_diagnostics.append(self._diagnose_other_account(txn, match))
 
         exempt = self._settled_offsetting_postings(
-            [entry for _, entry in matched],
+            list({id(entry): entry for _, entry in matched}.values()),
             used_ledger_entries,
             covered_accounts,
             covered_groups,
@@ -344,6 +409,79 @@ class Sieve:
             return False
         return any(start <= entry_date <= end for start, end in covered_ranges[account])
 
+    def _order_id_match(self, txn: Transaction, used: set[int]) -> TxnPosting | None:
+        if not txn.order_id:
+            return None
+        linked = self._order_id_index.get(txn.order_id, [])
+        # A transfer or conversion carries one order id on a posting per
+        # account and currency, and the row settles the one on its own
+        # account. An order with no posting there was booked elsewhere.
+        own = [entry for entry in linked if entry.posting.account == txn.account]
+        unused = [entry for entry in own or linked if id(entry) not in used]
+        if not unused:
+            return None
+        return min(unused, key=lambda entry: _currency_rank(txn, entry))
+
+    def _match_group_order_ids(
+        self,
+        members: list[Transaction],
+        indices: list[int],
+        found: list[tuple[TxnPosting | None, int]],
+        used: set[int],
+    ) -> bool:
+        """Give each member its unused order-id posting; True when any got one.
+
+        A posting at the group's sum, rather than at its own member's amount,
+        books the whole payment under that member's order id, so every member
+        still unmatched shares it.
+        """
+        total = group_sum(members)
+        hits: list[tuple[Transaction, TxnPosting]] = []
+        for txn, i in zip(members, indices, strict=True):
+            entry = self._order_id_match(txn, used)
+            if entry is not None:
+                found[i] = (entry, 0)
+                used.add(id(entry))
+                hits.append((txn, entry))
+        for txn, entry in hits:
+            units = entry.posting.units
+            if units is None or not isinstance(units.number, Decimal):
+                continue
+            if self._amount_matches(
+                total, units.number, units.currency, None
+            ) and not self._amount_matches(txn, units.number, units.currency, None):
+                for i in indices:
+                    if found[i][0] is None:
+                        found[i] = (entry, 0)
+                break
+        return bool(hits)
+
+    def _match_group_per_row(
+        self,
+        transactions: list[Transaction],
+        indices: list[int],
+        found: list[tuple[TxnPosting | None, int]],
+        used: set[int],
+        meta_check: bool,
+        ambiguous_check: bool,
+    ) -> bool:
+        """Match every listed member to a distinct posting at its own amount,
+        or none of them; True when all matched."""
+        taken = set(used)
+        picks: list[tuple[int, TxnPosting, int]] = []
+        for i in indices:
+            chosen, n_others = self._pick(
+                transactions[i], taken, meta_check, ambiguous_check, gross=False
+            )
+            if chosen is None:
+                return False
+            taken.add(id(chosen))
+            picks.append((i, chosen, n_others))
+        for i, chosen, n_others in picks:
+            found[i] = (chosen, n_others)
+            used.add(id(chosen))
+        return True
+
     def _find_match(
         self,
         txn: Transaction,
@@ -365,15 +503,8 @@ class Sieve:
         """
         # order_id is a strong key, so its match is never reported as
         # ambiguous.
-        if txn.order_id:
-            linked = self._order_id_index.get(txn.order_id, [])
-            # A transfer or conversion carries one order id on a posting per
-            # account and currency, and the row settles the one on its own
-            # account. An order with no posting there was booked elsewhere.
-            own = [entry for entry in linked if entry.posting.account == txn.account]
-            unused = [entry for entry in own or linked if id(entry) not in used]
-            if unused:
-                return min(unused, key=lambda entry: _currency_rank(txn, entry)), 0
+        if (entry := self._order_id_match(txn, used)) is not None:
+            return entry, 0
 
         # A flagged gross row tries the rebate sums only after every exact
         # candidate failed: an exact posting is the stronger evidence, and the

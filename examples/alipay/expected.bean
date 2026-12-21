@@ -39,11 +39,16 @@
     Assets:Alipay:Balance  100.00 CNY
     Income:FIXME  -100.00 CNY
 
-2030-03-10 ! "store-g" "item-g1/item-g2"
+2030-03-10 ! "store-g" "item-g1等2件"
     time: "15:00:00"
     source: "alipay"
     Assets:Alipay:Balance  -25.00 CNY
-    Expenses:FIXME  25.00 CNY
+    Expenses:FIXME  10.00 CNY
+        narration: "item-g1"
+        order_id: "2030031000000007"
+    Expenses:FIXME  15.00 CNY
+        narration: "item-g2"
+        order_id: "2030031000000008"
 
 2030-03-11 * "余额宝" "余额宝-转入"
     time: "09:00:00"
@@ -67,7 +72,7 @@
     Income:FIXME  -12.00 CNY
 
 ; --- Summary ---
-; Matched: 1, Missing: 9, Extra: 1, Ignored refund pairs: 1
+; Matched: 1, Missing: 10, Extra: 1, Ignored refund pairs: 1
 
 ; ============================================================
 ; Ignored refund pairs (1)

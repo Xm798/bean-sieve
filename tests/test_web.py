@@ -85,16 +85,16 @@ def test_reconcile_returns_cli_categories_and_output(
 
     assert result["summary"] == {
         "matched": 1,
-        "missing": 9,
+        "missing": 10,
         "extra": 1,
         "ignored_refund_pairs": 1,
         "ambiguous": 0,
         "other_account": 0,
         "dropped": {"status_filter": 1},
-        "categorization": {"fixme": 4, "rule": 5},
+        "categorization": {"fixme": 5, "rule": 5},
     }
     assert len(result["matched"]) == 1
-    assert len(result["missing"]) == 9
+    assert len(result["missing"]) == 10
     assert len(result["extra"]) == 1
     assert [row["reason"] for row in result["dropped"]] == ["status_filter"]
 

@@ -262,6 +262,9 @@ class ReconcileResult(BaseModel):
     coverage: InstanceOf[CoverageSelection] | None = None
     dropped_rows: list[DroppedRow] = Field(default_factory=list)
     unreported_providers: list[str] = Field(default_factory=list)
+    # Rows of `processed` that one payment settled and no ledger entry
+    # matched, each written as one entry (see core/match_groups.py).
+    pending_groups: list[list[Transaction]] = Field(default_factory=list)
 
     @computed_field
     @property

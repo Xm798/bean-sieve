@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bean_sieve.core.metadata_keys import REBATE_TOPUP_MATCH
+from bean_sieve.core.metadata_keys import MATCH_GROUP, REBATE_TOPUP_MATCH
 from bean_sieve.providers import auto_detect_provider, get_provider
 from bean_sieve.providers.payment.alipay import AlipayProvider
 from tests.helpers import alipay_preamble, write_alipay_csv
@@ -446,39 +446,6 @@ def test_card_last4_ignores_non_trailing_digits():
     assert provider._extract_card_last4("某卡(12345)") is None
 
 
-def test_merge_transactions_preserves_card_last4():
-    from datetime import date
-    from decimal import Decimal
-
-    from bean_sieve.core.types import Transaction
-    from bean_sieve.providers.payment.alipay import AlipayProvider
-
-    provider = AlipayProvider()
-    t1 = Transaction(
-        date=date(2025, 3, 15),
-        amount=Decimal("10.00"),
-        currency="CNY",
-        description="商品A",
-        payee="商家",
-        card_last4="1234",
-        order_id="ORDER1",
-        provider="alipay",
-    )
-    t2 = Transaction(
-        date=date(2025, 3, 15),
-        amount=Decimal("20.00"),
-        currency="CNY",
-        description="商品B",
-        payee="商家",
-        card_last4="1234",
-        order_id="ORDER1",
-        provider="alipay",
-    )
-    merged = provider._merge_transactions([t1, t2])
-    assert merged.card_last4 == "1234"
-    assert merged.amount == Decimal("30.00")
-
-
 def _parse_rows(tmp_path: Path, rows: list[str]):
     return AlipayProvider().parse(write_alipay_csv(tmp_path, rows))
 
@@ -547,11 +514,12 @@ def _same_second(**overrides):
         "card_last4": "1234",
         "provider": "alipay",
         "source_file": Path("a.csv"),
+        "metadata": {"tx_type": "支出", "method": "bank-a信用卡(1234)"},
     }
     return Transaction(**{**base, **overrides})
 
 
-class TestPreReconcileMerge:
+class TestPreReconcileGroups:
     @staticmethod
     def _run(txns):
         from bean_sieve.core.types import ReconcileContext
@@ -559,24 +527,201 @@ class TestPreReconcileMerge:
         ctx = ReconcileContext(statement_paths=[])
         return AlipayProvider().pre_reconcile(txns, ctx)
 
-    def test_merged_row_keeps_links_and_period(self):
-        period = (date(2030, 3, 1), date(2030, 3, 31))
-        t1 = _same_second(links=["o1"], statement_period=period)
-        t2 = _same_second(description="item-b", links=["o1", "o2"])
-        (merged,) = self._run([t1, t2])
-        assert merged.amount == Decimal("20.00")
-        assert merged.links == ["o1", "o2"]
-        assert merged.statement_period == period
+    def test_same_second_purchases_are_tagged_not_merged(self):
+        t1 = _same_second(source_line=5, description="item-a long description")
+        t2 = _same_second(source_line=6, amount=Decimal("20.00"), order_id="o2")
+        t3 = _same_second(time=time(10, 0, 1))
+        out = self._run([t1, t2, t3])
 
-    def test_different_cards_are_not_merged(self):
+        assert [t.amount for t in out] == [
+            Decimal("10.00"),
+            Decimal("20.00"),
+            Decimal("10.00"),
+        ]
+        assert out[0].description == "item-a long description"
+        assert out[1].order_id == "o2"
+        assert out[0].metadata[MATCH_GROUP] == ("a.csv:5", 2)
+        assert out[1].metadata[MATCH_GROUP] == ("a.csv:5", 2)
+        assert MATCH_GROUP not in out[2].metadata
+
+    def test_different_cards_are_not_grouped(self):
         t1 = _same_second(card_last4="1234")
         t2 = _same_second(card_last4="5678")
-        assert len(self._run([t1, t2])) == 2
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
 
-    def test_different_files_are_not_merged(self):
+    def test_different_files_are_not_grouped(self):
         t1 = _same_second(source_file=Path("a.csv"))
         t2 = _same_second(source_file=Path("b.csv"))
-        assert len(self._run([t1, t2])) == 2
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
+
+    def test_different_methods_are_not_grouped(self):
+        t1 = _same_second(
+            card_last4=None, metadata={"tx_type": "支出", "method": "余额"}
+        )
+        t2 = _same_second(
+            card_last4=None, metadata={"tx_type": "支出", "method": "花呗"}
+        )
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
+
+    def test_expense_and_income_are_not_grouped(self):
+        t1 = _same_second()
+        t2 = _same_second(
+            amount=Decimal("-10.00"),
+            metadata={"tx_type": "收入", "method": "bank-a信用卡(1234)"},
+        )
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
+
+    def test_income_rows_group_apart_from_expense_rows(self):
+        income = {"tx_type": "收入", "method": "bank-a信用卡(1234)"}
+        out = self._run(
+            [
+                _same_second(source_line=5, amount=Decimal("-10.00"), metadata=income),
+                _same_second(source_line=6),
+                _same_second(source_line=7, amount=Decimal("-20.00"), metadata=income),
+            ]
+        )
+
+        assert out[0].metadata[MATCH_GROUP] == ("a.csv:5", 2)
+        assert MATCH_GROUP not in out[1].metadata
+        assert out[2].metadata[MATCH_GROUP] == ("a.csv:5", 2)
+
+    def test_income_and_neutral_rows_are_not_grouped(self):
+        t1 = _same_second(
+            card_last4=None,
+            amount=Decimal("-10.00"),
+            metadata={"tx_type": "收入", "method": "余额"},
+        )
+        t2 = _same_second(
+            card_last4=None, metadata={"tx_type": "不计收支", "method": "余额"}
+        )
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
+
+    def test_neutral_rows_are_not_grouped(self):
+        neutral = {"tx_type": "不计收支", "method": "余额宝"}
+        t1 = _same_second(card_last4=None, metadata=neutral)
+        t2 = _same_second(card_last4=None, metadata=neutral)
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
+
+    def test_rebate_topup_rows_are_not_grouped(self):
+        flagged = {
+            "tx_type": "支出",
+            "method": "bank-a信用卡(1234)",
+            REBATE_TOPUP_MATCH: True,
+        }
+        t1 = _same_second(metadata=flagged)
+        t2 = _same_second(metadata=flagged)
+        assert all(MATCH_GROUP not in t.metadata for t in self._run([t1, t2]))
+
+
+YUEBAO_CONFIG = """\
+defaults:
+  currency: CNY
+  date_tolerance: 0
+
+account_mappings:
+  - pattern: "余额宝"
+    account: Assets:Alipay:Yuebao
+  - pattern: "余额"
+    account: Assets:Alipay:Balance
+  - pattern: "bank-a信用卡"
+    account: Liabilities:CreditCard:A
+"""
+
+YUEBAO_LEDGER = """\
+2020-01-01 open Assets:Alipay:Yuebao CNY
+2020-01-01 open Assets:Alipay:Balance CNY
+2020-01-01 open Assets:Fund:A CNY
+2020-01-01 open Liabilities:CreditCard:A CNY
+2020-01-01 open Expenses:Shopping CNY
+2020-01-01 open Income:Transfer CNY
+"""
+
+
+class TestGroupsEndToEnd:
+    def test_same_second_redemptions_match_two_inflows(self, tmp_path):
+        from tests.helpers import run_full_reconcile
+
+        statement = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-03-15 10:00:00,投资理财,fund-a,,fund-a-卖出赎回,不计收支,"
+                "10.00,余额宝,交易成功,ORD201,,",
+                "2030-03-15 10:00:00,投资理财,fund-b,,fund-b-卖出赎回,不计收支,"
+                "20.00,余额宝,交易成功,ORD202,,",
+            ],
+        )
+        ledger = YUEBAO_LEDGER + "".join(
+            f"""
+2030-03-15 * "fund-{name}" "redeem"
+    Assets:Alipay:Yuebao  {amount} CNY
+    Assets:Fund:A  -{amount} CNY
+"""
+            for name, amount in (("a", "10.00"), ("b", "20.00"))
+        )
+
+        result = run_full_reconcile(tmp_path, [statement], YUEBAO_CONFIG, ledger)
+
+        assert [t.amount for t, _ in result.matched] == [
+            Decimal("-10.00"),
+            Decimal("-20.00"),
+        ]
+        assert len({id(p) for _, p in result.matched}) == 2
+        assert result.missing == []
+        assert [e.posting.account for e in result.extra] == []
+
+    def test_multi_item_purchase_matches_one_entry_at_the_sum(self, tmp_path):
+        from tests.helpers import run_full_reconcile
+
+        statement = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-03-16 10:00:00,日用百货,shop-a,,item-a,支出,10.00,"
+                "bank-a信用卡(1234),交易成功,ORD301,,",
+                "2030-03-16 10:00:00,日用百货,shop-a,,item-b,支出,20.00,"
+                "bank-a信用卡(1234),交易成功,ORD302,,",
+            ],
+        )
+        ledger = (
+            YUEBAO_LEDGER
+            + """
+2030-03-16 * "shop-a" "item-a item-b"
+    Liabilities:CreditCard:A  -30.00 CNY
+    Expenses:Shopping  30.00 CNY
+"""
+        )
+
+        result = run_full_reconcile(tmp_path, [statement], YUEBAO_CONFIG, ledger)
+
+        assert len(result.matched) == 2
+        assert result.matched[0][1] == result.matched[1][1]
+        assert result.missing == []
+        assert result.extra == []
+
+    def test_transfer_to_yuebao_is_an_inflow(self, tmp_path):
+        from tests.helpers import run_full_reconcile
+
+        statement = write_alipay_csv(
+            tmp_path,
+            [
+                "2030-03-17 10:00:00,投资理财,peer-a,,转账收款到余额宝,不计收支,"
+                "50.00,余额,交易成功,ORD401,,",
+            ],
+        )
+        ledger = (
+            YUEBAO_LEDGER
+            + """
+2030-03-17 * "peer-a" "transfer"
+    Assets:Alipay:Yuebao  50.00 CNY
+    Income:Transfer  -50.00 CNY
+"""
+        )
+
+        result = run_full_reconcile(tmp_path, [statement], YUEBAO_CONFIG, ledger)
+
+        ((txn, posting),) = result.matched
+        assert txn.amount == Decimal("-50.00")
+        assert posting.posting.account == "Assets:Alipay:Yuebao"
+        assert result.missing == []
 
 
 WEB_HEADER = (

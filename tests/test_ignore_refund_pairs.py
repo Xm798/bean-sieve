@@ -1570,7 +1570,7 @@ def test_alipay_unkeyed_refund_does_not_pair_purchase_with_non_refunded_status(
     }
 
 
-def test_alipay_merged_multi_item_purchase_does_not_pair_with_single_item_keyed_refund(
+def test_alipay_multi_item_purchase_does_not_pair_with_refund_of_order_total(
     tmp_path: Path,
 ) -> None:
     statement = write_alipay_csv(
@@ -1582,13 +1582,21 @@ def test_alipay_merged_multi_item_purchase_does_not_pair_with_single_item_keyed_
         ],
     )
 
-    match_result = run_full_reconcile(
+    match_result, output = run_full_reconcile_with_output(
         tmp_path,
         [statement],
         ALIPAY_BASE_CONFIG + "    ignore_refund_pairs: true\n",
         ALIPAY_LEDGER,
     )
 
+    # The refund's key names the 50.00 item, but it returns the 80.00 total
+    # of both items, so no purchase row has its amount.
     assert match_result.ignored_refund_pairs == []
-    assert len(match_result.missing) == 2
-    assert {t.order_id for t in match_result.missing} == {None, "ORD101_R001"}
+    assert [t.order_id for t in match_result.missing] == [
+        "ORD101",
+        "ORD102",
+        "ORD101_R001",
+    ]
+    # The two items are one payment, written as one entry.
+    assert output.count('"item-a1等2件"') == 1
+    assert '"store-a" "item-a2"' not in output

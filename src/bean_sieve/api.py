@@ -29,9 +29,11 @@ from .core.accounts import (
     resolve_by_method,
 )
 from .core.coverage import Coverage, CoverageEntry, CoverageSelection, select
+from .core.match_groups import eligible_groups, group_sum
 from .core.metadata_keys import (
     FEE_ACCOUNT,
     IGNORED,
+    MATCH_GROUP,
     MATCHED_PRESET_RULE,
     OUTPUT_METADATA,
     POSTING_METADATA,
@@ -195,27 +197,82 @@ def reconcile(
         ambiguous_check=config.diagnostics.ambiguous_match,
     )
 
-    missing = list(match_result.missing)
+    # Sieve judged the groups on these rows, so the entry follows its verdict.
+    missing = match_result.missing
+    eligible_ids = {
+        _group_id(missing[i])
+        for group in eligible_groups(missing, _account)
+        for i in group
+    }
 
     rules_engine = RulesEngine(config, preset_rules=preset_rules)
+    ruled = [rules_engine.apply(txn) for txn in missing]
+
+    # A group no ledger entry matched becomes one pending entry, so its rows
+    # are kept or dropped together: a rule ignoring only some items leaves
+    # them in the entry for review, since the account still moved the group's
+    # total at once. An ignored row skips the account mapping, so only the
+    # kept rows must agree on the funding account.
+    kept_accounts: dict[object, set[str | None]] = {}
+    for txn in ruled:
+        if (group_id := _group_id(txn)) in eligible_ids:
+            accounts = kept_accounts.setdefault(group_id, set())
+            if not txn.metadata.get(IGNORED):
+                accounts.add(txn.account)
+    pending_ids = {gid for gid, accounts in kept_accounts.items() if len(accounts) == 1}
+
     processed: list[Transaction] = []
     dropped_rows: list[DroppedRow] = []
-    for txn in missing:
-        txn = rules_engine.apply(txn)
-        if txn.metadata.get(IGNORED):
+    for txn in ruled:
+        if txn.metadata.get(IGNORED) and _group_id(txn) not in pending_ids:
             dropped_rows.append(_ignored_row_to_dropped(txn))
         else:
             processed.append(txn)
 
-    processed = _ignore_refund_pairs(processed, match_result, config, providers)
+    held = {id(t) for t in processed if _group_id(t) in pending_ids}
+    processed = _ignore_refund_pairs(processed, match_result, config, providers, held)
+
+    # A refund that paired left its group, which is then written per row; the
+    # rows a rule ignored stayed only for the group's entry.
+    members: dict[object, list[Transaction]] = {}
+    for txn in processed:
+        if (group_id := _group_id(txn)) in pending_ids:
+            members.setdefault(group_id, []).append(txn)
+    broken = {
+        group_id
+        for group_id, rows in members.items()
+        if len(rows) != rows[0].metadata[MATCH_GROUP][1]
+    }
+    dropped_rows.extend(
+        _ignored_row_to_dropped(t)
+        for t in processed
+        if _group_id(t) in broken and t.metadata.get(IGNORED)
+    )
+    processed = [
+        t for t in processed if not (_group_id(t) in broken and t.metadata.get(IGNORED))
+    ]
 
     processed = _apply_fixme_fallback(processed, config)
+
+    pending_groups = [
+        rows for group_id, rows in members.items() if group_id not in broken
+    ]
 
     return ReconcileResult(
         match_result=match_result,
         processed=processed,
         dropped_rows=dropped_rows,
+        pending_groups=pending_groups,
     )
+
+
+def _account(txn: Transaction) -> str | None:
+    return txn.account
+
+
+def _group_id(txn: Transaction) -> object:
+    tag = txn.metadata.get(MATCH_GROUP)
+    return None if tag is None else tag[0]
 
 
 def _row_seq(txn: Transaction) -> tuple[int, ...]:
@@ -276,13 +333,38 @@ def _ignored_row_to_dropped(txn: Transaction) -> DroppedRow:
 
 
 def _pair_provider_refunds(
-    provider: BaseProvider, batch: list[Transaction]
+    provider: BaseProvider, batch: list[Transaction], held: set[int]
 ) -> list[tuple[Transaction, Transaction]]:
+    """
+    ``held`` rows belong to a pending group entry. A held purchase is no
+    candidate, since the entry books the group's total, and a refund keyed to
+    one stays, since dropping the refund alone would leave the item
+    unreturned. A held refund pairs as any refund does and leaves its group,
+    unless a rule ignored it: it stays only as an item of the group's entry.
+    """
+    held_keys = {
+        key
+        for t in batch
+        if id(t) in held
+        and not provider.is_refund(t)
+        and (key := provider.refund_key(t)) is not None
+    }
     refunds = sorted(
-        (t for t in batch if t.is_income and provider.is_refund(t)),
+        (
+            t
+            for t in batch
+            if t.is_income
+            and provider.is_refund(t)
+            and not t.metadata.get(IGNORED)
+            and provider.refund_key(t) not in held_keys
+        ),
         key=lambda t: (t.date, _row_seq(t)),
     )
-    purchases = [t for t in batch if t.is_expense and not provider.is_refund(t)]
+    purchases = [
+        t
+        for t in batch
+        if t.is_expense and not provider.is_refund(t) and id(t) not in held
+    ]
     if not refunds or not purchases:
         return []
 
@@ -357,7 +439,10 @@ def _ignore_refund_pairs(
     match_result: MatchResult,
     config: Config,
     providers: dict[str, BaseProvider] | None = None,
+    held: set[int] | None = None,
 ) -> list[Transaction]:
+    """``held`` names the rows of pending group entries; see
+    `_pair_provider_refunds` for which of them pair."""
     if not config.defaults.ignore_refund_pairs and not any(
         p.ignore_refund_pairs for p in config.providers.values()
     ):
@@ -395,7 +480,7 @@ def _ignore_refund_pairs(
     pairs = [
         pair
         for (pid, _currency), batch in groups.items()
-        for pair in _pair_provider_refunds(active_providers[pid], batch)
+        for pair in _pair_provider_refunds(active_providers[pid], batch, held or set())
     ]
 
     if not pairs:
@@ -943,7 +1028,9 @@ def _deduplicate_cross_statements(
     card). Each indirect row pairs with at most one unused direct row on the
     same target account and date, within 5 minutes when both carry a time:
     first at the same absolute amount, then, for a rebate top-up row left
-    unpaired, the largest direct row of smaller amount. Paired indirect rows
+    unpaired, the largest direct row of smaller amount. The members of an
+    eligible group (``core/match_groups.py``) pair together: each on its own
+    direct row, or all on one direct row of their sum. Paired indirect rows
     are dropped; 1:1 pairing keeps genuine same-day same-amount payments.
     """
     if len(transactions) <= 1:
@@ -980,14 +1067,48 @@ def _deduplicate_cross_statements(
         t1, t2 = indirect.tx_datetime, direct.tx_datetime
         return t1 is None or t2 is None or abs(t1 - t2) <= timedelta(minutes=5)
 
-    for indirect in indirect_records:
+    def pair_exact(indirect: Transaction) -> Transaction | None:
         for direct in direct_records:
             if pairable(indirect, direct) and abs(indirect.amount) == abs(
                 direct.amount
             ):
-                used_direct.add(id(direct))
-                paired_indirect.add(id(indirect))
+                return direct
+        return None
+
+    groups = eligible_groups(indirect_records, lambda t: accounts[id(t)])
+    grouped = {i for group in groups for i in group}
+
+    for i, indirect in enumerate(indirect_records):
+        if i not in grouped and (direct := pair_exact(indirect)) is not None:
+            used_direct.add(id(direct))
+            paired_indirect.add(id(indirect))
+
+    # A group's bank debit may be one row per item or one row at the sum, as
+    # in Sieve.match: each member on its own direct row, else all members on
+    # one row of the sum, else whatever members pair on their own.
+    for group in groups:
+        members = [indirect_records[i] for i in group]
+        taken: list[Transaction] = []
+        for member in members:
+            direct = pair_exact(member)
+            if direct is None:
                 break
+            taken.append(direct)
+            used_direct.add(id(direct))
+        if len(taken) == len(members):
+            paired_indirect.update(id(m) for m in members)
+            continue
+        used_direct.difference_update(id(d) for d in taken)
+        total = group_sum(members)
+        accounts[id(total)] = accounts[id(members[0])]
+        if (direct := pair_exact(total)) is not None:
+            used_direct.add(id(direct))
+            paired_indirect.update(id(m) for m in members)
+            continue
+        for member in members:
+            if (direct := pair_exact(member)) is not None:
+                used_direct.add(id(direct))
+                paired_indirect.add(id(member))
 
     # A rebate-funded repayment reports the gross amount while the bank debits
     # only the net, and the ledger has a single funding posting for both rows to

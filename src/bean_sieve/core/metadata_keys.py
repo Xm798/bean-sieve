@@ -22,6 +22,9 @@ STATEMENT_CYCLE = "_statement_cycle"
 SECTION = "_section"
 ROW_SEQ = "_row_seq"
 IS_REFUND = "_is_refund"
+# (group id, member count) of statement rows one payment may have settled
+# together; see core/match_groups.py.
+MATCH_GROUP = "_match_group"
 
 MATCHED_RULE = "matched_rule"
 MATCHED_PRESET_RULE = "matched_preset_rule"

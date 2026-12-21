@@ -2,6 +2,7 @@
 
 import datetime as dt
 import linecache
+import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -13,6 +14,7 @@ from beancount.parser import printer
 
 from .metadata_keys import (
     FEE_ACCOUNT,
+    IGNORED,
     MATCHED_RULE,
     ORIGINAL_PAYEE,
     OUTPUT_METADATA,
@@ -30,6 +32,12 @@ from .types import (
 
 if TYPE_CHECKING:
     from ..config import Config
+
+_ITEM_COUNT_SUFFIX = re.compile(r"\s*等(?:(?:多|\d+)件)?\s*$")
+
+# Each item's description under its contra posting of a group entry, whose
+# own narration names only the first item.
+ITEM_NARRATION = "narration"
 
 
 def quote_string(text: str) -> str:
@@ -68,13 +76,10 @@ def _sort_key(t: Transaction) -> tuple:
     return (t.date, t.time or dt.time.min)
 
 
-def _sort_transactions(
-    transactions: list[Transaction], sort_by_time: str | None
-) -> list[Transaction]:
-    if not sort_by_time:
-        return transactions
-    reverse = sort_by_time == "desc"
-    return sorted(transactions, key=_sort_key, reverse=reverse)
+def _common_lines(per_member: list[list[str]]) -> list[str]:
+    """Lines every member has, in the first member's order."""
+    first, *others = per_member
+    return [line for line in first if all(line in lines for lines in others)]
 
 
 class BeancountWriter:
@@ -120,7 +125,7 @@ class BeancountWriter:
     def format_transaction(self, txn: Transaction) -> str:
         lines = []
 
-        flag = txn.flag if txn.match_source == MatchSource.RULE else self.default_flag
+        flag = self._flag(txn)
 
         # A single quoted string is the narration; the payee slot is omitted
         # rather than written as "" (Beancount convention).
@@ -207,26 +212,32 @@ class BeancountWriter:
 
         return meta
 
-    def _format_postings(self, txn: Transaction) -> list[str]:
-        postings = []
+    def _flag(self, txn: Transaction) -> str:
+        return txn.flag if txn.match_source == MatchSource.RULE else self.default_flag
 
+    def _format_postings(self, txn: Transaction) -> list[str]:
         account = txn.account or "Assets:FIXME"
         amount = -txn.amount  # Statement shows outflow as positive
 
         # Currency exchange within one account: the sold amount buys
         # price_amount of price_currency. With a fee only the net amount buys
-        # it, so the general path below prices the bought posting instead.
-        exchange = txn.price_amount is not None and bool(txn.price_currency)
-        if exchange and not txn.fee:
-            postings.append(
+        # it, so the general path prices the bought posting instead.
+        if txn.price_amount is not None and txn.price_currency and not txn.fee:
+            return [
                 f"{account}  {amount} {txn.currency}"
-                f" @@ {txn.price_amount} {txn.price_currency}"
-            )
-            postings.append(f"{account}  {txn.price_amount} {txn.price_currency}")
-            return postings
+                f" @@ {txn.price_amount} {txn.price_currency}",
+                f"{account}  {txn.price_amount} {txn.price_currency}",
+            ]
+        return [*self._funding_posting(txn), *self._side_postings(txn)]
 
-        postings.append(f"{account}  {amount} {txn.currency}")
+    def _funding_posting(self, txn: Transaction) -> list[str]:
+        account = txn.account or "Assets:FIXME"
+        return [
+            f"{account}  {-txn.amount} {txn.currency}",
+            *(f"    {line}" for line in self._funding_metadata(txn)),
+        ]
 
+    def _funding_metadata(self, txn: Transaction) -> list[str]:
         posting_meta_keys = list(txn.metadata.get(POSTING_METADATA, []))
         if (
             txn.account
@@ -236,6 +247,7 @@ class BeancountWriter:
         ):
             posting_meta_keys.append("card_last4")
 
+        lines = []
         for key in posting_meta_keys:
             # Beancount metadata keys must start with a lowercase letter, so an
             # internal `_` key would make the generated ledger fail bean-check.
@@ -243,7 +255,16 @@ class BeancountWriter:
                 continue
             value = getattr(txn, key, None) or txn.metadata.get(key)
             if value:
-                postings.append(f"    {_metadata_line(key, value)}")
+                lines.append(_metadata_line(key, value))
+        return lines
+
+    def _contra_account(self, txn: Transaction) -> str:
+        return txn.contra_account or (
+            self.default_expense if txn.is_expense else self.default_income
+        )
+
+    def _side_postings(self, txn: Transaction) -> list[str]:
+        postings = []
 
         rebate_str = txn.metadata.get("rebate")
         rebate = Decimal(rebate_str) if rebate_str else Decimal("0")
@@ -262,13 +283,11 @@ class BeancountWriter:
             postings.append(f"{fee_account}  {txn.fee} {txn.currency}")
             contra_amount -= txn.fee
 
-        if exchange:
-            contra = account
+        if txn.price_amount is not None and txn.price_currency:
+            contra = txn.account or "Assets:FIXME"
             foreign_amount, foreign_currency = txn.price_amount, txn.price_currency
         else:
-            contra = txn.contra_account or (
-                self.default_expense if txn.is_expense else self.default_income
-            )
+            contra = self._contra_account(txn)
             foreign_amount = txn.original_amount
             foreign_currency = txn.original_currency
         if (
@@ -289,11 +308,92 @@ class BeancountWriter:
 
         return postings
 
+    def format_group(self, members: Sequence[Transaction]) -> str:
+        """One entry for the rows one account movement settled, a payment or
+        a credit: a funding posting at their sum and a contra posting per row.
+
+        Each contra posting carries its item's own description and the
+        metadata lines the items do not share; a partly ignored group flags
+        its ignored items' postings for review.
+        """
+        first = members[0]
+        currency = first.currency
+
+        flags = {self._flag(m) for m in members}
+        if any(m.metadata.get(IGNORED) for m in members):
+            flag = "!"
+        elif len(flags) == 1:
+            flag = flags.pop()
+        elif "!" in flags:
+            flag = "!"
+        else:
+            flag = self.default_flag
+
+        header = f"{first.date} {flag}"
+        payees = list(dict.fromkeys(m.payee for m in members if m.payee))
+        if payees:
+            header += f" {quote_string(' '.join(payees))}"
+        # Without any description the payee slot already names the shops, so
+        # the narration only counts the items.
+        description = next((m.description for m in members if m.description), "")
+        # Taobao already ends a multi-item description with such a count, or
+        # with a bare 等 where it truncated one; 等N件 puts the 等 back.
+        description = _ITEM_COUNT_SUFFIX.sub("", description)
+        header += f" {quote_string(f'{description}等{len(members)}件')}"
+        tags = list(dict.fromkeys(tag for m in members for tag in m.tags))
+        links = list(dict.fromkeys(link for m in members for link in m.links))
+        if tags:
+            header += " " + " ".join(f"#{tag}" for tag in tags)
+        if links:
+            header += " " + " ".join(f"^{link}" for link in links)
+        lines = [header]
+
+        metadata = [self._format_metadata(m) for m in members]
+        shared = _common_lines(metadata)
+        lines.extend(f"    {line}" for line in shared)
+
+        funding_metadata = [self._funding_metadata(m) for m in members]
+        funding_shared = _common_lines(funding_metadata)
+        total = sum((m.amount for m in members), Decimal(0))
+        # An ignored item skipped the account mapping; a kept one did not.
+        funding = next((m for m in members if not m.metadata.get(IGNORED)), first)
+        lines.append(f"    {funding.account or 'Assets:FIXME'}  {-total} {currency}")
+        lines.extend(f"        {line}" for line in funding_shared)
+
+        fees: dict[str, Decimal] = {}
+        for m in members:
+            if m.fee:
+                fee_account = m.metadata.get(FEE_ACCOUNT) or self.default_fee
+                fees[fee_account] = fees.get(fee_account, Decimal(0)) + m.fee
+        lines.extend(
+            f"    {account}  {fee} {currency}" for account, fee in fees.items()
+        )
+
+        for m, meta, funding_meta in zip(
+            members, metadata, funding_metadata, strict=True
+        ):
+            posting_flag = "! " if m.metadata.get(IGNORED) else ""
+            amount = m.amount - (m.fee or Decimal(0))
+            lines.append(
+                f"    {posting_flag}{self._contra_account(m)}  {amount} {currency}"
+            )
+            own = [
+                _metadata_line(ITEM_NARRATION, m.description),
+                *(line for line in meta if line not in shared),
+                *(line for line in funding_meta if line not in funding_shared),
+            ]
+            lines.extend(f"        {line}" for line in dict.fromkeys(own))
+
+        return "\n".join(lines)
+
     def format_transactions(
         self,
         transactions: list[Transaction],
         source_info: str | None = None,
+        groups: Sequence[Sequence[Transaction]] = (),
     ) -> str:
+        """``groups`` lists rows of ``transactions`` written as one entry each
+        (``format_group``), placed where their first row sorts."""
         output = StringIO()
 
         output.write("; " + "=" * 60 + "\n")
@@ -303,8 +403,31 @@ class BeancountWriter:
             output.write(f"; Source: {comment_text(source_info)}\n")
         output.write("; " + "=" * 60 + "\n\n")
 
-        for txn in _sort_transactions(transactions, self.sort_by_time):
-            output.write(self.format_transaction(txn) + "\n\n")
+        group_of = {id(m): group for group in groups for m in group}
+        listed = {id(txn) for txn in transactions}
+        for group in groups:
+            if id(group[0]) not in listed:
+                raise ValueError(
+                    "A group's first row is not among the transactions to write"
+                )
+        units: list[Sequence[Transaction]] = []
+        for txn in transactions:
+            group = group_of.get(id(txn))
+            if group is None:
+                units.append((txn,))
+            elif txn is group[0]:
+                units.append(group)
+        if self.sort_by_time:
+            units.sort(
+                key=lambda unit: _sort_key(unit[0]),
+                reverse=self.sort_by_time == "desc",
+            )
+
+        for unit in units:
+            if len(unit) == 1 and id(unit[0]) not in group_of:
+                output.write(self.format_transaction(unit[0]) + "\n\n")
+            else:
+                output.write(self.format_group(unit) + "\n\n")
 
         return output.getvalue()
 
@@ -323,7 +446,11 @@ class BeancountWriter:
         output = StringIO()
 
         output.write(
-            self.format_transactions(result.processed, source_info=source_info)
+            self.format_transactions(
+                result.processed,
+                source_info=source_info,
+                groups=result.pending_groups,
+            )
         )
 
         output.write("; --- Summary ---\n")

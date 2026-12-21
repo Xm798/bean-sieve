@@ -12,7 +12,7 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 
-from ...core.metadata_keys import REBATE_TOPUP_MATCH
+from ...core.metadata_keys import MATCH_GROUP, REBATE_TOPUP_MATCH
 from ...core.preset_rules import PresetRule, PresetRuleAction, PresetRuleCondition
 from ...core.types import DropReason, ReconcileContext, Transaction
 from .. import register_provider
@@ -504,6 +504,14 @@ class AlipayProvider(BaseProvider):
                 action=PresetRuleAction(account_keyword="余额宝", negate=True),
                 priority=110,
             ),
+            PresetRule(
+                rule_id="alipay_transfer_to_yuebao",
+                name="转账收款到余额宝",
+                provider="alipay",
+                condition=PresetRuleCondition(description=r"转账收款到余额宝"),
+                action=PresetRuleAction(account_keyword="余额宝", negate=True),
+                priority=110,
+            ),
             # 仅收入/不计收支的退款取反：用户退款给他人时 tx_type 为支出，
             # 金额方向已正确。
             PresetRule(
@@ -568,63 +576,42 @@ class AlipayProvider(BaseProvider):
         context: ReconcileContext,  # noqa: ARG002
     ) -> list[Transaction]:
         """
-        Merge rows of one file and card sharing a timestamp: Taobao records a
-        multi-item order as one row per item, within a single export, while the
-        ledger books it as one transaction.
+        Tag the rows one payment split into items: Taobao lists a multi-item
+        order as one 支出 row per item, all paid at one second with one method,
+        and a settlement may likewise credit several 收入 rows at once. Whether
+        the ledger booked them per item or as one transaction is decided at
+        match time (`core/match_groups.py`). 不计收支 rows take their direction
+        from presets, so they are never tagged.
         """
-        from collections import defaultdict
+        grouped_types = (AlipayTxType.EXPENSE, AlipayTxType.INCOME)
+        groups: dict[tuple, list[int]] = {}
+        for i, txn in enumerate(transactions):
+            tx_type = txn.metadata.get("tx_type")
+            if (
+                txn.time is None
+                or tx_type not in grouped_types
+                or txn.metadata.get(REBATE_TOPUP_MATCH)
+            ):
+                continue
+            key = (
+                txn.source_file,
+                txn.card_last4,
+                txn.metadata.get("method"),
+                txn.date,
+                txn.time,
+                tx_type,
+            )
+            groups.setdefault(key, []).append(i)
 
-        groups: dict[tuple, list[Transaction]] = defaultdict(list)
-        for txn in transactions:
-            key = (txn.source_file, txn.card_last4, txn.date, txn.time)
-            groups[key].append(txn)
-
-        result = []
-        for group in groups.values():
-            if len(group) == 1:
-                result.append(group[0])
-            else:
-                result.append(self._merge_transactions(group))
-
+        result = list(transactions)
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            first = transactions[members[0]]
+            tag = (f"{first.source_file}:{first.source_line}", len(members))
+            for i in members:
+                txn = result[i]
+                result[i] = txn.model_copy(
+                    update={"metadata": {**txn.metadata, MATCH_GROUP: tag}}
+                )
         return result
-
-    def _merge_transactions(self, txns: list[Transaction]) -> Transaction:
-        first = txns[0]
-
-        total_amount = sum((t.amount for t in txns), Decimal(0))
-
-        payees = []
-        seen_payees: set[str] = set()
-        for t in txns:
-            if t.payee and t.payee not in seen_payees:
-                payees.append(t.payee)
-                seen_payees.add(t.payee)
-        merged_payee = " ".join(payees) if payees else first.payee
-
-        descriptions = []
-        seen_desc: set[str] = set()
-        for t in txns:
-            if t.description and t.description not in seen_desc:
-                desc = t.description[:8] if len(t.description) > 8 else t.description
-                descriptions.append(desc)
-                seen_desc.add(t.description)
-        merged_desc = "/".join(descriptions)
-
-        links = list(dict.fromkeys(link for t in txns for link in t.links))
-
-        return Transaction(
-            date=first.date,
-            time=first.time,
-            amount=total_amount,
-            currency=first.currency,
-            description=merged_desc,
-            payee=merged_payee,
-            order_id=None,  # The merged row stands for several orders.
-            card_last4=first.card_last4,
-            provider=first.provider,
-            source_file=first.source_file,
-            source_line=first.source_line,
-            statement_period=first.statement_period,
-            links=links,
-            metadata=first.metadata,
-        )
