@@ -3,26 +3,13 @@ title: 工商银行借记卡
 description: 解析工商银行借记卡导出的 CSV 交易明细和借记账户历史明细 PDF，与账本对账
 ---
 
-## 账单下载方式
-
-同一张卡的交易有两种来源：
-
-| 来源 | 文件 | 获取方式 |
-| :--- | :--- | :--- |
-| 网银明细下载 | `.csv` | 见下文的步骤 |
-| 借记账户历史明细 | `.pdf` | 在工商银行网上银行或手机银行查询借记卡历史明细并导出，得到标题为「中国工商银行借记账户历史明细（电子版）」的 PDF，起止日期自选，可跨多页。具体入口以银行说明为准 |
-
-网银明细下载：登录[工商银行个人网上银行](https://mybank.icbc.com.cn/icbc/newperbank/perbank3/frame/frame_index.jsp)。扫码登录无需安装证书，macOS 上可使用 Chrome，Windows 上可使用 Chrome 或 Edge。
-
-1. 点击「我的账户」，在要查询的卡上点击「明细」。
-2. 选择时间范围，将明细的下载格式改为「Excel」。
-3. 点击「下载」，得到 CSV 文件。
-
-导出的文件名形如 `hisdetail20301130.csv`。信用卡的网银明细同样以 `hisdetail` 开头，由 [`icbc_credit`](/docs/providers/icbc_credit) 解析。
+下载方法见[下载账单](../download.mdx#内地银行网银)，PDF 流水见[内地银行 PDF 和 App 导出](../download.mdx#内地银行-pdf-和-app-导出)。
 
 ## 支持的文件格式与识别方式
 
 <ProviderFacts id="icbc_debit" />
+
+信用卡的网银明细同样命名为 `hisdetail…`，由 [`icbc_credit`](/docs/providers/icbc_credit) 解析。
 
 ## 配置示例
 

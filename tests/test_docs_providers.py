@@ -19,6 +19,20 @@ def test_every_registered_provider_has_a_page(exporter) -> None:
     assert result.orphaned == []
 
 
+def test_download_page_and_provider_pages_link_to_each_other(exporter) -> None:
+    download = (exporter.PAGES_DIR.parent / "download.mdx").read_text(encoding="utf-8")
+    unlisted = [p for p in PROVIDERS if f"(./providers/{p}.mdx" not in download]
+    assert sorted(unlisted) == [], "add to website/content/docs/download.mdx"
+
+    unlinked = [
+        p
+        for p in PROVIDERS
+        if "(../download.mdx#"
+        not in (exporter.PAGES_DIR / f"{p}.mdx").read_text(encoding="utf-8")
+    ]
+    assert sorted(unlinked) == []
+
+
 def test_check_pages_reports_missing_and_orphaned(exporter, tmp_path: Path) -> None:
     (tmp_path / "index.mdx").touch()
     (tmp_path / "alipay.mdx").touch()

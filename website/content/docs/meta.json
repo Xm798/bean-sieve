@@ -12,6 +12,8 @@
     "metadata",
     "balance",
     "---[Database]数据源---",
+    "providers/index",
+    "download",
     "...providers"
   ]
 }

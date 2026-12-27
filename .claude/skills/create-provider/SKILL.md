@@ -571,15 +571,7 @@ After provider is complete and tested, update `README.md`:
 | `<provider_id>` | <中文名> | <format> | <说明> |
 ```
 
-2. **Download instructions**: If the bank supports web download (not just email), add to the 账单下载方式 section. For credit cards, update the 信用卡 subsection table:
-
-```markdown
-### 信用卡
-
-| 银行 | 下载方式 | 备注 |
-| :--- | :--- | :--- |
-| <银行名> | [<链接文字>](<URL>) | <简要说明> |
-```
+2. **Download instructions**: Add the bank to the matching table of `website/content/docs/download.mdx`, linking to `./providers/<provider_id>.mdx`, and open the provider page with a link to that section. Download steps live only on that page.
 
 3. **Provider-specific features**: If the provider has special behavior (e.g., rebate handling for ABC), add a dedicated section under "Provider 特定功能".
 

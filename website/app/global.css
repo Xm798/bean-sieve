@@ -34,3 +34,8 @@ html > body[data-scroll-locked] {
 body {
   background-color: var(--color-fd-background);
 }
+
+/* CJK text wraps between any two characters, so a wide neighbour squeezes a name column to two per line. */
+.prose td:first-child:has(> a:first-child) {
+  white-space: nowrap;
+}

@@ -3,29 +3,7 @@ title: App Store
 description: 解析 App Store 购买记录（浏览器导出的 HAR），与账本对账
 ---
 
-## 账单下载方式
-
-数据源读取 [Report a Problem](https://reportaproblem.apple.com) 网页加载购买记录时浏览器收到的接口响应，须用浏览器开发者工具将这些响应保存为 HAR 文件。
-
-<Steps>
-<Step>
-
-用电脑浏览器登录 [reportaproblem.apple.com](https://reportaproblem.apple.com)，按 F12 打开开发者工具，切换到「网络」（Network）面板。
-
-</Step>
-<Step>
-
-回到页面，向下滚动，直到待对账期间的购买记录全部加载。页面每加载一批，网络面板中多一个 `search` 请求。
-
-</Step>
-<Step>
-
-在网络面板中将请求导出为 HAR 文件。可以导出全部请求：只读取地址含 `/api/purchase/search` 的请求，多批记录重叠的部分自动去重。
-
-</Step>
-</Steps>
-
-各浏览器导出 HAR 的按钮位置不同，以浏览器自己的文档为准。HAR 文件可能包含登录 Cookie 等凭据，只在本地使用，不上传或发给他人。
+下载方法见[下载账单](../download.mdx#app-store)。
 
 ## 支持的文件格式与识别方式
 

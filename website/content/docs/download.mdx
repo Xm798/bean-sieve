@@ -1,0 +1,130 @@
+---
+title: 下载账单
+description: 各支付平台和银行的账单从哪里下载，应选哪种格式
+icon: Download
+---
+
+下载的文件直接传给 `bean-sieve`，无需转码或删表头。加密 PDF 见[加密 PDF 的密码](./configuration.mdx#加密-pdf-的密码-pdf_password)。菜单名称以实际页面为准。
+
+## 支付平台
+
+### 支付宝
+
+1. 在支付宝 App 打开「我的 → 账单」，点右上角「···」，选「开具交易流水证明」，用途选「用于个人对账」。
+2. 选择时间范围，填写接收邮箱并提交。
+3. 用支付宝消息中的密码解压邮件附件，得到 CSV 文件。
+
+也支持旧版网页版导出的 CSV。配置见[支付宝](./providers/alipay.mdx)。
+
+### 微信支付
+
+1. 打开「我 → 服务 → 钱包 → 账单」，点右上角「···」，选「下载账单 → 用于个人对账」。
+2. 选择接收方式和时间范围（最长一年）。选「微信」时，「微信支付」服务号直接发来 Excel 文件，7 天内有效；选「邮箱」时须解压附件，解压码由该服务号发送。
+
+步骤依据[微信支付用户手册](https://pay.weixin.qq.com/doc/user/4021834826)。配置见[微信支付](./providers/wechat.mdx)。
+
+### 京东支付
+
+在京东 App 的账单页申请导出交易流水，得到 CSV 文件。配置见[京东支付](./providers/jd.mdx)。
+
+### 美团
+
+在美团 App 的钱包账单页申请导出交易账单，得到 CSV 文件。配置见[美团](./providers/meituan.mdx)。
+
+### App Store
+
+1. 登录 [reportaproblem.apple.com](https://reportaproblem.apple.com)，按 F12 打开开发者工具的「网络」（Network）面板。
+2. 向下滚动，直到所需的购买记录全部加载。
+3. 将全部请求导出为 HAR 文件。
+
+HAR 文件可能含登录凭据，不要发给他人。配置见 [App Store](./providers/app_store.mdx)。
+
+## 信用卡
+
+### 邮件账单
+
+适用于[农业银行](./providers/abc_credit.mdx)、[工商银行](./providers/icbc_credit.mdx)、[建设银行](./providers/ccb_credit.mdx)、[交通银行](./providers/bocom_credit.mdx)、[邮储银行](./providers/psbc_credit.mdx)、[华夏银行](./providers/hxb_credit.mdx)、[广发银行](./providers/cgb_credit.mdx)、[招商银行](./providers/cmb_credit.mdx)、[兴业银行](./providers/cib_credit.mdx)、[民生银行](./providers/cmbc_credit.mdx)、[上海银行](./providers/bosc_credit.mdx)。
+
+在银行的信用卡渠道设置账单邮箱，把收到的整封邮件保存为 `.eml` 文件：
+
+| 客户端 | 操作 |
+| :--- | :--- |
+| Gmail 网页版 | 打开邮件，点击右上角「⋮ → 下载邮件」 |
+| Apple Mail | 把邮件从列表拖到访达 |
+| Thunderbird | 选中邮件，「文件 → 另存为 → 文件」 |
+
+缺少邮件的月份可用 PDF 账单代替：建设银行在手机银行下载，农业、工商、广发、招商银行向银行申请补发。
+
+### 网银和 PDF 账单
+
+| 银行 | 获取方式 |
+| :--- | :--- |
+| [中国银行](./providers/boc_credit.mdx) | PDF 电子合并账单 |
+| [工商银行](./providers/icbc_credit.mdx) | 网银查询明细后下载 CSV 或 TXT，或导出历史明细 PDF |
+| [建设银行](./providers/ccb_credit.mdx) | 网银信用卡交易明细页面下载 CSV |
+| [中信银行](./providers/cncb_credit.mdx) | [信用卡网银](https://e.creditcard.ecitic.com/citiccard/ebank-ocp/ebankpc/bill.html)导出已出账单明细 XLS，或下载 PDF 账单 |
+| [浦发银行](./providers/spdb_credit.mdx) | 从邮件账单进入网银账单页面，导出交易明细 XLS；导不出时向银行申请 PDF 账单 |
+
+### 香港和海外信用卡
+
+[建银亚洲](./providers/ccbasia_credit.mdx)、[中信银行（国际）](./providers/cncbi_credit.mdx)、[汇丰香港](./providers/hsbchk_credit.mdx)和 [Capital One](./providers/capitalone_credit.mdx)（仅 Discover 卡）：在网银的电子月结单（Statements）页面下载 PDF。
+
+汇丰香港也可在[网银](https://www.hsbc.com.hk/)交易记录页下载 CSV，多张卡或与 PDF 一起对账时须[重命名](./providers/hsbchk_credit.mdx#已知限制)。
+
+## 借记卡
+
+### 内地银行网银
+
+选择账户和时间范围，查询后下载。表中为所用浏览器，带 <SecurityPlugin /> 的还须安装安全控件，其余扫码登录即可。
+
+| 银行 | 入口 | <MacOS /> | <Windows /> | 菜单 | 格式 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [中国银行](./providers/boc_debit.mdx) | [网银](https://ebsnew.boc.cn/boc15/login.html) | Safari <SecurityPlugin /> | Chrome <SecurityPlugin /> | 银行账户 → 交易明细 | CSV |
+| [农业银行](./providers/abc_debit.mdx) | [网银](https://perbank.abchina.com/EbankSite/ebank/startup) | Safari <SecurityPlugin /> | Chrome <SecurityPlugin /> | 账户 → 本行账户 → 明细 | XLSX |
+| [工商银行](./providers/icbc_debit.mdx) | [网银](https://mybank.icbc.com.cn/icbc/newperbank/perbank3/frame/frame_index.jsp) | Chrome | Chrome | 我的账户 → 明细，下载格式选 Excel | CSV |
+| [建设银行](./providers/ccb_debit.mdx) | [网银](https://ibsbjstar.ccb.com.cn/CCBIS/V6/STY1/CN/login.jsp) | Chrome | Chrome | 我的账户 → 账户查询 → 明细，格式选 Excel | XLS |
+| [交通银行](./providers/bocom_debit.mdx) | [网银](https://pbank.95559.com.cn/personbank/system/index.html) | Safari <SecurityPlugin /> | Chrome <SecurityPlugin /> | 我的账户 → 账户明细查询 → 批量下载 | XLS |
+| [中信银行](./providers/cncb_debit.mdx) | [网银](https://i.bank.ecitic.com/perbank8/#/login) | Chrome | Chrome | 我的账户 → 账户明细查询 | XLS |
+| [平安银行](./providers/pab_debit.mdx) | [网银](https://bank.pingan.com.cn/m/main/index.html) | Chrome | Chrome | 账户 → 交易明细 | XLSX |
+| [招商银行](./providers/cmb_debit.mdx) | [客户端](https://cmbchina.com/pbankwebNew/downloadPage.aspx) | 不支持 | PC 客户端 | 一卡通 → 交易查询 | CSV |
+| [兴业银行](./providers/cib_debit.mdx) | [网银](https://personalbank.cib.com.cn/pers/main/loginV7.do) | Safari <SecurityPlugin /> | Chrome <SecurityPlugin /> | 查询 → 交易明细查询 → 流水下载，格式选 Excel | XLS |
+
+### 内地银行 PDF 和 App 导出
+
+在手机银行 App（或标明的网银）中查询或申请：
+
+| 银行 | 要导出的文件 |
+| :--- | :--- |
+| [中国银行](./providers/boc_debit.mdx) | 「中国银行交易流水明细清单」PDF，网银也可导出 |
+| [工商银行](./providers/icbc_debit.mdx) | 「中国工商银行借记账户历史明细（电子版）」PDF，网银也可导出 |
+| [招商银行](./providers/cmb_debit.mdx) | 「招商银行交易流水」PDF，在 App 的流水打印功能中申请 |
+| [浦发银行](./providers/spdb_debit.mdx) | 「个人客户交易流水专用回单」PDF |
+| [民生银行](./providers/cmbc_debit.mdx) | 「个人账户对账单」PDF |
+| [东亚银行（中国）](./providers/beacn_debit.mdx) | 「东亚中国个人交易明细」PDF，网银也可导出，交易类型和金额范围都选「全部」；或银行每月提供的「东亚中国个人账户综合月结单」PDF，[可能设有打开密码](./providers/beacn_debit.mdx#加密的月结单) |
+| [微众银行](./providers/webank_debit.mdx) | 「深圳前海微众银行客户交易明细表」PDF；「资产对账单」（月报）不能使用 |
+| [网商银行](./providers/mybank_debit.mdx) | 「网商银行账户收支明细」XLSX，网银也可导出 |
+
+### 香港银行
+
+登录网上银行或手机银行，在电子月结单页面选择月份，下载 PDF：
+
+| 银行 | 要下载的文件 |
+| :--- | :--- |
+| [中银香港](./providers/bochk_debit.mdx) | 综合月结单 |
+| [工银亚洲](./providers/icbcasia_debit.mdx) | 综合理财户口的月结单 |
+| [建银亚洲](./providers/ccbasia_debit.mdx) | 存款账户月结单 |
+| [中信银行（国际）](./providers/cncbi_debit.mdx) | 综合月结单（CONSOLIDATED STATEMENT）；或在[网银](https://ibanking.cncbinternational.com/)账户活动页下载 CSV |
+| [汇丰香港](./providers/hsbchk_debit.mdx) | 综合账户月结单；或在[网银](https://www.hsbc.com.hk/)交易记录页下载 CSV |
+| [星展香港](./providers/dbshk_debit.mdx) | 「財富管理戶口綜合結單」，只读取多种货币储蓄户口 |
+| [汇立银行](./providers/welab_debit.mdx) | App「总览 → 月结单」 |
+| [众安银行](./providers/zabank_debit.mdx) | 综合月结单，在 App 下载 |
+
+### 海外账户
+
+| 账户 | 获取方式 | 格式 |
+| :--- | :--- | :--- |
+| [Lemfi](./providers/lemfi.mdx) | App 币种钱包 → 账单（statement） | CSV，不支持 PDF；每个币种一个文件 |
+| [N26](./providers/n26.mdx) | App 或网页版 → 对账单（Statements） | 英文版 PDF |
+| [Revolut](./providers/revolut.mdx) | App 币种账户 → 对账单（Statement） | PDF，每个币种一个文件；不支持储蓄、加密货币账户 |
+| [SoFi](./providers/sofi_bank.mdx) | App 或网页版 → 账单（Statements） | PDF |
+| [Wise](./providers/wise.mdx) | App 或网页版 → 账单（Statements）→ 余额账单（Balance statement） | CSV，不支持 PDF；每个币种一个文件，同一时期的各币种[须一起传入](./providers/wise.mdx#已知限制) |
